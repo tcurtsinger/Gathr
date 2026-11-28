@@ -1,5 +1,5 @@
 import { BookOpen, Check, ChevronRight, CircleAlert, Copy, Plug, ThumbsUp, User } from 'lucide-react';
-import { type ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, type ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { api, type Background, type Member, type Message, type Reaction } from '../api';
 import { type Approval, AskApproval } from '../components/Approval';
@@ -107,39 +107,20 @@ interface Props {
 
 /** The room: the person's messages and each agent's main message, replies to an agent tucked under it. */
 export function Room({ chat, project, state, people, acts, found, header, after, children }: Props) {
-  const items = shape(state);
   const scroll = useStuck(state, found);
-  const ctx = {
-    chat,
-    project,
-    people,
-    reactions: state.reactions,
-    approvals: state.approvals,
-    acts,
-    found: found?.message,
-    notes: notesOf(state.messages, state.turns),
-    openers: openersOf(state.messages),
-    behind: behindOf(state.background),
-  };
   return (
     <>
       <div className="room-scroll" ref={scroll}>
         <div className="room-col">
           {header}
-          {items.map((item) => {
-            if (item.kind === 'said') return <You key={item.id} said={item} ctx={ctx} />;
-            if (item.kind === 'card') return <Main key={item.id} card={item} ctx={ctx} />;
-            if (item.kind === 'line')
-              return (
-                <p key={item.id} className="room-quiet">
-                  {item.agent && <Face agent={people.face(item.agent)} size={16} />}
-                  {item.agent && <b>{people.name(item.agent)}</b>} {item.text}
-                </p>
-              );
-            return (
-              <QuestionCard key={item.id} question={item.question} people={people} onAnswer={acts.answer} />
-            );
-          })}
+          <Items
+            chat={chat}
+            project={project}
+            state={state}
+            people={people}
+            acts={acts}
+            found={found?.message}
+          />
           {after}
         </div>
       </div>
@@ -147,6 +128,41 @@ export function Room({ chat, project, state, people, acts, found, header, after,
     </>
   );
 }
+
+/** The thread itself, drawn again only when what it shows changes: typing in the box beneath leaves it be. */
+const Items = memo(function Items({
+  chat,
+  project,
+  state,
+  people,
+  acts,
+  found,
+}: Pick<Ctx, 'chat' | 'project' | 'people' | 'acts' | 'found'> & { state: RoomState }) {
+  const ctx = {
+    chat,
+    project,
+    people,
+    reactions: state.reactions,
+    approvals: state.approvals,
+    acts,
+    found,
+    notes: notesOf(state.messages, state.turns),
+    openers: openersOf(state.messages),
+    behind: behindOf(state.background),
+  };
+  return shape(state).map((item) => {
+    if (item.kind === 'said') return <You key={item.id} said={item} ctx={ctx} />;
+    if (item.kind === 'card') return <Main key={item.id} card={item} ctx={ctx} />;
+    if (item.kind === 'line')
+      return (
+        <p key={item.id} className="room-quiet">
+          {item.agent && <Face agent={people.face(item.agent)} size={16} />}
+          {item.agent && <b>{people.name(item.agent)}</b>} {item.text}
+        </p>
+      );
+    return <QuestionCard key={item.id} question={item.question} people={people} onAnswer={acts.answer} />;
+  });
+});
 
 interface Ctx {
   chat: string;
