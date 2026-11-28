@@ -550,23 +550,9 @@ mod tests {
         let mut ends = terminals.ends();
         let vars: Vars = std::env::vars_os().collect();
         let here = std::env::temp_dir();
-        // Windows' console asks where the cursor is before it runs anything, as a window's terminal answers.
-        let answer = |id: &str| {
-            if cfg!(windows) {
-                let asked = || terminals.kept(id).ends_with(b"\x1b[6n");
-                let deadline = Instant::now() + Duration::from_secs(15);
-                while !asked() && Instant::now() < deadline {
-                    std::thread::sleep(Duration::from_millis(50));
-                }
-                terminals.input(id, b"\x1b[1;1R").unwrap();
-            }
-        };
         let open = |agent, command| {
-            let id = terminals
-                .open("chat", &here, agent, Some(command), vars.clone())
-                .unwrap();
-            answer(&id);
-            id
+            let opened = terminals.open("chat", &here, agent, Some(command), vars.clone());
+            opened.unwrap()
         };
         let mut next = || {
             let deadline = Instant::now() + Duration::from_secs(30);
@@ -592,7 +578,6 @@ mod tests {
 
         // Run again in its tab: told once more, with only what this run printed.
         terminals.again(&theirs, vars.clone()).unwrap();
-        answer(&theirs);
         let again = next();
         assert_eq!(again.info.id, theirs);
         assert_eq!(

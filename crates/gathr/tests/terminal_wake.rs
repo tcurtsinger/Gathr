@@ -27,8 +27,7 @@ fn woken(service: &TestService, chat: &str) -> Vec<String> {
         .collect()
 }
 
-/// Runs `command` as the agent: its terminal's id. Windows' console asks where the cursor is before it runs anything,
-/// which a window's terminal answers; here the agent does.
+/// Runs `command` as the agent: its terminal's id. No window shows the chat's terminals.
 fn run(port: u16, token: &str, command: &str) -> String {
     let said = text(&call_tool(
         port,
@@ -37,13 +36,7 @@ fn run(port: u16, token: &str, command: &str) -> String {
         json!({ "command": command }),
     ));
     assert!(said.starts_with("Terminal "), "{said}");
-    let id = said.split_whitespace().nth(1).unwrap().to_string();
-    if cfg!(windows) {
-        let answer = json!({ "id": id, "text": "\u{1b}[1;1R", "enter": false });
-        let sent = call_tool(port, token, "terminal_send", answer);
-        assert_ne!(sent["isError"], true, "{sent}");
-    }
-    id
+    said.split_whitespace().nth(1).unwrap().to_string()
 }
 
 #[test]
@@ -80,8 +73,8 @@ fn a_command_that_ends_by_itself_wakes_its_agent_and_a_stopped_one_does_not() {
 
     // Sent Ctrl+C, as terminal_send's stop types it: whether or not the command heeds it, its end wakes nobody.
     let wait = match cfg!(windows) {
-        true => "Start-Sleep 3",
-        false => "sleep 3",
+        true => "echo started; Start-Sleep 5",
+        false => "echo started; sleep 5",
     };
     let id = run(port, &token, wait);
     let stopped = call_tool(
