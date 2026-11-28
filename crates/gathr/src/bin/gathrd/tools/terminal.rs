@@ -70,7 +70,8 @@ impl Tools {
     #[tool(
         description = "Run a command that keeps running (a dev server, a watcher, a long build) in a terminal \
                        tab of this chat the person can watch. Answers with its id and what it first printed; it \
-                       keeps running after your turn. Use your own shell for commands that just finish."
+                       keeps running after your turn. When it ends by itself, you get a turn with how it ended. Use \
+                       your own shell for commands that just finish."
     )]
     async fn terminal_run(
         &self,

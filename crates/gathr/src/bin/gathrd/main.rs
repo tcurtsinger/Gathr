@@ -42,6 +42,7 @@ mod sign_in;
 mod skills;
 mod startup;
 mod team;
+mod terminal_wake;
 mod terminals;
 mod tool_sign_in;
 mod tools;
@@ -269,6 +270,7 @@ async fn serve(
     chats.take_over().await;
     // After the turns left waiting are taken over: a run queued now is never taken over twice.
     tokio::spawn(scheduled::every(chats.clone()));
+    tokio::spawn(terminal_wake::every(chats.clone(), state.terminals.ends()));
     tokio::spawn(chat_state::run(chats.clone(), changed));
     let (awake, records) = (chats.states.awake.clone(), chats.writer.clone());
     tokio::spawn(async move { awake.run(records).await });
