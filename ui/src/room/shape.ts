@@ -64,7 +64,7 @@ const open = (t: Turn) => t.status === 'running' || t.status === 'queued';
 /**
  * The room as the screen shows it: the person's messages and each agent's main message in the main chat, by when
  * they started; a reply, the service's or the person's, under the main message it answers. Of Gathr's own lines only
- * a compaction's shows, as a quiet line, as does each agent joining or leaving the assistant's chat (the line that
+ * a compaction's and the first line of one waking an agent whose terminal command ended show, as quiet lines, as does each agent joining or leaving the assistant's chat (the line that
  * opens an answered question's turn isn't: the question's card shows the answer), and a turn that said nothing and ended shows nothing, nor does a compaction's turn. An agent's
  * question to the person sits in the main chat when it was asked.
  */
@@ -152,9 +152,10 @@ export function shape(s: RoomState): (Item | Asked | Line)[] {
   const asked = s.questions.map(
     (q): Asked => ({ kind: 'question', id: `q${q.id}`, question: q, at: time(q.asked) }),
   );
-  const lines = s.messages.flatMap((m): Line[] =>
-    m.compacted ? [{ kind: 'line', id: m.id, text: m.body as string, at: time(m.time) }] : [],
-  );
+  const lines = s.messages.flatMap((m): Line[] => {
+    const text = m.compacted ? (m.body as string) : m.terminal;
+    return text ? [{ kind: 'line', id: m.id, text, at: time(m.time) }] : [];
+  });
   for (const st of s.stays)
     lines.push({
       kind: 'line',

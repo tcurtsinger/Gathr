@@ -21,6 +21,10 @@ use crate::platform::env::Vars;
 const KEPT: usize = 1 << 20;
 /// Running terminals an agent may have started in one chat.
 pub const AGENT_MOST: usize = 5;
+/// The last lines of what a command printed that its agent is told when it ends.
+const LAST_LINES: usize = 40;
+/// How long an ended command's output may take to drain before its end is told without the rest.
+const DRAIN: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// A terminal as the window and the agents see it.
 #[derive(Clone, Serialize, Deserialize)]
@@ -47,17 +51,26 @@ pub enum Out {
     Printed(Arc<str>, Arc<str>, Arc<[u8]>),
 }
 
+/// An agent's command that ended by itself, not stopped: the terminal, and its last lines as plain text.
+#[derive(Clone)]
+pub struct Ended {
+    pub info: Info,
+    pub last: String,
+}
+
 struct Term {
     info: Info,
     kept: VecDeque<u8>,
     /// Every byte it printed since it started, kept or not: where a read left off.
     printed: u64,
+    /// `printed` as its latest run began: what that run printed comes after.
+    began: u64,
     size: (u16, u16),
     /// While it runs.
     writer: Option<Box<dyn Write + Send>>,
     master: Option<Box<dyn MasterPty + Send>>,
     killer: Option<Box<dyn ChildKiller + Send + Sync>>,
-    /// Stop ended it, so how it ended says nothing.
+    /// Stop, or a Ctrl+C typed to it, ended it: how it ended says nothing, and its agent isn't told.
     stopped: bool,
 }
 
@@ -67,6 +80,8 @@ pub struct Terminals {
     dir: PathBuf,
     terms: Arc<Mutex<HashMap<String, Term>>>,
     out: broadcast::Sender<Out>,
+    /// Apart from `out`, so a terminal printing fast can't push an end out of a slow listener's reach.
+    ends: broadcast::Sender<Ended>,
 }
 
 impl Terminals {
@@ -87,6 +102,7 @@ impl Terminals {
             let term = Term {
                 info,
                 printed: kept.len() as u64,
+                began: 0,
                 kept: kept.into(),
                 size: (80, 24),
                 writer: None,
@@ -100,11 +116,17 @@ impl Terminals {
             dir,
             terms: Arc::new(Mutex::new(terms)),
             out: broadcast::channel(256).0,
+            ends: broadcast::channel(64).0,
         }
     }
 
     pub fn watch(&self) -> broadcast::Receiver<Out> {
         self.out.subscribe()
+    }
+
+    /// Each agent's command that ends by itself.
+    pub fn ends(&self) -> broadcast::Receiver<Ended> {
+        self.ends.subscribe()
     }
 
     /// The chat's terminals, oldest first.
@@ -182,6 +204,7 @@ impl Terminals {
             info,
             kept: VecDeque::new(),
             printed: 0,
+            began: 0,
             size: (80, 24),
             writer: None,
             master: None,
@@ -247,16 +270,25 @@ impl Terminals {
             t.info.running = true;
             t.info.code = None;
             t.stopped = false;
+            t.began = t.printed;
             self.save(&t.info, None);
             let _ = self.out.send(Out::Listed(t.info.chat.as_str().into()));
         }
         let me = self.clone();
         let read_id = id.to_string();
-        std::thread::spawn(move || me.read(&read_id, reader));
+        let (drained, read_all) = std::sync::mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            me.read(&read_id, reader);
+            let _ = drained.send(());
+        });
         let me = self.clone();
         let id = id.to_string();
         std::thread::spawn(move || {
             let code = child.wait().ok().map(|s| s.exit_code());
+            me.close_console(&id);
+            // The wait and the reader run apart: its last lines are in only once the reader has drained. Until then
+            // it still runs, so Run again can't start a second run under this one's end.
+            let _ = read_all.recv_timeout(DRAIN);
             me.ended(&id, code);
         });
         Ok(())
@@ -303,24 +335,47 @@ impl Terminals {
         }
     }
 
-    fn ended(&self, id: &str, code: Option<u32>) {
+    /// Closing the console ends the reader on Windows, where the shell's end doesn't.
+    fn close_console(&self, id: &str) {
         let mut terms = self.terms.lock().unwrap();
         let Some(t) = terms.get_mut(id) else { return };
-        // Closing the console ends the reader on Windows, where the shell's end doesn't.
         t.writer = None;
         t.master = None;
         t.killer = None;
+    }
+
+    /// The run ended: saved and listed so, and an agent's run that ended by itself told to whoever waits on `ends`,
+    /// with its last lines.
+    fn ended(&self, id: &str, code: Option<u32>) {
+        let mut terms = self.terms.lock().unwrap();
+        let Some(t) = terms.get_mut(id) else { return };
         t.info.running = false;
         t.info.code = code.filter(|_| !t.stopped);
         self.save(&t.info, Some(&t.kept));
         let _ = self.out.send(Out::Listed(t.info.chat.as_str().into()));
+        if t.stopped || t.info.agent.is_none() {
+            return;
+        }
+        let first = t.printed - t.kept.len() as u64;
+        let skip = t.began.saturating_sub(first) as usize;
+        let text = plain(&t.kept.iter().skip(skip).copied().collect::<Vec<u8>>());
+        let lines: Vec<&str> = text.trim_end().lines().collect();
+        let last = lines[lines.len().saturating_sub(LAST_LINES)..].join("\n");
+        let _ = self.ends.send(Ended {
+            info: t.info.clone(),
+            last,
+        });
     }
 
-    /// Keys the person, or an agent, typed.
+    /// Keys the person, or an agent, typed. A Ctrl+C among them stops it, as Stop does.
     pub fn input(&self, id: &str, bytes: &[u8]) -> Result<(), Error> {
         let mut terms = self.terms.lock().unwrap();
-        let writer = terms.get_mut(id).and_then(|t| t.writer.as_mut());
-        let writer = writer.ok_or_else(|| Error::Refused("That terminal has ended".into()))?;
+        let ended = || Error::Refused("That terminal has ended".into());
+        let Term {
+            writer, stopped, ..
+        } = terms.get_mut(id).ok_or_else(ended)?;
+        let writer = writer.as_mut().ok_or_else(ended)?;
+        *stopped |= bytes.contains(&0x03);
         writer.write_all(bytes)?;
         Ok(writer.flush()?)
     }
@@ -479,4 +534,61 @@ pub fn plain(bytes: &[u8]) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    /// The person's command ending by itself tells no end; an agent's does, each run once, with its own last lines.
+    #[test]
+    fn only_an_agents_command_tells_its_end_once_a_run() {
+        let dir = std::env::temp_dir().join(format!("gathr-terminals-{}", crate::ids::uuid()));
+        let terminals = Terminals::load(dir.clone());
+        let mut ends = terminals.ends();
+        let vars: Vars = std::env::vars_os().collect();
+        let here = std::env::temp_dir();
+        let open = |agent, command| {
+            let opened = terminals.open("chat", &here, agent, Some(command), vars.clone());
+            opened.unwrap()
+        };
+        let mut next = || {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop {
+                match ends.try_recv() {
+                    Ok(ended) => break ended,
+                    Err(_) if Instant::now() < deadline => {
+                        std::thread::sleep(Duration::from_millis(50))
+                    }
+                    Err(e) => panic!("no end told: {e}"),
+                }
+            }
+        };
+        open(None, "echo the-persons");
+        let theirs = open(Some("ann"), "echo the-agents");
+        let ended = next();
+        assert_eq!(ended.info.id, theirs);
+        assert!(
+            ended.last.trim_end().ends_with("the-agents"),
+            "{}",
+            ended.last
+        );
+
+        // Run again in its tab: told once more, with only what this run printed.
+        terminals.again(&theirs, vars.clone()).unwrap();
+        let again = next();
+        assert_eq!(again.info.id, theirs);
+        assert_eq!(
+            again.last.matches("the-agents").count(),
+            1,
+            "{}",
+            again.last
+        );
+        std::thread::sleep(Duration::from_secs(3));
+        assert!(ends.try_recv().is_err(), "a run told twice");
+        terminals.close_chat("chat");
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

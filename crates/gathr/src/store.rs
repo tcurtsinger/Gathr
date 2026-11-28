@@ -243,7 +243,8 @@ static MESSAGE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
          CASE WHEN m.role = 'user' THEN (SELECT r.due_ts FROM schedule_runs r WHERE r.message_id = m.id) END,
          CASE WHEN m.role = 'user' AND t.opened_by = 'brief' THEN
            (SELECT bt.agent_id FROM messages b JOIN turns bt ON bt.id = b.turn_id WHERE {}) END,
-         CASE WHEN m.role = 'user' THEN (SELECT f.app FROM from_app f WHERE f.message_id = m.id) END
+         CASE WHEN m.role = 'user' THEN (SELECT f.app FROM from_app f WHERE f.message_id = m.id) END,
+         t.opened_by
          FROM messages m LEFT JOIN turns t ON t.id = m.turn_id",
         crate::proposals::BRIEF_OF
     )
@@ -261,7 +262,8 @@ const PLACE: &str = "CASE WHEN m.turn_id IS NOT NULL THEN t.position ELSE COALES
 fn message_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     let (kind, body): (String, String) = (r.get(4)?, r.get(5)?);
     let role: String = r.get(3)?;
-    let compacted = role == "gathr" && kind == "text" && crate::context::is_compacted_line(&body);
+    let gathrs = role == "gathr" && kind == "text";
+    let compacted = gathrs && crate::context::is_compacted_line(&body);
     let mut body = match kind.as_str() {
         "tool" | "thinking" | "block" => serde_json::from_str(&body).unwrap_or(Value::String(body)),
         _ => Value::String(body),
@@ -287,6 +289,14 @@ fn message_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     // The quiet line a compaction left, which the window shows: only on that line.
     if compacted {
         row["compacted"] = json!(true);
+    }
+    // Gathr's words waking an agent whose command ended: their first line, which the window shows.
+    if gathrs && r.get::<_, Option<String>>(14)?.as_deref() == Some("terminal") {
+        let first = row["body"]
+            .as_str()
+            .and_then(|b| b.lines().next())
+            .unwrap_or_default();
+        row["terminal"] = json!(first);
     }
     // A scheduled run's words: when they were due, which the window shows under them.
     if let Some(due) = r.get::<_, Option<i64>>(11)? {

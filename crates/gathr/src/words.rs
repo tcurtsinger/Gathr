@@ -15,6 +15,7 @@ pub const SCHEDULED: i64 = 1;
 pub const BRIEF: i64 = 1;
 pub const APP: i64 = 2;
 pub const NUDGE: i64 = 1;
+pub const TERMINAL: i64 = 1;
 
 /// What opened a turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +44,9 @@ pub enum Opened {
     /// An agent's line on the board still said doing when its chat went quiet (`nudge`): Gathr's line hands
     /// it its turn back, once until the person writes again.
     Nudge,
+    /// An agent's command in a terminal ended by itself (`terminal_wake`): Gathr's line says which, how it ended and
+    /// its last lines.
+    Terminal,
     Person,
     Teammate,
     /// Compact, from the agent panel: the engine's own command, not words to a model.
@@ -63,6 +67,7 @@ impl Opened {
             Opened::Brief => "brief",
             Opened::App => "app",
             Opened::Nudge => "nudge",
+            Opened::Terminal => "terminal",
             Opened::Person => "person",
             Opened::Teammate => "teammate",
             Opened::Compaction => "compaction",
@@ -82,6 +87,7 @@ impl Opened {
             Opened::Brief => Some(BRIEF),
             Opened::App => Some(APP),
             Opened::Nudge => Some(NUDGE),
+            Opened::Terminal => Some(TERMINAL),
             Opened::Person | Opened::Teammate | Opened::Compaction | Opened::Engine => None,
         }
     }

@@ -63,8 +63,9 @@ export interface Message {
   reply_to?: string | null;
   /** The person's reply about a task: a task's message has no message of its own. */
   reply_task?: number | null;
-  /** Gathr's line a compaction left, "Compacted Ann's conversation: 468K to 52K": the one line of Gathr's shown. */
+  /** Gathr's quiet lines: a compaction's ("Compacted Ann's conversation: 468K to 52K"), a terminal wake's first. */
   compacted?: boolean;
+  terminal?: string;
   /** A scheduled run's words, drawn as the person's: when they were due. */
   scheduled?: string;
   /** A project's brief, drawn as the person's: the assistant that wrote it. */
