@@ -1,5 +1,5 @@
 import { Plus } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   type Agent,
@@ -159,45 +159,59 @@ export function RoomView(props: Props) {
       },
     );
   };
+  // Each key typed in the box draws this view again: the thread doesn't follow (`Room`'s `Items`) while what it's
+  // given stays the same, its acts and the file opener each using the latest of what they call.
+  const latest = useRef({ send, onSidebar: props.onSidebar });
+  latest.current = { send, onSidebar: props.onSidebar };
+  const [id, archived] = [chat.id, !!chat.archived];
   const sendDraft = () => {
     onDraft('', []);
     props.onFiles([]);
     send(draft, to[0]?.id, kept(picks), props.files);
   };
   const column = useRef<HTMLElement>(null);
-  const attempt = (action: () => Promise<unknown>) =>
-    action().then(
-      () => setRefused(undefined),
-      (f: Failure) => setRefused(f),
-    );
+  const attempt = useCallback(
+    (action: () => Promise<unknown>) =>
+      action().then(
+        () => setRefused(undefined),
+        (f: Failure) => setRefused(f),
+      ),
+    [],
+  );
   // A file the chat names opens in its panel, which opens for it.
-  const openFile = (path: string, agent?: string) => {
-    props.onSidebar(true);
-    attempt(() => openTab(chat.id, path, agent));
-  };
+  const openFile = useCallback(
+    (path: string, agent?: string) => {
+      latest.current.onSidebar(true);
+      attempt(() => openTab(id, path, agent));
+    },
+    [id, attempt],
+  );
   const thisChat: PauseScope = { scope: 'chat', target: chat.id };
   const stop = () => attempt(() => props.onPause('stop', thisChat));
   const run = runOf(props.pauses, chat.id);
   const resume = () => attempt(() => props.onPause('resume', run.scope ?? thisChat));
-  const acts = {
-    approve,
-    changes: () => {
-      props.onSidebar(true);
-      openChanges(chat.id);
-    },
-    terminal: (id: string) => {
-      props.onSidebar(true);
-      openTerminalTab(chat.id, id);
-    },
-    answer: chat.archived ? undefined : answer,
-    retry: chat.archived
-      ? undefined
-      : (m: Message, agent: string) => send(m.body as string, agent, m.picks ?? undefined),
-    like: chat.archived
-      ? undefined
-      : (message: string, give: boolean) =>
-          attempt(() => (give ? api.like(chat.id, message) : api.unlike(chat.id, message))),
-  };
+  const acts = useMemo(
+    () => ({
+      approve,
+      changes: () => {
+        latest.current.onSidebar(true);
+        openChanges(id);
+      },
+      terminal: (terminal: string) => {
+        latest.current.onSidebar(true);
+        openTerminalTab(id, terminal);
+      },
+      answer: archived ? undefined : answer,
+      retry: archived
+        ? undefined
+        : (m: Message, agent: string) => latest.current.send(m.body as string, agent, m.picks ?? undefined),
+      like: archived
+        ? undefined
+        : (message: string, give: boolean) =>
+            attempt(() => (give ? api.like(id, message) : api.unlike(id, message))),
+    }),
+    [id, archived, approve, answer, attempt],
+  );
 
   return (
     <OpenFile.Provider value={openFile}>
