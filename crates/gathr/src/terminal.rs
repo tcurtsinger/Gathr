@@ -63,6 +63,8 @@ struct Term {
     kept: VecDeque<u8>,
     /// Every byte it printed since it started, kept or not: where a read left off.
     printed: u64,
+    /// `printed` as its latest run began: what that run printed comes after.
+    began: u64,
     size: (u16, u16),
     /// While it runs.
     writer: Option<Box<dyn Write + Send>>,
@@ -100,6 +102,7 @@ impl Terminals {
             let term = Term {
                 info,
                 printed: kept.len() as u64,
+                began: 0,
                 kept: kept.into(),
                 size: (80, 24),
                 writer: None,
@@ -201,6 +204,7 @@ impl Terminals {
             info,
             kept: VecDeque::new(),
             printed: 0,
+            began: 0,
             size: (80, 24),
             writer: None,
             master: None,
@@ -266,6 +270,7 @@ impl Terminals {
             t.info.running = true;
             t.info.code = None;
             t.stopped = false;
+            t.began = t.printed;
             self.save(&t.info, None);
             let _ = self.out.send(Out::Listed(t.info.chat.as_str().into()));
         }
@@ -280,10 +285,11 @@ impl Terminals {
         let id = id.to_string();
         std::thread::spawn(move || {
             let code = child.wait().ok().map(|s| s.exit_code());
-            me.ended(&id, code);
-            // The wait and the reader run apart: the last lines are in only once the reader has drained.
+            me.close_console(&id);
+            // The wait and the reader run apart: its last lines are in only once the reader has drained. Until then
+            // it still runs, so Run again can't start a second run under this one's end.
             let _ = read_all.recv_timeout(DRAIN);
-            me.tell_end(&id);
+            me.ended(&id, code);
         });
         Ok(())
     }
@@ -329,27 +335,30 @@ impl Terminals {
         }
     }
 
-    fn ended(&self, id: &str, code: Option<u32>) {
+    /// Closing the console ends the reader on Windows, where the shell's end doesn't.
+    fn close_console(&self, id: &str) {
         let mut terms = self.terms.lock().unwrap();
         let Some(t) = terms.get_mut(id) else { return };
-        // Closing the console ends the reader on Windows, where the shell's end doesn't.
         t.writer = None;
         t.master = None;
         t.killer = None;
+    }
+
+    /// The run ended: saved and listed so, and an agent's run that ended by itself told to whoever waits on `ends`,
+    /// with its last lines.
+    fn ended(&self, id: &str, code: Option<u32>) {
+        let mut terms = self.terms.lock().unwrap();
+        let Some(t) = terms.get_mut(id) else { return };
         t.info.running = false;
         t.info.code = code.filter(|_| !t.stopped);
         self.save(&t.info, Some(&t.kept));
         let _ = self.out.send(Out::Listed(t.info.chat.as_str().into()));
-    }
-
-    /// An agent's command that ended by itself, told to whoever waits on `ends`.
-    fn tell_end(&self, id: &str) {
-        let terms = self.terms.lock().unwrap();
-        let Some(t) = terms.get(id) else { return };
-        if t.stopped || t.info.running || t.info.agent.is_none() {
+        if t.stopped || t.info.agent.is_none() {
             return;
         }
-        let text = plain(&t.kept.iter().copied().collect::<Vec<u8>>());
+        let first = t.printed - t.kept.len() as u64;
+        let skip = t.began.saturating_sub(first) as usize;
+        let text = plain(&t.kept.iter().skip(skip).copied().collect::<Vec<u8>>());
         let lines: Vec<&str> = text.trim_end().lines().collect();
         let last = lines[lines.len().saturating_sub(LAST_LINES)..].join("\n");
         let _ = self.ends.send(Ended {
@@ -533,47 +542,67 @@ mod tests {
 
     use super::*;
 
-    /// The person's command ending by itself tells no end; an agent's does, with its last line.
+    /// The person's command ending by itself tells no end; an agent's does, each run once, with its own last lines.
     #[test]
-    fn only_an_agents_command_tells_its_end() {
+    fn only_an_agents_command_tells_its_end_once_a_run() {
         let dir = std::env::temp_dir().join(format!("gathr-terminals-{}", crate::ids::uuid()));
         let terminals = Terminals::load(dir.clone());
         let mut ends = terminals.ends();
         let vars: Vars = std::env::vars_os().collect();
         let here = std::env::temp_dir();
+        // Windows' console asks where the cursor is before it runs anything, as a window's terminal answers.
+        let answer = |id: &str| {
+            if cfg!(windows) {
+                let asked = || terminals.kept(id).ends_with(b"\x1b[6n");
+                let deadline = Instant::now() + Duration::from_secs(15);
+                while !asked() && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                terminals.input(id, b"\x1b[1;1R").unwrap();
+            }
+        };
         let open = |agent, command| {
             let id = terminals
                 .open("chat", &here, agent, Some(command), vars.clone())
                 .unwrap();
-            // Windows' console asks where the cursor is before it runs anything, as a window's terminal answers.
-            if cfg!(windows) {
-                let asked = || terminals.kept(&id).ends_with(b"\x1b[6n").then_some(());
-                let deadline = Instant::now() + Duration::from_secs(15);
-                while asked().is_none() && Instant::now() < deadline {
-                    std::thread::sleep(Duration::from_millis(50));
-                }
-                terminals.input(&id, b"\x1b[1;1R").unwrap();
-            }
+            answer(&id);
             id
+        };
+        let mut next = || {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop {
+                match ends.try_recv() {
+                    Ok(ended) => break ended,
+                    Err(_) if Instant::now() < deadline => {
+                        std::thread::sleep(Duration::from_millis(50))
+                    }
+                    Err(e) => panic!("no end told: {e}"),
+                }
+            }
         };
         open(None, "echo the-persons");
         let theirs = open(Some("ann"), "echo the-agents");
-        let deadline = Instant::now() + Duration::from_secs(30);
-        let ended = loop {
-            match ends.try_recv() {
-                Ok(ended) => break ended,
-                Err(_) if Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(50))
-                }
-                Err(e) => panic!("no end told: {e}"),
-            }
-        };
+        let ended = next();
         assert_eq!(ended.info.id, theirs);
         assert!(
             ended.last.trim_end().ends_with("the-agents"),
             "{}",
             ended.last
         );
+
+        // Run again in its tab: told once more, with only what this run printed.
+        terminals.again(&theirs, vars.clone()).unwrap();
+        answer(&theirs);
+        let again = next();
+        assert_eq!(again.info.id, theirs);
+        assert_eq!(
+            again.last.matches("the-agents").count(),
+            1,
+            "{}",
+            again.last
+        );
+        std::thread::sleep(Duration::from_secs(3));
+        assert!(ends.try_recv().is_err(), "a run told twice");
         terminals.close_chat("chat");
         let _ = std::fs::remove_dir_all(dir);
     }
