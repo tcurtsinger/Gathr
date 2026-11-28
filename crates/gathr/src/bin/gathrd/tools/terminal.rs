@@ -228,7 +228,7 @@ impl Tools {
                 break;
             }
         }
-        let info = terminals.info(&id).ok_or("The terminal went")?;
+        let info = terminals.answered(&id).ok_or("The terminal went")?;
         let (text, mark) = terminals.since(&id, None).unwrap_or_default();
         Ok(format!(
             "Terminal {id} in {}.\n{}\n{}",
