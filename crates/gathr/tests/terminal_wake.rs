@@ -1,5 +1,6 @@
 //! An agent's command in a terminal that ends by itself wakes the agent: one turn for it in that chat, with how it
-//! ended and its last line, queued behind the turn it is running. One sent Ctrl+C wakes nobody. Each run would
+//! ended and its last line, queued behind the turn it is running. One sent Ctrl+C wakes nobody, nor does one that ended
+//! before terminal_run answered, whose answer says how it ended. Each run would
 //! spend the person's tokens.
 
 mod common;
@@ -90,15 +91,28 @@ fn a_command_that_ends_by_itself_wakes_its_agent_and_a_stopped_one_does_not() {
         line.ends_with("ended").then_some(())
     });
 
-    // Its last line printed as it ends: one turn for Ann, saying how it ended, with that line.
-    run(port, &token, "echo first-line; echo the-last-line");
+    // Ended before terminal_run answered: the answer says so, and nobody is woken for it.
+    let said = text(&call_tool(
+        port,
+        &token,
+        "terminal_run",
+        json!({ "command": "echo at-once" }),
+    ));
+    assert!(said.contains("It ended, code 0."), "{said}");
+
+    // Its last line printed as it ends, after terminal_run answered: one turn for Ann, saying how it ended, with that
+    // line.
+    let then = match cfg!(windows) {
+        true => "echo first-line; Start-Sleep 3; echo the-last-line",
+        false => "echo first-line; sleep 3; echo the-last-line",
+    };
+    run(port, &token, then);
     let words = until(20, "the wake", || woken(&service, &chat).into_iter().next());
-    let first =
-        "The terminal \"echo first-line; echo the-last-line\" ended by itself, with exit code 0.";
-    assert!(words.starts_with(first), "{words}");
+    let first = format!("The terminal \"{then}\" ended by itself, with exit code 0.");
+    assert!(words.starts_with(&first), "{words}");
     assert!(words.trim_end().ends_with("the-last-line"), "{words}");
 
-    // The stopped one never woke anyone, a while on.
+    // The stopped one and the one that ended at once never woke anyone, a while on.
     std::thread::sleep(Duration::from_secs(3));
     assert_eq!(woken(&service, &chat).len(), 1);
 }

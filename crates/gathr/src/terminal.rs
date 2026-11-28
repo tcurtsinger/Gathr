@@ -72,6 +72,8 @@ struct Term {
     killer: Option<Box<dyn ChildKiller + Send + Sync>>,
     /// Stop, or a Ctrl+C typed to it, ended it: how it ended says nothing, and its agent isn't told.
     stopped: bool,
+    /// `terminal_run` is still waiting to answer: an end now is in its answer, so its agent isn't woken for it.
+    watched: bool,
 }
 
 /// Every terminal, shared by the window's sockets and the agents' tools. Cloning shares them.
@@ -109,6 +111,7 @@ impl Terminals {
                 master: None,
                 killer: None,
                 stopped: false,
+                watched: false,
             };
             terms.insert(term.info.id.clone(), term);
         }
@@ -210,6 +213,7 @@ impl Terminals {
             master: None,
             killer: None,
             stopped: false,
+            watched: agent.is_some(),
         };
         self.terms.lock().unwrap().insert(id.clone(), term);
         if let Err(e) = self.start(&id, vars) {
@@ -353,7 +357,7 @@ impl Terminals {
         t.info.code = code.filter(|_| !t.stopped);
         self.save(&t.info, Some(&t.kept));
         let _ = self.out.send(Out::Listed(t.info.chat.as_str().into()));
-        if t.stopped || t.info.agent.is_none() {
+        if t.stopped || t.watched || t.info.agent.is_none() {
             return;
         }
         let first = t.printed - t.kept.len() as u64;
@@ -365,6 +369,15 @@ impl Terminals {
             info: t.info.clone(),
             last,
         });
+    }
+
+    /// `terminal_run` answers now: how it is, read as the watch ends, so an end after is told by a wake and one before
+    /// only in the answer.
+    pub fn answered(&self, id: &str) -> Option<Info> {
+        let mut terms = self.terms.lock().unwrap();
+        let t = terms.get_mut(id)?;
+        t.watched = false;
+        Some(t.info.clone())
     }
 
     /// Keys the person, or an agent, typed. A Ctrl+C among them stops it, as Stop does.
@@ -550,9 +563,16 @@ mod tests {
         let mut ends = terminals.ends();
         let vars: Vars = std::env::vars_os().collect();
         let here = std::env::temp_dir();
-        let open = |agent, command| {
-            let opened = terminals.open("chat", &here, agent, Some(command), vars.clone());
-            opened.unwrap()
+        // Answered at once, as terminal_run would be: these end after.
+        let open = |agent, command: String| {
+            let opened = terminals.open("chat", &here, agent, Some(&command), vars.clone());
+            let id = opened.unwrap();
+            terminals.answered(&id);
+            id
+        };
+        let later = match cfg!(windows) {
+            true => "Start-Sleep 1; echo",
+            false => "sleep 1; echo",
         };
         let mut next = || {
             let deadline = Instant::now() + Duration::from_secs(30);
@@ -566,8 +586,8 @@ mod tests {
                 }
             }
         };
-        open(None, "echo the-persons");
-        let theirs = open(Some("ann"), "echo the-agents");
+        open(None, format!("{later} the-persons"));
+        let theirs = open(Some("ann"), format!("{later} the-agents"));
         let ended = next();
         assert_eq!(ended.info.id, theirs);
         assert!(
