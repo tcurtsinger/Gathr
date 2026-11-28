@@ -264,20 +264,42 @@ impl Terminals {
 
     fn read(&self, id: &str, mut reader: Box<dyn Read + Send>) {
         let mut buf = [0u8; 16 * 1024];
+        // portable-pty enables ConPTY's inherit-cursor flag without an opt-out. Answer its first
+        // position query here, and keep it out of xterm so a window cannot answer it a second time.
+        let mut cursor = cfg!(windows);
+        let mut pending = Vec::new();
         while let Ok(n) = reader.read(&mut buf) {
             if n == 0 {
                 break;
             }
+            pending.extend_from_slice(&buf[..n]);
+            let mut held = 0;
+            if cursor {
+                const QUERY: &[u8] = b"\x1b[6n";
+                if let Some(at) = pending.windows(QUERY.len()).position(|w| w == QUERY) {
+                    pending.drain(at..at + QUERY.len());
+                    if self.input(id, b"\x1b[1;1R").is_err() {
+                        break;
+                    }
+                    cursor = false;
+                } else {
+                    held = (1..QUERY.len())
+                        .rev()
+                        .find(|&n| pending.ends_with(&QUERY[..n]))
+                        .unwrap_or(0);
+                }
+            }
+            let printed = pending.len() - held;
+            let bytes = &pending[..printed];
             let mut terms = self.terms.lock().unwrap();
             let Some(t) = terms.get_mut(id) else { break };
-            t.kept.extend(&buf[..n]);
-            t.printed += n as u64;
+            t.kept.extend(bytes);
+            t.printed += bytes.len() as u64;
             let over = t.kept.len().saturating_sub(KEPT);
             t.kept.drain(..over);
             let chat: Arc<str> = t.info.chat.as_str().into();
-            let _ = self
-                .out
-                .send(Out::Printed(chat, id.into(), buf[..n].into()));
+            let _ = self.out.send(Out::Printed(chat, id.into(), bytes.into()));
+            pending.drain(..printed);
         }
     }
 
