@@ -72,8 +72,11 @@ struct Term {
     killer: Option<Box<dyn ChildKiller + Send + Sync>>,
     /// Stop, or a Ctrl+C typed to it, ended it: how it ended says nothing, and its agent isn't told.
     stopped: bool,
-    /// `terminal_run` is still waiting to answer: an end now is in its answer, so its agent isn't woken for it.
+    /// `terminal_run` is still waiting to answer about its first run: that run's end is in the answer, so its agent
+    /// isn't woken for it.
     watched: bool,
+    /// How the first run ended while watched, for the answer, whatever Run again started since.
+    seen: Option<Info>,
 }
 
 /// Every terminal, shared by the window's sockets and the agents' tools. Cloning shares them.
@@ -112,6 +115,7 @@ impl Terminals {
                 killer: None,
                 stopped: false,
                 watched: false,
+                seen: None,
             };
             terms.insert(term.info.id.clone(), term);
         }
@@ -214,6 +218,7 @@ impl Terminals {
             killer: None,
             stopped: false,
             watched: agent.is_some(),
+            seen: None,
         };
         self.terms.lock().unwrap().insert(id.clone(), term);
         if let Err(e) = self.start(&id, vars) {
@@ -357,7 +362,12 @@ impl Terminals {
         t.info.code = code.filter(|_| !t.stopped);
         self.save(&t.info, Some(&t.kept));
         let _ = self.out.send(Out::Listed(t.info.chat.as_str().into()));
-        if t.stopped || t.watched || t.info.agent.is_none() {
+        if t.watched {
+            t.watched = false;
+            t.seen = Some(t.info.clone());
+            return;
+        }
+        if t.stopped || t.info.agent.is_none() {
             return;
         }
         let first = t.printed - t.kept.len() as u64;
@@ -371,13 +381,13 @@ impl Terminals {
         });
     }
 
-    /// `terminal_run` answers now: how it is, read as the watch ends, so an end after is told by a wake and one before
-    /// only in the answer.
+    /// `terminal_run` answers now: how its first run is, read as the watch ends, so an end after is told by a wake and
+    /// one before only in the answer, even with a second run started since.
     pub fn answered(&self, id: &str) -> Option<Info> {
         let mut terms = self.terms.lock().unwrap();
         let t = terms.get_mut(id)?;
         t.watched = false;
-        Some(t.info.clone())
+        Some(t.seen.take().unwrap_or_else(|| t.info.clone()))
     }
 
     /// Keys the person, or an agent, typed. A Ctrl+C among them stops it, as Stop does.
@@ -574,7 +584,7 @@ mod tests {
             true => "Start-Sleep 1; echo",
             false => "sleep 1; echo",
         };
-        let mut next = || {
+        let next = |ends: &mut broadcast::Receiver<Ended>| {
             let deadline = Instant::now() + Duration::from_secs(30);
             loop {
                 match ends.try_recv() {
@@ -588,7 +598,7 @@ mod tests {
         };
         open(None, format!("{later} the-persons"));
         let theirs = open(Some("ann"), format!("{later} the-agents"));
-        let ended = next();
+        let ended = next(&mut ends);
         assert_eq!(ended.info.id, theirs);
         assert!(
             ended.last.trim_end().ends_with("the-agents"),
@@ -598,7 +608,7 @@ mod tests {
 
         // Run again in its tab: told once more, with only what this run printed.
         terminals.again(&theirs, vars.clone()).unwrap();
-        let again = next();
+        let again = next(&mut ends);
         assert_eq!(again.info.id, theirs);
         assert_eq!(
             again.last.matches("the-agents").count(),
@@ -608,6 +618,35 @@ mod tests {
         );
         std::thread::sleep(Duration::from_secs(3));
         assert!(ends.try_recv().is_err(), "a run told twice");
+
+        // Ended before terminal_run answered, then run again before it did: the first end is the answer's, not a
+        // wake's; the second run's is a wake's; the answer is still the first run's.
+        let quick = terminals.open(
+            "chat",
+            &here,
+            Some("ann"),
+            Some("echo at-once"),
+            vars.clone(),
+        );
+        let quick = quick.unwrap();
+        let ended = || terminals.info(&quick).is_some_and(|i| !i.running);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !ended() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(
+            ends.try_recv().is_err(),
+            "woken for an end its answer gives"
+        );
+        terminals.again(&quick, vars.clone()).unwrap();
+        let again = next(&mut ends);
+        assert_eq!(again.info.id, quick);
+        let answer = terminals.answered(&quick).unwrap();
+        assert!(
+            !answer.running && answer.code == Some(0),
+            "{:?}",
+            (answer.running, answer.code)
+        );
         terminals.close_chat("chat");
         let _ = std::fs::remove_dir_all(dir);
     }
