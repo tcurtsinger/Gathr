@@ -40,7 +40,7 @@ import { isPage } from './PageFrame';
 import { onEmpty, pageName, say, site, useBrowser } from './pages';
 import type { OnAnswer } from './Question';
 import { folderName, type StartFolder, TerminalView } from './Terminal';
-import { asked, openTerminal, tell, useTerminals, waiting } from './terminals';
+import { asked, openTerminal, type TerminalInfo, tell, useTerminals, waiting } from './terminals';
 import type { RoomState } from './useRoom';
 import './panel.css';
 
@@ -57,6 +57,8 @@ interface Tabs {
   computer: boolean;
   background: boolean;
   open: Opened[];
+  /** The agents' terminals the person opened as tabs: the person's own always have one. */
+  terms: string[];
   at: string;
 }
 const BOARD = 'board';
@@ -76,6 +78,7 @@ const FRESH: Tabs = {
   computer: false,
   background: false,
   open: [],
+  terms: [],
   at: BOARD,
 };
 // Each chat's tabs, while the window is open, and the panel that shows them.
@@ -90,6 +93,9 @@ function change(chat: string, next: Tabs) {
   kept.set(chat, next);
   for (const heed of heard) heed();
 }
+/** The terminals with a tab: the person's own, and the agents' the person opened. */
+const tabbed = (terminals: TerminalInfo[], tabs: Tabs) =>
+  terminals.filter((t) => !t.agent || tabs.terms.includes(t.id));
 
 onEmpty(() => {
   for (const [chat, tabs] of kept) {
@@ -126,7 +132,7 @@ function openView(chat: string, at: string) {
 export function usePanelTabs(chat: string, open: boolean, onOpen: (open: boolean) => void) {
   const tabs = useSyncExternalStore(listen, () => tabsOf(chat));
   const browser = useBrowser();
-  const terminals = useTerminals(chat).list;
+  const terminals = tabbed(useTerminals(chat).list, tabs);
   const keys = [
     ...Object.keys(VIEW_NAMES).filter((key) => tabs[key as keyof Tabs] === true),
     ...(browser.pages.length ? [BROWSER] : []),
@@ -148,12 +154,13 @@ export function usePanelTabs(chat: string, open: boolean, onOpen: (open: boolean
 export function PanelShortcuts({ chat, open, onOpen }: { chat: string; open: boolean; onOpen: () => void }) {
   const tabs = useSyncExternalStore(listen, () => tabsOf(chat));
   const terminals = useTerminals(chat).list;
+  const mine = terminals.filter((t) => !t.agent);
   const selected = (key: string) =>
-    open && (key === 'terminal' ? tabs.at.startsWith('term:') : tabs.at === key);
+    open && (key === 'terminal' ? mine.some((t) => termKey(t.id) === tabs.at) : tabs.at === key);
   const choose = (key: string) => {
     onOpen();
     if (key === 'terminal') {
-      const last = terminals.at(-1);
+      const last = mine.at(-1);
       if (last) openTerminalTab(chat, last.id);
       else openTerminal(chat);
     } else openView(chat, key);
@@ -242,9 +249,12 @@ export async function openTab(chat: string, path: string, agent?: string) {
   show(chat, { path: folder, crumbs: [name], design: true, page: file.path });
 }
 
-/** Shows one of the chat's terminals in its tab, as a step that ran in it asks. */
-export const openTerminalTab = (chat: string, id: string) =>
-  change(chat, { ...tabsOf(chat), at: termKey(id) });
+/** Shows one of the chat's terminals in its tab, opening one for an agent's. */
+export function openTerminalTab(chat: string, id: string) {
+  const tabs = tabsOf(chat);
+  const terms = tabs.terms.includes(id) ? tabs.terms : [...tabs.terms, id];
+  change(chat, { ...tabs, terms, at: termKey(id) });
+}
 
 /** Shows the chat's Changes view. */
 export const openChanges = (chat: string) => change(chat, { ...tabsOf(chat), changes: true, at: CHANGES });
@@ -314,8 +324,6 @@ interface Item {
   page?: string;
   /** A terminal's state after its name: running, or ended with a failure. */
   mark?: ReactNode;
-  /** What its close mark does instead of closing: an agent's running terminal asks first. */
-  ask?: () => void;
 }
 
 let ruler: CanvasRenderingContext2D | null | undefined;
@@ -373,8 +381,6 @@ function Panel({ chat, room, onAnswer, onNote }: PanelProps) {
   }, [chat]);
   const strip = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(Number.POSITIVE_INFINITY);
-  // An agent's running terminal whose tab's close was pressed: it asks at its foot before it stops.
-  const [asking, setAsking] = useState<string>();
   // The person's terminal with a command typed in for them, until they press a key in it.
   const [typedIn, setTypedIn] = useState<string>();
   useEffect(() => {
@@ -385,7 +391,7 @@ function Panel({ chat, room, onAnswer, onNote }: PanelProps) {
     return () => seen.disconnect();
   }, []);
   const browser = useBrowser();
-  const terminals = useTerminals(chat).list;
+  const terminals = tabbed(useTerminals(chat).list, tabs);
   const pageKey = (id: string) => `page:${id}`;
   const order = [
     BOARD,
@@ -417,10 +423,11 @@ function Panel({ chat, room, onAnswer, onNote }: PanelProps) {
       computer: tabs.computer && !keys.includes(COMPUTER),
       background: tabs.background && !keys.includes(BACKGROUND),
       open: tabs.open.filter((f) => !keys.includes(f.path)),
+      terms: tabs.terms.filter((id) => !keys.includes(termKey(id))),
       at: next === undefined ? tabs.at : next === null ? BOARD : next.page ? BROWSER : next.key,
     });
   };
-  // The person's New shows the terminal it opens; one an agent starts waits for a look.
+  // The person's New shows the terminal it opens.
   const known = useRef<string[] | null>(null);
   useEffect(() => {
     const before = known.current;
@@ -482,17 +489,11 @@ function Panel({ chat, room, onAnswer, onNote }: PanelProps) {
     ) : undefined,
     selected: tabs.at === termKey(t.id),
     select: () => go(termKey(t.id)),
+    // An agent's only hides: it lives on in the Background tab.
     close: () => {
       close([termKey(t.id)]);
-      tell(chat, { type: 'close', id: t.id });
+      if (!t.agent) tell(chat, { type: 'close', id: t.id });
     },
-    ask:
-      t.agent && t.running
-        ? () => {
-            go(termKey(t.id));
-            setAsking(t.id);
-          }
-        : undefined,
   }));
   const starts: StartFolder[] = [
     tree?.project ? { name: folderName(tree.project.path) } : { name: 'Home' },
@@ -555,7 +556,7 @@ function Panel({ chat, room, onAnswer, onNote }: PanelProps) {
                 name={i.name}
                 mark={i.mark}
                 onSelect={i.select}
-                onClose={i.ask ?? i.close}
+                onClose={i.close}
               />
             ))}
             {rest > 0 && (
@@ -635,17 +636,6 @@ function Panel({ chat, room, onAnswer, onNote }: PanelProps) {
             open={tabs.at === termKey(t.id)}
             folders={starts}
             typedIn={typedIn === t.id ? () => setTypedIn(undefined) : undefined}
-            asking={
-              asking === t.id
-                ? {
-                    stop: () => {
-                      setAsking(undefined);
-                      terms.find((i) => i.key === termKey(t.id))?.close();
-                    },
-                    keep: () => setAsking(undefined),
-                  }
-                : undefined
-            }
             onLink={(url) => {
               say({ type: 'new', address: url });
               go(BROWSER);
