@@ -290,15 +290,14 @@ fn message_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     if compacted {
         row["compacted"] = json!(true);
     }
-    // Gathr's words waking an agent whose command ended: their first line, which the window shows. Not
-    // a teammate's message Gathr handed into that turn.
+    // Gathr's words waking an agent whose command ended: the command, how it ended and its terminal, which the window
+    // shows on the agent's message in that turn. Not a teammate's message Gathr handed into that turn.
     let wake = gathrs && row["copy_of"].is_null();
-    if wake && r.get::<_, Option<String>>(14)?.as_deref() == Some("terminal") {
-        let first = row["body"]
-            .as_str()
-            .and_then(|b| b.lines().next())
-            .unwrap_or_default();
-        row["terminal"] = json!(first);
+    if wake
+        && r.get::<_, Option<String>>(14)?.as_deref() == Some("terminal")
+        && let Some(woke) = row["body"].as_str().and_then(crate::terminal::woke)
+    {
+        row["terminal"] = woke;
     }
     // A scheduled run's words: when they were due, which the window shows under them.
     if let Some(due) = r.get::<_, Option<i64>>(11)? {

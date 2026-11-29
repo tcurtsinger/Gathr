@@ -65,12 +65,19 @@
   max-width: 760px;
   margin: 0 auto;
 }
-/* Gathr's one line in the room: a compaction's, quiet and centred. */
+/* Gathr's one line in the room: a compaction's, quiet and centred, after its mark. */
 .room-quiet {
   margin: 0;
   color: var(--muted-foreground);
   font-size: 13px;
   text-align: center;
+}
+.room-quiet > svg {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  margin-right: 2px;
+  vertical-align: -2px;
 }
 /* An agent joined or left the assistant's chat: its small face and its name before the words. */
 .room-quiet .face {

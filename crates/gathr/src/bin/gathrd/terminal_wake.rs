@@ -13,9 +13,6 @@ use tokio::sync::broadcast::{Receiver, error::RecvError};
 
 use crate::chats::Chats;
 
-/// The most of a command's name its line shows.
-const NAME_CHARS: usize = 80;
-
 /// Wakes each agent whose command ends by itself, while the service runs. `ends` is taken before any terminal starts.
 pub async fn every(chats: Arc<Chats>, mut ends: Receiver<Ended>) {
     loop {
@@ -34,7 +31,7 @@ pub async fn every(chats: Arc<Chats>, mut ends: Receiver<Ended>) {
         let Some(agent) = ended.info.agent.clone() else {
             continue;
         };
-        let (chat, text) = (ended.info.chat.clone(), said(&ended));
+        let (chat, text) = (ended.info.chat.clone(), ended.words());
         let queued = chats
             .writer
             .call(move |c| {
@@ -66,30 +63,4 @@ pub async fn every(chats: Arc<Chats>, mut ends: Receiver<Ended>) {
             }
         }
     }
-}
-
-/// Gathr's words to the agent: first the line the chat shows, then where it ran, its id and its last lines.
-fn said(ended: &Ended) -> String {
-    let info = &ended.info;
-    let name: String = info
-        .name
-        .lines()
-        .next()
-        .unwrap_or_default()
-        .chars()
-        .take(NAME_CHARS)
-        .collect();
-    let how = match info.code {
-        Some(code) => format!("with exit code {code}"),
-        None => "without saying how".to_string(),
-    };
-    let last = match ended.last.is_empty() {
-        true => "It printed nothing.".to_string(),
-        false => format!("Its last lines:\n{}", ended.last),
-    };
-    format!(
-        "The terminal \"{name}\" ended by itself, {how}.\n\nYou ran it in {}; its id is {}, for terminal_read.\n\n{last}",
-        info.folder.display(),
-        info.id
-    )
 }

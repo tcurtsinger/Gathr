@@ -8,6 +8,9 @@ export interface Note {
 
 export type Step = ToolBody | Note;
 
+/** An agent's terminal command that ended by itself: its name, its exit code (null when it didn't say), its id. */
+export type Woke = NonNullable<Message['terminal']>;
+
 /** An agent's turn as a card: its last words, its steps, and the replies tucked under it. */
 export interface Card {
   kind: 'card';
@@ -25,6 +28,8 @@ export interface Card {
   blocks: Block[];
   at: number;
   replies: Item[];
+  /** The command in a terminal whose end woke the agent for this turn. */
+  woke?: Woke;
 }
 
 /** The person's message. */
@@ -45,8 +50,8 @@ export interface Asked {
 }
 
 /**
- * The quiet centred line a compaction left, "Compacted Ann's conversation: 468K to 52K", or in the assistant's chat an
- * agent's stay: its `agent` and "joined" or "left".
+ * The quiet centred line a compaction left, "Compacted Ann · 468K to 52K", or in the assistant's chat an agent's stay:
+ * its `agent` and "joined" or "left".
  */
 export interface Line {
   kind: 'line';
@@ -64,16 +69,19 @@ const open = (t: Turn) => t.status === 'running' || t.status === 'queued';
 /**
  * The room as the screen shows it: the person's messages and each agent's main message in the main chat, by when
  * they started; a reply, the service's or the person's, under the main message it answers. Of Gathr's own lines only
- * a compaction's and the first line of one waking an agent whose terminal command ended show, as quiet lines, as does each agent joining or leaving the assistant's chat (the line that
- * opens an answered question's turn isn't: the question's card shows the answer), and a turn that said nothing and ended shows nothing, nor does a compaction's turn. An agent's
- * question to the person sits in the main chat when it was asked.
+ * a compaction's shows, as a quiet line, as does each agent joining or leaving the assistant's chat (the line that
+ * opens an answered question's turn isn't: the question's card shows the answer); the words waking an agent whose
+ * terminal command ended show on that turn's card. A turn that said nothing and ended shows nothing, nor does a
+ * compaction's turn. An agent's question to the person sits in the main chat when it was asked.
  */
 export function shape(s: RoomState): (Item | Asked | Line)[] {
   const byTurn = new Map<string, Message[]>();
   // The person's message that opened a turn: the service makes the turn just before it, and its card goes after it.
   const opener = new Map<string, number>();
+  const woke = new Map<string, Woke>();
   for (const m of s.messages) {
     if (m.role === 'user' && m.turn) opener.set(m.turn, time(m.time));
+    if (m.terminal && m.turn) woke.set(m.turn, m.terminal);
     if (m.role !== 'assistant' || !m.turn) continue;
     byTurn.set(m.turn, [...(byTurn.get(m.turn) ?? []), m]);
   }
@@ -109,7 +117,8 @@ export function shape(s: RoomState): (Item | Asked | Line)[] {
       return m.kind === 'text' && m !== shown && m.body ? [{ note: m.body as string }] : [];
     });
     const at = Math.max(time(turn.created ?? mine[0]?.time), opener.get(turn.id) ?? 0);
-    cards.set(turn.id, { kind: 'card', id: turn.id, turn, text, said, last, steps, blocks, at, replies: [] });
+    const card: Card = { kind: 'card', id: turn.id, turn, text, said, last, steps, blocks, at, replies: [] };
+    cards.set(turn.id, { ...card, woke: woke.get(turn.id) });
   }
   const cardOf = new Map<string, string>();
   for (const c of cards.values()) for (const m of byTurn.get(c.id) ?? []) cardOf.set(m.id, c.id);
@@ -152,10 +161,9 @@ export function shape(s: RoomState): (Item | Asked | Line)[] {
   const asked = s.questions.map(
     (q): Asked => ({ kind: 'question', id: `q${q.id}`, question: q, at: time(q.asked) }),
   );
-  const lines = s.messages.flatMap((m): Line[] => {
-    const text = m.compacted ? (m.body as string) : m.terminal;
-    return text ? [{ kind: 'line', id: m.id, text, at: time(m.time) }] : [];
-  });
+  const lines = s.messages.flatMap((m): Line[] =>
+    m.compacted ? [{ kind: 'line', id: m.id, text: m.body as string, at: time(m.time) }] : [],
+  );
   for (const st of s.stays)
     lines.push({
       kind: 'line',

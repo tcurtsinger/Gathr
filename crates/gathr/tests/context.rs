@@ -139,11 +139,7 @@ fn a_compaction_says_so_in_the_chat_and_shows_the_fill_after_it() {
         .filter(|m| m["role"] == "gathr")
         .filter_map(|m| m["body"].as_str())
         .collect();
-    assert_eq!(
-        lines,
-        ["Compacted Made-up's conversation: 23K to 3.6K"],
-        "{history}"
-    );
+    assert_eq!(lines, ["Compacted Made-up · 23K to 3.6K"], "{history}");
     let member = history["members"]
         .as_array()
         .unwrap()
@@ -626,7 +622,7 @@ fn compact_runs_claude_codes_compact_with_its_slash_commands_and_says_so() {
     let history = service.wait_for(&chat, 10, "the compaction", |h| {
         h["turns"][1]["status"] == "done"
     });
-    let line = "Compacted Made-up's conversation: 23K to 3.6K";
+    let line = "Compacted Made-up · 23K to 3.6K";
     assert_eq!(gathr_lines(&history), [line], "{history}");
     let compaction = common::opened(&data.0, &history["turns"][1]["id"]);
     assert_eq!(compaction, (json!("compaction"), Value::Null), "{history}");
@@ -749,7 +745,7 @@ fn compact_asks_codex_to_compact_its_thread_and_says_so() {
     let history = service.wait_for(&chat, 10, "the compaction", |h| {
         h["turns"][1]["status"] == "done"
     });
-    let line = "Compacted Made-up's conversation";
+    let line = "Compacted Made-up";
     assert_eq!(gathr_lines(&history), [line], "{history}");
     let sql = "SELECT count(*) AS n FROM engine_raw \
                WHERE direction = 'in' AND body LIKE '%thread/compact/start%'";
@@ -806,7 +802,7 @@ fn a_compaction_refused_a_login_compacts_once_after_a_sign_in() {
     let history = service.wait_for(&chat, 20, "the compaction", |h| {
         h["turns"][1]["status"] == "done"
     });
-    let line = "Compacted Made-up's conversation: 23K to 3.6K";
+    let line = "Compacted Made-up · 23K to 3.6K";
     assert_eq!(gathr_lines(&history), [line], "{history}");
     assert_eq!([0, 1, 2].map(|n| slash(&data.0, n)), [false, true, true]);
 }

@@ -1,7 +1,8 @@
 //! An agent's command in a terminal that ends by itself wakes the agent: one turn for it in that chat, with how it
 //! ended and its last line, queued behind the turn it is running. One sent Ctrl+C wakes nobody, nor does one that ended
-//! before terminal_run answered, whose answer says how it ended. Only the wake's own words show as its quiet
-//! line, not a teammate's message handed into that turn. Each run would spend the person's tokens.
+//! before terminal_run answered, whose answer says how it ended. Only the wake's own words carry the command, its code
+//! and its terminal for the window, not a teammate's message handed into that turn. Each run would spend the person's
+//! tokens.
 
 mod common;
 
@@ -110,12 +111,12 @@ fn a_command_that_ends_by_itself_wakes_its_agent_and_a_stopped_one_does_not() {
     assert!(said.contains("It ended, code 0."), "{said}");
 
     // Its last line printed as it ends, after terminal_run answered: one turn for Ann, saying how it ended, with that
-    // line.
+    // line. Its name holds `"`, which the window's reading of those words gets past.
     let then = match cfg!(windows) {
-        true => "echo first-line; Start-Sleep 3; echo the-last-line",
-        false => "echo first-line; sleep 3; echo the-last-line",
+        true => "echo \"first-line\"; Start-Sleep 3; echo the-last-line",
+        false => "echo \"first-line\"; sleep 3; echo the-last-line",
     };
-    run(port, &token, then);
+    let id = run(port, &token, then);
     let words = until(20, "the wake", || woken(&service, &chat).into_iter().next());
     let first = format!("The terminal \"{then}\" ended by itself, with exit code 0.");
     assert!(words.starts_with(&first), "{words}");
@@ -125,7 +126,7 @@ fn a_command_that_ends_by_itself_wakes_its_agent_and_a_stopped_one_does_not() {
     std::thread::sleep(Duration::from_secs(3));
     assert_eq!(woken(&service, &chat).len(), 1);
 
-    // The Lead's @Ann handed into the running wake turn: Gathr's copy there shows as itself, not as the wake's line.
+    // The Lead's @Ann handed into the running wake turn: Gathr's copy there shows as itself, not as the wake.
     go_to(&data.0, 0);
     let wake = until(20, "the wake turn running", || {
         let history = service.call("GET", &format!("/api/chats/{chat}")).json();
@@ -170,8 +171,6 @@ fn a_command_that_ends_by_itself_wakes_its_agent_and_a_stopped_one_does_not() {
         }
     };
     assert!(sent.get("terminal").is_none(), "{sent}");
-    assert!(
-        own[0]["terminal"].as_str().unwrap().starts_with(&first),
-        "{told:?}"
-    );
+    let shown = json!({ "name": then, "code": 0, "id": id });
+    assert_eq!(own[0]["terminal"], shown, "{told:?}");
 }
