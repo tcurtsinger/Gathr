@@ -79,6 +79,19 @@
   margin-right: 2px;
   vertical-align: -2px;
 }
+/* Above a long chat's newest messages: brings in the ones before them. */
+.room-earlier {
+  align-self: center;
+  min-height: 0;
+  padding: 4px 10px;
+  border-radius: 8px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.room-earlier:hover {
+  background: color-mix(in oklab, var(--foreground) 5%, transparent);
+  color: var(--foreground);
+}
 /* At the chat's foot: who is at work with nothing to show yet, under the cards' left edge. */
 .room-at-work {
   align-self: flex-start;
