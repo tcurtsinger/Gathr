@@ -264,7 +264,7 @@ export function RoomView(props: Props) {
               turns={state.turns}
               people={team}
             />
-            <PanelShortcuts chat={chat.id} room={state} open={sidebar} onOpen={() => props.onSidebar(true)} />
+            <PanelShortcuts chat={chat.id} open={sidebar} onOpen={() => props.onSidebar(true)} />
             <WorkspaceToggle open={sidebar} onToggle={toggleSidebar} />
           </div>
         )}

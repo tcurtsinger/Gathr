@@ -61,21 +61,6 @@ export const filesOf = (a: ChatChanges['agents'][number]) => [
   ...a.outside.flatMap((o) => o.files),
 ];
 
-// Each chat's change as the person last saw it in Changes, while the window is open.
-const seen = new Map<string, string>();
-const said = (c: ChatChanges) =>
-  JSON.stringify(c.agents.map((a) => filesOf(a).map((f) => [f.path, f.added, f.removed])));
-
-/** Changes stay unseen until their view is open, including while another panel view is shown. */
-export function useUnseen(chat: string, room: RoomState, open: boolean) {
-  const changes = useChanges(chat, room, true);
-  useEffect(() => {
-    if (open && changes) seen.set(chat, said(changes));
-  }, [chat, open, changes]);
-  if (open || !changes?.agents?.some((a) => filesOf(a).length)) return false;
-  return said(changes) !== seen.get(chat);
-}
-
 /**
  * The Changes tab: every file each agent changed, one under another by agent, each folding open or shut: in its
  * worktree, then under each other checkout it wrote in. A file's lines are read when it is first open, and again when
