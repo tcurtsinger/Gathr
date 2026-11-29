@@ -1,7 +1,7 @@
 import { FitAddon } from '@xterm/addon-fit';
 import { type ILink, Terminal as Xterm } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
-import { Folder, Plus, Square } from 'lucide-react';
+import { Folder, Plus, Square, Terminal } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import {
@@ -11,6 +11,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { IconButton } from '../components/IconButton';
+import type { Woke } from './shape';
 import { follow, openTerminal, type TerminalInfo, tell, useTerminals } from './terminals';
 import './terminal.css';
 
@@ -283,5 +284,21 @@ export function TerminalStep({ chat, agent, tool, text, onOpen }: StepProps) {
           <code>{what}</code>
         ))}
     </span>
+  );
+}
+
+/**
+ * The command in a terminal whose end woke the agent, at the top of its message (the owner's pick of three,
+ * 2026-11-29): its name, then Done, Failed or Ended. A click opens its tab while the chat still has it.
+ */
+export function WokeBy({ chat, woke, onOpen }: { chat: string; woke: Woke; onOpen?: (id: string) => void }) {
+  const kept = useTerminals(chat).list.some((t) => t.id === woke.id);
+  const ended = woke.code === null ? 'Ended' : woke.code === 0 ? 'Done' : 'Failed';
+  return (
+    <button type="button" className="room-woke" disabled={!kept || !onOpen} onClick={() => onOpen?.(woke.id)}>
+      <Terminal aria-hidden="true" />
+      <code>{woke.name}</code>
+      <span data-failed={ended === 'Failed' || undefined}>{ended}</span>
+    </button>
   );
 }

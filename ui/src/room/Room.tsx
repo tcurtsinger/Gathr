@@ -21,6 +21,7 @@ import { OpenScheduled } from '../scheduled/Scheduled';
 import { FilesCard } from './FilesCard';
 import { type Made, notesOf, readNote } from './note';
 import { type OnAnswer, QuestionCard, waits } from './Question';
+import { Quiet } from './Quiet';
 import { Shown } from './Shown';
 import {
   type Card,
@@ -33,7 +34,7 @@ import {
   stepsLine,
   working,
 } from './shape';
-import { isTerminalStep, TerminalStep } from './Terminal';
+import { isTerminalStep, TerminalStep, WokeBy } from './Terminal';
 import type { RoomState } from './useRoom';
 import './room.css';
 
@@ -153,13 +154,7 @@ const Items = memo(function Items({
   return shape(state).map((item) => {
     if (item.kind === 'said') return <You key={item.id} said={item} ctx={ctx} />;
     if (item.kind === 'card') return <Main key={item.id} card={item} ctx={ctx} />;
-    if (item.kind === 'line')
-      return (
-        <p key={item.id} className="room-quiet">
-          {item.agent && <Face agent={people.face(item.agent)} size={16} />}
-          {item.agent && <b>{people.name(item.agent)}</b>} {item.text}
-        </p>
-      );
+    if (item.kind === 'line') return <Quiet key={item.id} line={item} people={people} />;
     return <QuestionCard key={item.id} question={item.question} people={people} onAnswer={acts.answer} />;
   });
 });
@@ -350,6 +345,7 @@ function Main({ card, ctx }: { card: Card; ctx: Ctx }) {
         data-found={holds(card, ctx.found)}
         aria-label={needs ? `${ctx.people.name(agent)}, needs you` : ctx.people.name(agent)}
       >
+        {card.woke && <WokeBy chat={ctx.chat} woke={card.woke} onOpen={ctx.acts.terminal} />}
         {card.text && (
           <Words
             className="room-body"
@@ -907,6 +903,7 @@ function Reply({ item, ctx }: { item: Item; ctx: Ctx }) {
             (running || ctx.behind.has(item.id)) && <span className="room-state live">Working</span>
           )}
         </div>
+        {item.woke && <WokeBy chat={ctx.chat} woke={item.woke} onOpen={ctx.acts.terminal} />}
         {item.text && (
           <Words
             className="room-said"

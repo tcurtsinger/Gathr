@@ -177,8 +177,8 @@ pub fn on_members(conn: &Connection, chat: &str, history: &mut Value) -> Result<
     Ok(())
 }
 
-/// The quiet line a compaction leaves in the chat: "Compacted Ann's conversation: 410K to 52K", the
-/// sizes when the engine gives them (Claude Code does; Codex doesn't).
+/// The quiet line a compaction leaves in the chat: "Compacted Ann · 410K to 52K", the sizes when the engine gives
+/// them (Claude Code does; Codex doesn't). Lines saved before read "Compacted Ann's conversation: 410K to 52K".
 pub fn compacted_line(
     conn: &Connection,
     agent: &str,
@@ -189,12 +189,12 @@ pub fn compacted_line(
     Ok(match (before, after) {
         (Some(before), Some(after)) => {
             format!(
-                "{COMPACTED}{name}'s conversation: {} to {}",
+                "{COMPACTED}{name} · {} to {}",
                 tokens(before),
                 tokens(after)
             )
         }
-        _ => format!("{COMPACTED}{name}'s conversation"),
+        _ => format!("{COMPACTED}{name}"),
     })
 }
 

@@ -58,6 +58,59 @@ pub struct Ended {
     pub last: String,
 }
 
+/// The most of a command's name a wake's words show.
+const NAME_CHARS: usize = 80;
+const WAKE: &str = "The terminal \"";
+const NO_CODE: &str = "\" ended by itself, without saying how.";
+const CODE: &str = "\" ended by itself, with exit code ";
+const ID: &str = "; its id is ";
+const FOR: &str = ", for terminal_read.";
+
+impl Ended {
+    /// Gathr's words to the agent its end wakes: how it ended, where it ran and its id, then its last lines. `woke`
+    /// reads the first of them back for the window.
+    pub fn words(&self) -> String {
+        let info = &self.info;
+        let name: String = info
+            .name
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .take(NAME_CHARS)
+            .collect();
+        let how = match info.code {
+            Some(code) => format!("{CODE}{code}."),
+            None => NO_CODE.to_string(),
+        };
+        let last = match self.last.is_empty() {
+            true => "It printed nothing.".to_string(),
+            false => format!("Its last lines:\n{}", self.last),
+        };
+        let folder = info.folder.display();
+        format!(
+            "{WAKE}{name}{how}\n\nYou ran it in {folder}{ID}{}{FOR}\n\n{last}",
+            info.id
+        )
+    }
+}
+
+/// What the window shows of a wake's words (`Ended::words`): the command's name, how it ended and the terminal's id,
+/// as `{name, code, id}`; none for other words. A name may hold `"`.
+pub fn woke(words: &str) -> Option<serde_json::Value> {
+    let mut lines = words.lines();
+    let first = lines.next()?.strip_prefix(WAKE)?;
+    let (name, code) = match first.strip_suffix(NO_CODE) {
+        Some(name) => (name, None),
+        None => {
+            let (name, code) = first.rsplit_once(CODE)?;
+            (name, Some(code.strip_suffix('.')?.parse::<u32>().ok()?))
+        }
+    };
+    let id = lines.nth(1)?.rsplit_once(ID)?.1.strip_suffix(FOR)?;
+    Some(serde_json::json!({ "name": name, "code": code, "id": id }))
+}
+
 struct Term {
     info: Info,
     kept: VecDeque<u8>,

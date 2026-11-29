@@ -118,6 +118,53 @@
 .room-step-term:hover {
   color: var(--foreground);
 }
+/* The command whose end woke the agent: one quiet line at the top of its message, the name cut short, never wrapped. */
+.room-woke {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 0;
+  padding: 0;
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+  text-align: left;
+}
+.room-card > .room-woke {
+  margin: 9px 18px 4px;
+  max-width: calc(100% - 36px);
+}
+.room-card > .room-woke:last-child {
+  margin-bottom: 9px;
+}
+.room-reply .room-woke {
+  margin: 2px 0;
+}
+.room-woke:hover,
+.room-woke:disabled {
+  background: none;
+}
+.room-woke:disabled {
+  opacity: 1;
+}
+.room-woke:hover:enabled {
+  color: var(--foreground);
+}
+.room-woke > svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+.room-woke > code {
+  min-width: 0;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.room-woke > [data-failed] {
+  color: var(--destructive);
+}
 /* A terminal tab's state after its name: Working while it runs, Can't run once it failed. */
 .workspace-tab .mark {
   --mark: 9px;
