@@ -1,5 +1,14 @@
 import { BookOpen, Check, ChevronRight, CircleAlert, Copy, Plug, ThumbsUp } from 'lucide-react';
-import { memo, type ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  type MouseEvent,
+  memo,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { Button } from '@/components/ui/button';
 import { api, type Background, type Member, type Message, type Reaction, type Turn } from '../api';
 import { type Approval, AskApproval } from '../components/Approval';
@@ -133,7 +142,15 @@ export function Room({ chat, project, state, people, acts, found, header, after,
   );
 }
 
-/** The chat itself, drawn again only when what it shows changes: typing in the box beneath leaves it be. */
+/** How many of a chat's newest messages are drawn as it opens, and how many more each "Show earlier" brings. */
+const DRAWN = 100;
+
+/**
+ * The chat itself, drawn again only when what it shows changes: typing in the box beneath leaves it be. A long chat
+ * opens with its newest messages drawn and "Show earlier" above them (the owner's pick, 2026-11-29): drawing every
+ * message made each live change cost most of a second in a chat of a thousand. A search hit further back brings in
+ * all that follows it.
+ */
 const Items = memo(function Items({
   chat,
   project,
@@ -155,9 +172,35 @@ const Items = memo(function Items({
     behind: leftOf(state.background),
   };
   const { items, working } = shape(state);
+  // How many are left out at the top: all but the newest as the chat opens, fewer after each "Show earlier". What
+  // arrives later adds to what is drawn, so nothing leaves the screen by itself.
+  const [left, setLeft] = useState<{ chat: string; out: number }>();
+  const hit = found
+    ? items.findIndex((i) => (i.kind === 'said' || i.kind === 'card') && holds(i, found))
+    : -1;
+  let out = left?.chat === chat ? left.out : Math.max(0, items.length - DRAWN);
+  if (hit >= 0) out = Math.min(out, hit);
+  if (items.length > 0 && (left?.chat !== chat || left.out !== out)) setLeft({ chat, out });
+  // "Show earlier" keeps what the person was reading where it is: the same distance from the chat's foot.
+  const kept = useRef<{ box: Element; foot: number }>(undefined);
+  const earlier = (e: MouseEvent<HTMLButtonElement>) => {
+    const box = e.currentTarget.closest('.room-scroll');
+    if (box) kept.current = { box, foot: box.scrollHeight - box.scrollTop };
+    setLeft({ chat, out: Math.max(0, out - DRAWN) });
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: after each "Show earlier" is drawn
+  useLayoutEffect(() => {
+    if (kept.current) kept.current.box.scrollTop = kept.current.box.scrollHeight - kept.current.foot;
+    kept.current = undefined;
+  }, [out]);
   return (
     <>
-      {items.map((item) => {
+      {out > 0 && (
+        <button type="button" className="room-earlier" onClick={earlier}>
+          Show earlier
+        </button>
+      )}
+      {items.slice(out).map((item) => {
         if (item.kind === 'said') return <You key={item.id} said={item} ctx={ctx} />;
         if (item.kind === 'card') return <Main key={item.id} card={item} ctx={ctx} />;
         if (item.kind === 'line') return <Quiet key={item.id} line={item} people={people} />;
