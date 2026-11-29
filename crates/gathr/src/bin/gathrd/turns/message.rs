@@ -97,7 +97,8 @@ impl Task {
     }
 
     /// Marks what the agent is told as a copy of the sender's message, saved and as sent live, so
-    /// the chat shows the words once. Only how it's shown: a failure is recorded, never fails delivery.
+    /// the chat shows the words once, and not as a terminal wake's line though it lands in that turn.
+    /// Only how it's shown: a failure is recorded, never fails delivery.
     async fn mark_copy(&self, ids: &Ids, message: &mut serde_json::Value, copy_of: &str) {
         let (id, of) = (
             message["id"].as_str().unwrap_or_default().to_string(),
@@ -111,7 +112,13 @@ impl Task {
             })
             .await;
         let why = match marked {
-            Some(Ok(_)) => return message["copy_of"] = json!(copy_of),
+            Some(Ok(_)) => {
+                message["copy_of"] = json!(copy_of);
+                if let Some(m) = message.as_object_mut() {
+                    m.remove("terminal");
+                }
+                return;
+            }
             Some(Err(e)) => e.to_string(),
             None => "the database didn't answer".to_string(),
         };

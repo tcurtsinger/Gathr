@@ -8,7 +8,7 @@ mod common;
 use std::time::Duration;
 
 use common::replay::LetGo;
-use common::{TempDir, TestService, call_tool, nth, team, text, until};
+use common::{TempDir, TestService, call_tool, next_live, nth, team, text, until};
 use serde_json::{Value, json};
 
 /// The chat's turns a terminal's end opened: the words of each.
@@ -134,6 +134,7 @@ fn a_command_that_ends_by_itself_wakes_its_agent_and_a_stopped_one_does_not() {
         (wake["status"] == "running").then(|| wake["id"].clone())
     });
     let started = std::fs::read_to_string(&env).unwrap().lines().count();
+    let mut live = service.live();
     let path = format!("/api/chats/{chat}/messages");
     let sent = service.send(
         "POST",
@@ -160,6 +161,15 @@ fn a_command_that_ends_by_itself_wakes_its_agent_and_a_stopped_one_does_not() {
         "{told:?}"
     );
     assert_eq!(own.len(), 1, "{told:?}");
+    // And as the window first got it, live.
+    let sent = loop {
+        let event = next_live(&mut live);
+        let message = &event["message"];
+        if event["type"] == "message" && message["turn"] == wake && message["copy_of"].is_string() {
+            break message.clone();
+        }
+    };
+    assert!(sent.get("terminal").is_none(), "{sent}");
     assert!(
         own[0]["terminal"].as_str().unwrap().starts_with(&first),
         "{told:?}"
