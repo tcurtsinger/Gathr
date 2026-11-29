@@ -413,7 +413,7 @@ export interface History {
   /** The chat's agents and their roles (0028); empty for a chat nobody joined yet. */
   members: Member[];
   /** Replies still streaming, so a chat opened mid-turn shows what arrived so far. */
-  streaming?: { turn: string; agent: string | null; text: string; reply_to?: string | null }[];
+  streaming?: { turn: string; agent: string | null; text: string }[];
   /** Agents' thumbs-ups, oldest first. */
   reactions?: Reaction[];
   /** A room chat's questions to the person, oldest first. */

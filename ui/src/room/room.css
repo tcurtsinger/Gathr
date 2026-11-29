@@ -1,6 +1,6 @@
 /* The room (the owner's picks of 2026-11-20, Shared/designs/rebuild-chat/options.html): the person's messages as
-   bubbles at the right, each agent's main message as SerenityOS's card with its picture in the left margin, and
-   replies to it tucked under it, folded to one line. */
+   bubbles at the right, each agent's message as SerenityOS's card with its picture in the left margin, all in one
+   chat in order (the owner's pick, 2026-11-29). */
 .room {
   display: flex;
   flex-direction: column;
@@ -78,6 +78,12 @@
   height: 13px;
   margin-right: 2px;
   vertical-align: -2px;
+}
+/* At the chat's foot: who is at work with nothing to show yet, under the cards' left edge. */
+.room-at-work {
+  align-self: flex-start;
+  margin-left: 54px;
+  font-size: 13px;
 }
 /* An agent joined or left the assistant's chat: its small face and its name before the words. */
 .room-quiet .face {
@@ -211,7 +217,6 @@
 .room-you-files .file-tiles {
   justify-content: flex-end;
 }
-.room-reply .file-tiles,
 .room-answer .file-tiles {
   margin-top: 6px;
 }
@@ -326,9 +331,6 @@
 .room-card > .room-why-line:first-child {
   margin-top: 10px;
 }
-.room-reply .room-why-line {
-  margin: 6px 0 2px;
-}
 .room-why-line > svg {
   flex: none;
   width: 15px;
@@ -346,9 +348,6 @@
   grid-template-columns: minmax(0, 1fr);
   justify-items: start;
   padding: 0 12px 8px;
-}
-.room-reply .room-noted {
-  padding: 2px 0 0;
 }
 .room-kept {
   display: inline-flex;
@@ -417,11 +416,6 @@
 /* A card that is only its steps line, as a running turn's is before its words, holds the line in its middle. */
 .room-card > .room-steps:first-child:last-child {
   padding-block: 5px;
-}
-/* A running turn with nothing yet (no words, no steps) keeps that card's height, empty, so its picture, "Lead" and
-   name stand as they will once a step comes. */
-.room-card[data-live]:empty {
-  min-height: 37.5px;
 }
 .room-work {
   display: inline-flex;
@@ -503,10 +497,6 @@
   align-self: flex-end;
   margin: 3px 2px 0 0;
 }
-/* In a thread the time is beside the name: the bar starts with Copy, its icon under the words' left edge. */
-.room-reply .room-bar {
-  margin: 1px 0 0 -5px;
-}
 .room-bar .room-time {
   margin-right: 5px;
   font-size: inherit;
@@ -548,17 +538,22 @@
   height: 12px;
 }
 .room-thumb {
-  position: relative;
   display: inline-flex;
   align-items: center;
+}
+/* After the thumb, the face of each agent that gave one, in a soft pill. */
+.room-thumb[data-given] {
+  gap: 3px;
+  padding-right: 7px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--foreground) 6%, transparent);
 }
 /* The thumb on the person's own message is no button: it takes a button's room. */
 .room-thumb-still {
   margin: 0 5.5px;
 }
-.room-thumb b {
-  margin-left: 1px;
-  font-weight: 500;
+.room-thumb[data-given] > .room-thumb-still {
+  margin-right: 2px;
 }
 .room-thumb[data-mine] {
   color: var(--attention);
@@ -568,37 +563,6 @@
 }
 .room-thumb[data-mine] svg path:last-child {
   stroke: var(--background);
-}
-/* Who gave a thumbs-up, while the pointer or the keyboard is on the thumb: beside the number, in the time's own
-   words (the owner's pick). It takes no room, so nothing moves under the pointer. */
-.room-tip {
-  position: absolute;
-  top: 50%;
-  left: 100%;
-  display: none;
-  margin-left: 8px;
-  color: var(--muted-foreground);
-  white-space: nowrap;
-  transform: translateY(-50%);
-}
-/* The person's own row ends at the chat's right edge: there the names go before the time. */
-.room-you + .room-bar,
-.room-you-files + .room-bar {
-  position: relative;
-}
-.room-you + .room-bar .room-thumb,
-.room-you-files + .room-bar .room-thumb {
-  position: static;
-}
-.room-you + .room-bar .room-tip,
-.room-you-files + .room-bar .room-tip {
-  right: 100%;
-  left: auto;
-  margin: 0 8px 0 0;
-}
-.room-thumb:hover .room-tip,
-.room-thumb:has(:focus-visible) .room-tip {
-  display: block;
 }
 /* What a turn waits on the person for, at the foot of its card. */
 .room-asks {
@@ -610,138 +574,12 @@
   border-radius: var(--inset-radius);
   background: var(--background);
 }
-.room-reply .room-asks {
-  padding: 6px 0 0;
-}
 
-/* Replies, tucked under the message they answer, behind one line. */
-.room-thread {
-  margin: 6px 0 0 4px;
-}
-.room-fold {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 0;
-  padding: 5px 8px;
-  border-radius: 8px;
-  color: var(--attention);
-  font-size: 13px;
-}
-.room-fold:hover {
-  background: color-mix(in oklab, var(--attention) 10%, transparent);
-}
-.room-fold b {
-  font-weight: 600;
-}
-.room-fold span {
-  color: var(--muted-foreground);
-}
-/* A folded thread: one face per reply on a disc of its colour, overlapping, then the count; a click opens it. */
-.room-peek {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  min-height: 0;
-  margin-left: -3px;
-  padding: 5px 8px 3px 0;
-  border-radius: 8px;
-  font-size: 13px;
-  line-height: 20px;
-}
-.room-peek:hover {
-  background: color-mix(in oklab, var(--foreground) 4%, transparent);
-}
-.room-peek-faces {
-  display: flex;
-  isolation: isolate;
-}
-.room-peek-faces > * {
-  box-sizing: content-box;
-  display: grid;
-  place-items: center;
-  width: 16px;
-  height: 16px;
-  padding: 5px;
-  border-radius: 50%;
-  background: color-mix(in oklab, var(--ink, var(--foreground)) 20%, var(--background));
-  box-shadow: 0 0 0 2px var(--background);
-}
-.room-peek-faces > * + * {
-  margin-left: -7px;
-}
-/* The first reply sits on top. */
-.room-peek-faces > :nth-child(1) {
-  z-index: 8;
-}
-.room-peek-faces > :nth-child(2) {
-  z-index: 7;
-}
-.room-peek-faces > :nth-child(3) {
-  z-index: 6;
-}
-.room-peek-faces > :nth-child(4) {
-  z-index: 5;
-}
-.room-peek-faces > :nth-child(5) {
-  z-index: 4;
-}
-.room-peek-faces > :nth-child(6) {
-  z-index: 3;
-}
-.room-peek-faces > :nth-child(7) {
-  z-index: 2;
-}
-.room-peek-faces > :nth-child(8) {
-  z-index: 1;
-}
-/* A long thread shows its first eight; the count says the rest. */
-.room-peek-faces > :nth-child(n + 9) {
-  display: none;
-}
-.room-peek-other > * {
-  width: 14px;
-  height: 14px;
-}
-.room-peek-you {
-  color: var(--muted-foreground);
-}
-.room-peek-count {
-  color: var(--muted-foreground);
-}
-html.light .room-peek-faces > * {
-  background: color-mix(in oklab, var(--ink-l, var(--foreground)) 14%, var(--background));
-}
-.room-replies {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 6px 0 4px;
-}
-.room-reply {
-  display: grid;
-  grid-template-columns: 22px minmax(0, 1fr);
-  gap: 0 9px;
-}
-.room-reply > .face {
-  margin-top: 2px;
-}
-.room-reply-logo {
-  width: 20px;
-  height: 20px;
-  margin-top: 2px;
-}
 .room-line {
   font-size: 13.5px;
 }
 .room-line b {
   font-weight: 650;
-}
-.room-reply p,
-.room-said {
-  margin: 1px 0 0;
-  color: color-mix(in oklab, var(--foreground) 86%, var(--background));
-  font-size: 14.5px;
 }
 
 /* A question to the person: the room's card, ringed while it waits, with Answer; its choices are pills over a box

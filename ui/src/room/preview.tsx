@@ -40,16 +40,16 @@ function turn(
   agent: string,
   from: number,
   took: number | null,
-  /** The main message it replies to, as the service sets `reply_to`; '' for a main message. */
-  reply: string,
   words: string[],
   tools: string[],
+  /** What opened it, when that shows: a check of the lead's answer. */
+  opened?: string,
 ) {
   const id = `t${turns.length + 1}`;
   const status = took === null ? 'running' : 'done';
   const ended = took === null ? null : at(from + took);
-  turns.push({ id, agent, status, why: null, ref: '', created: at(from), ended });
-  const of = { turn: id, time: at(from), role: 'assistant' as const, reply_to: reply || null };
+  turns.push({ id, agent, status, why: null, ref: '', created: at(from), ended, opened });
+  const of = { turn: id, time: at(from), role: 'assistant' as const };
   for (const tool of tools) {
     const body: ToolBody = { tool, status: took === null ? 'running' : 'ok', input: { text: input(tool) } };
     messages.push({ id: `m${++n}`, ...of, kind: 'tool', body });
@@ -57,7 +57,7 @@ function turn(
   for (const body of words) messages.push({ id: `m${++n}`, ...of, kind: 'text', body });
   return id;
 }
-/** A turn's last words: what a reply names, and what a thumbs-up goes on. */
+/** A turn's last words: what a thumbs-up goes on. */
 const words = (id: string) => messages.findLast((m) => m.turn === id && m.kind === 'text')?.id ?? '';
 const input = (tool: string) =>
   ({ Read: 'src/orders/page.tsx', Bash: 'npm test -- orders', Edit: 'src/orders/export.rs' })[tool] ??
@@ -75,7 +75,6 @@ const plan = turn(
   'mira',
   0.2,
   0.8,
-  '',
   [
     [
       'Three pieces, on the board now:',
@@ -93,18 +92,29 @@ turn(
   'rev',
   2,
   0.6,
-  words(plan),
   [
-    'That will freeze the page. The orders table has 40,000 rows, and I timed the same loop on the invoices page at 9 seconds. Build it in the service and send it as a download.',
+    [
+      "> Mira: I'd build the file in the page, since it's the least code.",
+      '',
+      'That will freeze the page. The orders table has 40,000 rows, and I timed the same loop on the invoices page at',
+      '9 seconds. Build it in the service and send it as a download.',
+    ].join('\n'),
   ],
   ['Read', 'Bash'],
 );
-turn('mira', 3, 0.3, words(plan), ['Fair. The service builds it. Board unchanged.'], []);
+turn(
+  'mira',
+  3,
+  0.3,
+  [
+    '> Rev: Build it in the service and send it as a download.\n\nFair. The service builds it. Board unchanged.',
+  ],
+  [],
+);
 const pr = turn(
   'ann',
   5.8,
   6.2,
-  '',
   [
     'The export is up as `#291`: `GET /orders/export` sends the file in pieces, so memory stays flat. @Rev can you look?',
   ],
@@ -114,7 +124,6 @@ turn(
   'rev',
   12,
   1,
-  words(pr),
   [
     "One defect. Dates are written in the server's time zone: an order placed at 23:30 lands on the next day in the file. I ran it with one such order. Nothing else.",
   ],
@@ -124,7 +133,6 @@ turn(
   'bo',
   14,
   0.4,
-  words(pr),
   ['Read it too. The download name should carry the date, like orders-2026-11-24.csv.'],
   ['Read'],
 );
@@ -132,11 +140,12 @@ turn(
   'ann',
   17,
   1,
-  words(pr),
-  ["Fixed in `2c1f`: dates go out in the shop's time zone. Your 23:30 order now lands on its own day."],
+  [
+    "> Rev: Dates are written in the server's time zone\n\nFixed in `2c1f`: dates go out in the shop's time zone. Your 23:30 order now lands on its own day.",
+  ],
   ['Edit', 'Bash'],
 );
-turn('ann', 19, 0.2, words(pr), ['Merged #291.'], ['Bash']);
+turn('ann', 19, 0.2, ['Merged #291.'], ['Bash']);
 // Words an AI app outside Gathr sent for the person: drawn under its logo, as "Claude".
 messages.push({
   id: 'u2',
@@ -147,8 +156,11 @@ messages.push({
   app: 'Claude Code',
   body: 'Is the export on main yet? I want to try it from here.',
 });
-turn('mira', 20.2, 0.3, '', ['Yes, #291 is merged. The button is next.'], []);
-const bo = turn('bo', 23, null, '', [], ['Read', 'Read', 'Edit', 'Edit', 'Bash']);
+const merged = turn('mira', 20.2, 0.3, ['Yes, #291 is merged. The button is next.'], []);
+const bo = turn('bo', 23, null, [], ['Read', 'Read', 'Edit', 'Edit', 'Bash']);
+// Two checks of Mira's answer with nothing to show yet: named on the line at the chat's foot.
+turn('ann', 24.6, null, [], [], 'check');
+turn('rev', 24.6, null, [], ['Read'], 'check');
 
 const questions: Question[] = [
   {
@@ -235,7 +247,6 @@ const room: RoomState = {
   messages,
   turns: Object.fromEntries(turns.map((t) => [t.id, t])),
   partial: { [bo]: 'Wiring the button to the new download, then checking it with 40,000 rows.' },
-  under: {},
   members,
   stays: [],
   reactions: [
@@ -243,6 +254,7 @@ const room: RoomState = {
     { message: words(plan), agent: 'bo', time: at(1) },
     { message: words(pr), agent: 'rev', time: at(13) },
     { message: words(pr), agent: 'person', time: at(14) },
+    { message: words(merged), agent: 'bo', time: at(21) },
   ],
   approvals: [
     { turn: bo, request: 'r1', tool: 'Bash', input: { command: 'npm run e2e -- orders --rows 40000' } },

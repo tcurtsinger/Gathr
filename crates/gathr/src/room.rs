@@ -16,24 +16,33 @@ use crate::text;
 /// The word an agent starts its words with, on a line of its own, when they answer a teammate.
 pub const REPLY: &str = "REPLY";
 
-/// The word an agent writes, alone, when it has nothing to add: nothing is posted.
+/// The word an agent writes, alone, when it agrees and has nothing to add: nothing is posted, and its thumbs-up
+/// goes on the message its turn answers (`reactions::agree`).
+pub const AGREE: &str = "AGREE";
+
+/// What agents wrote for that before, when it gave no thumbs-up: a conversation briefed then still writes it.
 pub const NO_REPLY: &str = "NO_REPLY";
 
 /// How the start of an agent's words reads, as far as it has come.
 #[derive(Debug, PartialEq)]
 pub enum Start<'a> {
-    /// Still possibly REPLY or NO_REPLY: no line has ended yet.
+    /// Still possibly REPLY or AGREE: no line has ended yet.
     Undecided,
     Main,
     /// REPLY on its own line: the words after it.
     Reply(&'a str),
-    /// NO_REPLY on its own line with more after it: those words, a main message.
+    /// AGREE on its own line with more after it: those words, a main message.
     NoReply(&'a str),
 }
 
 fn no_reply(line: &str) -> bool {
     let line = line.trim();
-    line.strip_suffix('.').unwrap_or(line) == NO_REPLY
+    [AGREE, NO_REPLY].contains(&line.strip_suffix('.').unwrap_or(line))
+}
+
+/// Whether the words are only AGREE: the turn that ends on them agrees with the message it answers.
+pub fn agrees(words: &str) -> bool {
+    no_reply(words)
 }
 
 pub fn start(words: &str) -> Start<'_> {
@@ -43,12 +52,18 @@ pub fn start(words: &str) -> Start<'_> {
         Some((first, rest)) if no_reply(first) => Start::NoReply(rest),
         Some(_) => Start::Main,
         None if REPLY.starts_with(words.trim_end()) => Start::Undecided,
-        None if NO_REPLY.starts_with(words.trim_end()) || no_reply(words) => Start::Undecided,
+        None if [AGREE, NO_REPLY]
+            .iter()
+            .any(|w| w.starts_with(words.trim_end())) =>
+        {
+            Start::Undecided
+        }
+        None if no_reply(words) => Start::Undecided,
         None => Start::Main,
     }
 }
 
-/// An agent's words as they are posted: without a first line of NO_REPLY, and empty, so not posted,
+/// An agent's words as they are posted: without a first line of AGREE, and empty, so not posted,
 /// when that is all they are.
 pub fn posted(words: &str) -> &str {
     match start(words) {
@@ -93,7 +108,7 @@ pub fn reply_to(conn: &Connection, turn: &str) -> Result<Option<String>, Error> 
 
 /// SQL for a message `m` said in the room, so not an agent's working note: in a turn only its last
 /// block of words is said, once the turn has ended; the blocks before it are notes, kept in its
-/// steps. Empty last words, which NO_REPLY after notes leaves, say nothing.
+/// steps. Empty last words, which AGREE after notes leaves, say nothing.
 pub const SAID: &str = "(m.role != 'assistant' OR (trim(m.body) != ''
     AND EXISTS (SELECT 1 FROM turns e WHERE e.id = m.turn_id AND e.ended_ts IS NOT NULL)
     AND NOT EXISTS (
@@ -102,7 +117,7 @@ pub const SAID: &str = "(m.role != 'assistant' OR (trim(m.body) != ''
       AND (n.ts > m.ts OR n.rowid > m.rowid))))";
 
 /// What `turn` said (`SAID`): its last block of words, with its id. `None` when it wrote none, or
-/// ended on NO_REPLY.
+/// ended on AGREE.
 pub fn last_words(conn: &Connection, turn: &str) -> Result<Option<(String, String)>, Error> {
     let sql = "SELECT id, body FROM messages WHERE turn_id = ?1 AND role = 'assistant'
                AND kind = 'text' ORDER BY ts DESC, rowid DESC LIMIT 1";

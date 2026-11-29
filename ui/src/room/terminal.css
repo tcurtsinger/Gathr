@@ -137,9 +137,6 @@
 .room-card > .room-woke:last-child {
   margin-bottom: 9px;
 }
-.room-reply .room-woke {
-  margin: 2px 0;
-}
 .room-woke:hover,
 .room-woke:disabled {
   background: none;

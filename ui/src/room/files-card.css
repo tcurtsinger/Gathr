@@ -10,9 +10,6 @@
   background: var(--background);
   font-size: 13px;
 }
-.room-reply .files-card {
-  margin: 8px 0 2px;
-}
 :root.light .files-card {
   --plus: oklch(0.5 0.14 150);
   --minus: oklch(0.55 0.2 25);

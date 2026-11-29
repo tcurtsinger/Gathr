@@ -428,10 +428,10 @@ fn no_reply_posts_nothing_and_ends_done_and_words_after_it_post_without_it() {
 }
 
 #[test]
-fn a_check_that_reacts_and_writes_no_reply_closes_and_posts_nothing() {
+fn a_check_that_ends_on_agree_gives_its_thumbs_up_and_posts_nothing() {
     let data = TempDir::new();
-    // Ann's first turn is a warm-up, so her check is her second: a thumbs-up, then NO_REPLY.
-    let replay = saying_held(&data.0, &["The map is ready.", "NO_REPLY"], Some(1));
+    // Ann's first turn is a warm-up, so her check is her second: only AGREE, with no call to react.
+    let replay = saying_held(&data.0, &["The map is ready.", "AGREE"], Some(1));
     let on = [("GATHR_OPEN_CHECK", Path::new("on"))];
     let (service, chat, lead) = common::team(&data.0, &replay, &on);
     let _go = common::replay::LetGo(data.0.join("go"));
@@ -454,14 +454,6 @@ fn a_check_that_reacts_and_writes_no_reply_closes_and_posts_nothing() {
     say("Draw the map", Value::Null);
     let checking = |h: &Value| h["turns"].as_array().is_some_and(|t| t.len() == 3);
     service.wait_for(&chat, 30, "Ann's check", checking);
-    let token = common::nth(&data.0.join("env.jsonl"), 0)["GATHR_AGENT_TOKEN"].clone();
-    let ask = json!({ "message": "answer" });
-    let given = common::call_tool(service.info.port, token.as_str().unwrap(), "react", ask);
-    assert!(
-        common::text(&given)
-            .ends_with("That is your whole check: end your turn with only NO_REPLY."),
-        "{given}"
-    );
     std::fs::write(data.0.join("go"), "").unwrap();
     service.wait_for(&chat, 30, "every turn done", ended(3));
 
@@ -481,6 +473,19 @@ fn a_check_that_reacts_and_writes_no_reply_closes_and_posts_nothing() {
         (json!(lead), json!("The map is ready."), Value::Null),
     ];
     assert_eq!(said, want, "{history}");
+    // Her thumbs-up is on the lead's answer, the one message of the lead's.
+    let lead_turn = history["turns"][1]["id"].clone();
+    let answer = history["messages"].as_array().unwrap().iter();
+    let answer = answer
+        .clone()
+        .find(|m| m["role"] == "assistant" && m["turn"] == lead_turn);
+    let given: Vec<(Value, Value)> = history["reactions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (r["message"].clone(), r["agent"].clone()))
+        .collect();
+    assert_eq!(given, [(answer.unwrap()["id"].clone(), ann)], "{history}");
 }
 
 #[test]
