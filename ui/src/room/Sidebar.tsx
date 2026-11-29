@@ -31,7 +31,7 @@ import { widest } from '../components/workspace';
 import { BackgroundTasksMark, BackgroundView } from './Background';
 import { Board } from './Board';
 import { BrowserView } from './Browser';
-import { Changes, useChanges, useUnseen } from './Changes';
+import { Changes, useChanges } from './Changes';
 import { ComputerView } from './Computer';
 import { Designs, DesignTab } from './Design';
 import { FileTab, type Opened, Tree } from './Files';
@@ -145,20 +145,9 @@ export function usePanelTabs(chat: string, open: boolean, onOpen: (open: boolean
 }
 
 /** Direct view access, beside Agents and Needs you; available even when the panel is shut. */
-export function PanelShortcuts({
-  chat,
-  room,
-  open,
-  onOpen,
-}: {
-  chat: string;
-  room: RoomState;
-  open: boolean;
-  onOpen: () => void;
-}) {
+export function PanelShortcuts({ chat, open, onOpen }: { chat: string; open: boolean; onOpen: () => void }) {
   const tabs = useSyncExternalStore(listen, () => tabsOf(chat));
   const terminals = useTerminals(chat).list;
-  const unseen = useUnseen(chat, room, open && tabs.at === CHANGES);
   const selected = (key: string) =>
     open && (key === 'terminal' ? tabs.at.startsWith('term:') : tabs.at === key);
   const choose = (key: string) => {
@@ -202,7 +191,6 @@ export function PanelShortcuts({
             data-on={more.some((s) => selected(s.key)) || undefined}
           >
             <Ellipsis />
-            {unseen && <span className="head-dot" />}
           </IconButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
@@ -214,7 +202,6 @@ export function PanelShortcuts({
             >
               {s.icon}
               {s.name}
-              {s.key === CHANGES && unseen && <span className="panel-change-dot" />}
             </DropdownMenuItem>
           ))}
         </DropdownMenuContent>
