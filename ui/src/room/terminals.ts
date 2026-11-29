@@ -12,6 +12,12 @@ export interface TerminalInfo {
   command: string | null;
   running: boolean;
   code: number | null;
+  created_us: number;
+  /** The agent's turn that ran it; none for the person's and for one saved before it was kept. */
+  turn?: string | null;
+  /** When its latest run began and ended. */
+  began_us?: number | null;
+  ended_us?: number | null;
 }
 
 /** What one chat's socket holds: its terminals, what each printed, and who is listening. */

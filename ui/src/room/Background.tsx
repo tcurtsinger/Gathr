@@ -5,6 +5,8 @@ import { useCard } from '../components/Corner';
 import { Face } from '../components/Face';
 import { IconButton } from '../components/IconButton';
 import { since } from '../components/marks';
+import { isCommand, TERMINAL } from './Running';
+import { tell } from './terminals';
 import './background.css';
 
 /** The Background tab's mark: two diamonds, one over the other's edge, on the icon set's grid. */
@@ -30,13 +32,16 @@ export const runningOf = (tasks: Background[]) => tasks.filter((t) => !t.ended);
 
 /**
  * The Background tab: what the chat's agents run in the background now, each with how long and Stop, then what
- * ended, newest first, with how long it took or how it failed. A row opens to the end of what it wrote.
+ * ended, newest first, with how long it took or how it failed. A row opens to the end of what it wrote; an agent's
+ * command in a terminal of the chat opens its tab.
  */
 export function BackgroundView(props: {
   chat: string;
   tasks: Background[];
   /** The agent's name, for its face: none when the chat has one agent. */
   face?: (agent: string) => string;
+  /** Shows one of the chat's terminals in its tab. */
+  onTerminal?: (id: string) => void;
 }) {
   const { chat, tasks } = props;
   const [folded, setFolded] = useState(false);
@@ -54,7 +59,15 @@ export function BackgroundView(props: {
       </div>
     );
   const row = (t: Background) => (
-    <Row key={t.id} chat={chat} task={t} now={now} face={props.face} onFailure={setFailure} />
+    <Row
+      key={t.id}
+      chat={chat}
+      task={t}
+      now={now}
+      face={props.face}
+      onTerminal={props.onTerminal}
+      onFailure={setFailure}
+    />
   );
   return (
     <div className="bg">
@@ -75,15 +88,18 @@ export function BackgroundView(props: {
                 Finished <span>{ended.length}</span>
               </button>
               <span className="room-grow" />
-              <IconButton
-                aria-label="Clear finished"
-                title="Clear finished"
-                onClick={() =>
-                  api.clearBackground(chat).catch((f: Failure) => setFailure(told('Clear failed', f)))
-                }
-              >
-                <Trash2 className="bg-mark" />
-              </IconButton>
+              {/* Clear leaves an agent's terminal be: it goes once its tab is closed. */}
+              {ended.some((t) => t.kind !== TERMINAL) && (
+                <IconButton
+                  aria-label="Clear finished"
+                  title="Clear finished"
+                  onClick={() =>
+                    api.clearBackground(chat).catch((f: Failure) => setFailure(told('Clear failed', f)))
+                  }
+                >
+                  <Trash2 className="bg-mark" />
+                </IconButton>
+              )}
             </h3>
             {!folded && ended.map(row)}
           </section>
@@ -99,12 +115,14 @@ function Row(props: {
   task: Background;
   now: number;
   face?: (agent: string) => string;
+  onTerminal?: (id: string) => void;
   onFailure: (f: Told) => void;
 }) {
   const { chat, task: t, now } = props;
   const [open, setOpen] = useState(false);
   const [output, setOutput] = useState<{ text: string | null; cut: boolean }>();
   const [stopping, setStopping] = useState(false);
+  const terminal = t.kind === TERMINAL;
   const can = t.output;
   useEffect(() => {
     if (!open || !can) return;
@@ -120,6 +138,8 @@ function Row(props: {
   const took = t.ended ? Date.parse(t.ended) - Date.parse(t.started) : now - Date.parse(t.started);
   const stop = () => {
     setStopping(true);
+    // The Terminal tab's own Stop.
+    if (terminal) return tell(chat, { type: 'stop', id: t.id });
     api.stopBackground(chat, t.id).catch((f: Failure) => {
       setStopping(false);
       props.onFailure(told('Stop failed', f));
@@ -133,12 +153,12 @@ function Row(props: {
           type="button"
           className="bg-what"
           aria-expanded={can ? open : undefined}
-          disabled={!can}
-          onClick={() => setOpen(!open)}
+          disabled={!can && !(terminal && props.onTerminal)}
+          onClick={() => (terminal ? props.onTerminal?.(t.id) : setOpen(!open))}
         >
           <ChevronRight aria-hidden="true" className="bg-chev" data-hidden={!can || undefined} />
           {name && t.agent && <Face agent={{ id: t.agent, name }} size={16} />}
-          <span className="bg-name" data-cmd={t.kind === 'local_bash' || undefined} title={t.description}>
+          <span className="bg-name" data-cmd={isCommand(t) || undefined} title={t.description}>
             {t.description}
           </span>
         </button>

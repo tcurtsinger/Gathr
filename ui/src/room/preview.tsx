@@ -375,6 +375,7 @@ function Preview() {
             background={state.background}
             turns={state.turns}
             people={everyone}
+            open={{}}
           />
           <NeedsYou
             questions={state.questions}

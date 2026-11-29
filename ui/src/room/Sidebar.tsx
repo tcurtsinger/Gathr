@@ -636,6 +636,7 @@ function Panel({ chat, room, onAnswer, onNote }: PanelProps) {
             chat={chat}
             tasks={room.background}
             face={room.members.length > 1 ? nameOfAgent : undefined}
+            onTerminal={(id) => openTerminalTab(chat, id)}
           />,
         )}
       {terminals.map((t) =>

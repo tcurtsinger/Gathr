@@ -1,22 +1,22 @@
-import { Terminal } from 'lucide-react';
 import { Popover } from 'radix-ui';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { api, type Background, type Failure, type Member, type Turn, type TurnStatus } from '../api';
 import { useCard } from '../components/Corner';
 import { Face } from '../components/Face';
 import { IconButton } from '../components/IconButton';
-import { since } from '../components/marks';
 import { StateMark } from '../components/StateMark';
-import { BackgroundTasksMark } from './Background';
 import type { People } from './Room';
+import { type OpenRow, openerOf, RunningRow } from './Running';
 import '../components/popover-panel.css';
 import './agents-panel.css';
 
 /**
  * The top line's Agents button and its panel: each agent of the chat with how full its conversation is, what it is
  * doing (a turning mark while it works or runs anything in the background, Signed out with Sign in, Compact once
- * nearly full), and what its engine still runs in the background, each opening the chat's Background tab. The button's dot is lit while an agent is nearly full or signed out: what needs the person.
+ * nearly full), and what it still runs: its commands in the chat's terminals, each opening its tab, and what its engine
+ * runs in the background, each opening the chat's Background tab. The button's dot is lit while an agent is nearly full
+ * or signed out: what needs the person.
  */
 export function AgentsPanel(props: {
   chat: string;
@@ -28,8 +28,8 @@ export function AgentsPanel(props: {
   signedOut?: (agent: string) => string | undefined;
   /** Settings > Engines, to sign in. */
   onSignIn?: () => void;
-  /** The chat's Background tab, which a running command opens. */
-  onBackground?: () => void;
+  /** What a running command opens: an agent's terminal its tab, an engine's own the chat's Background tab. */
+  open: OpenRow;
 }) {
   const { members, background, signedOut } = props;
   const needs = members.some((m) => fillOf(m) >= NEAR || signedOut?.(m.agent));
@@ -71,13 +71,16 @@ export function AgentsPanel(props: {
               signedOut={!!signedOut?.(m.agent)}
               onSignIn={props.onSignIn}
               onAsked={setAsked}
-              onBackground={
-                props.onBackground &&
-                (() => {
+              open={{
+                terminal: (id) => {
                   setOpen(false);
-                  props.onBackground?.();
-                })
-              }
+                  props.open.terminal?.(id);
+                },
+                background: () => {
+                  setOpen(false);
+                  props.open.background?.();
+                },
+              }}
             />
           ))}
         </Popover.Content>
@@ -132,7 +135,7 @@ function Block(props: {
   signedOut: boolean;
   onSignIn?: () => void;
   onAsked: (turn: string) => void;
-  onBackground?: () => void;
+  open: OpenRow;
 }) {
   const { chat, member, running, people } = props;
   const used = member.context?.used ?? null;
@@ -184,17 +187,7 @@ function Block(props: {
         <ul className="agents-commands">
           {running.map((b) => (
             <li key={b.id}>
-              <button type="button" disabled={!props.onBackground} onClick={props.onBackground}>
-                {b.kind === 'local_bash' || !b.kind ? (
-                  <Terminal aria-hidden="true" />
-                ) : (
-                  <BackgroundTasksMark />
-                )}
-                <span className="agents-what" data-cmd={b.kind === 'local_bash' || !b.kind || undefined}>
-                  {b.description}
-                </span>
-                <Since started={b.started} />
-              </button>
+              <RunningRow task={b} onOpen={openerOf(b, props.open)} />
             </li>
           ))}
         </ul>
@@ -248,16 +241,6 @@ function Compact(props: {
 
 /** A compaction's turn statuses while it is still to finish. */
 const UNDER: TurnStatus[] = ['queued', 'waiting_sign_in', 'running'];
-
-/** How long a command has run, read again each 15 seconds: "18m". */
-function Since({ started }: { started: string }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 15_000);
-    return () => clearInterval(timer);
-  }, []);
-  return <span className="agents-since">{since(Math.max(now, Date.now()) - Date.parse(started))}</span>;
-}
 
 /** 950, 96K, 1.2M. */
 function tokens(n: number) {

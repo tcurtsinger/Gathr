@@ -143,8 +143,9 @@ async fn act(s: &State, t: &Trace, chat: &str, said: &Value) -> Result<(), Strin
             let folder = folder.ok_or("That folder isn't one of this chat's")?;
             let vars = gathr::run::fresh().await;
             let (shared, chat) = (terminals.clone(), chat.to_string());
-            let opened =
-                tokio::task::spawn_blocking(move || shared.open(&chat, &folder, None, None, vars));
+            let opened = tokio::task::spawn_blocking(move || {
+                shared.open(&chat, &folder, None, None, None, vars)
+            });
             let id = opened
                 .await
                 .map_err(|e| e.to_string())?

@@ -42,6 +42,12 @@ pub struct Info {
     /// How it ended, when it told.
     pub code: Option<u32>,
     pub created_us: i64,
+    /// The agent's turn that ran it, whose message shows it while it runs. None for the person's, and in a terminal
+    /// saved before it was kept: a missing field loads as none.
+    pub turn: Option<String>,
+    /// When its latest run began and ended.
+    pub began_us: Option<i64>,
+    pub ended_us: Option<i64>,
 }
 
 /// What changed, for the windows showing a chat: its list of terminals, or a terminal's output.
@@ -152,8 +158,15 @@ impl Terminals {
             let Some(mut info) = read.and_then(|b| serde_json::from_slice::<Info>(&b).ok()) else {
                 continue;
             };
+            let log = path.with_extension("log");
+            // Still running as the service stopped: it ended about when its output was last saved.
+            if info.running && info.ended_us.is_none() {
+                let saved = std::fs::metadata(&log).and_then(|m| m.modified()).ok();
+                let since = saved.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+                info.ended_us = Some(since.map_or_else(now_us, |d| d.as_micros() as i64));
+            }
             info.running = false;
-            let kept = std::fs::read(path.with_extension("log")).unwrap_or_default();
+            let kept = std::fs::read(log).unwrap_or_default();
             let term = Term {
                 info,
                 printed: kept.len() as u64,
@@ -224,12 +237,13 @@ impl Terminals {
         Some((plain(&bytes), t.printed))
     }
 
-    /// Starts a terminal in `folder`: a shell, or `command` in one. Its id.
+    /// Starts a terminal in `folder`: a shell, or `command` in one, for the agent's `turn` when an agent ran it. Its id.
     pub fn open(
         &self,
         chat: &str,
         folder: &Path,
         agent: Option<&str>,
+        turn: Option<&str>,
         command: Option<&str>,
         vars: Vars,
     ) -> Result<String, Error> {
@@ -254,6 +268,9 @@ impl Terminals {
             running: false,
             code: None,
             created_us: now,
+            turn: turn.map(Into::into),
+            began_us: None,
+            ended_us: None,
         };
         let id = info.id.clone();
         let term = Term {
@@ -326,6 +343,7 @@ impl Terminals {
             t.master = Some(pair.master);
             t.info.running = true;
             t.info.code = None;
+            (t.info.began_us, t.info.ended_us) = (Some(now_us()), None);
             t.stopped = false;
             t.began = t.printed;
             self.save(&t.info, None);
@@ -408,6 +426,7 @@ impl Terminals {
         let Some(t) = terms.get_mut(id) else { return };
         t.info.running = false;
         t.info.code = code.filter(|_| !t.stopped);
+        t.info.ended_us = Some(now_us());
         self.save(&t.info, Some(&t.kept));
         let _ = self.out.send(Out::Listed(t.info.chat.as_str().into()));
         if t.stopped || t.watched || t.info.agent.is_none() {
@@ -608,6 +627,27 @@ mod tests {
 
     use super::*;
 
+    /// A terminal saved before its turn and times were kept still loads, ended, with its output.
+    #[test]
+    fn a_terminal_saved_without_its_turn_still_loads() {
+        let dir = std::env::temp_dir().join(format!("gathr-terminals-{}", crate::ids::uuid()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let id = "01JZ0000000000000000000000";
+        let old = serde_json::json!({
+            "id": id, "chat": "chat", "name": "npm run dev", "folder": "/tmp", "agent": "ann",
+            "command": "npm run dev", "running": true, "code": null, "created_us": 1_700_000_000_000_000_i64,
+        });
+        std::fs::write(dir.join(format!("{id}.json")), old.to_string()).unwrap();
+        std::fs::write(dir.join(format!("{id}.log")), "ready\r\n").unwrap();
+        let terminals = Terminals::load(dir.clone());
+        let info = terminals.info(id).expect("the old terminal loads");
+        assert_eq!(info.agent.as_deref(), Some("ann"));
+        assert!(!info.running && info.turn.is_none() && info.began_us.is_none());
+        assert!(info.ended_us.is_some(), "it ended as the service stopped");
+        assert_eq!(terminals.kept(id), b"ready\r\n");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// The person's command ending by itself tells no end; an agent's does, each run once, with its own last lines.
     #[test]
     fn only_an_agents_command_tells_its_end_once_a_run() {
@@ -618,7 +658,7 @@ mod tests {
         let here = std::env::temp_dir();
         // Answered at once, as terminal_run would be: these end after.
         let open = |agent, command: String| {
-            let opened = terminals.open("chat", &here, agent, Some(&command), vars.clone());
+            let opened = terminals.open("chat", &here, agent, None, Some(&command), vars.clone());
             let id = opened.unwrap();
             terminals.answered(&id);
             id
