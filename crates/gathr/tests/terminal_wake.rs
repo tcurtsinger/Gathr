@@ -1,13 +1,14 @@
 //! An agent's command in a terminal that ends by itself wakes the agent: one turn for it in that chat, with how it
 //! ended and its last line, queued behind the turn it is running. One sent Ctrl+C wakes nobody, nor does one that ended
-//! before terminal_run answered, whose answer says how it ended. Each run would
-//! spend the person's tokens.
+//! before terminal_run answered, whose answer says how it ended. Only the wake's own words show as its quiet
+//! line, not a teammate's message handed into that turn. Each run would spend the person's tokens.
 
 mod common;
 
 use std::time::Duration;
 
-use common::{TempDir, TestService, call_tool, held_recording, sign_in_account, text, until};
+use common::replay::LetGo;
+use common::{TempDir, TestService, call_tool, nth, team, text, until};
 use serde_json::{Value, json};
 
 /// The chat's turns a terminal's end opened: the words of each.
@@ -28,6 +29,25 @@ fn woken(service: &TestService, chat: &str) -> Vec<String> {
         .collect()
 }
 
+/// Claude Code's stand-in saying `@Ann` in each of two turns, each held after the message arrives until the test lets
+/// that engine go (`go.<pid>`).
+fn naming_ann(dir: &std::path::Path) -> std::path::PathBuf {
+    let frames = std::fs::read_to_string(common::recording("signed_in")).unwrap();
+    let frames = frames.replace("Hi!", "@Ann please check the map.");
+    let (first, rest) = frames.split_once('\n').unwrap();
+    let hold = r#"{"dir":"hold","line":"take"}"#;
+    let turn = format!("{first}\n{hold}\n{}\n", rest.trim_end());
+    let file = dir.join("naming.jsonl");
+    std::fs::write(&file, turn.repeat(2)).unwrap();
+    file
+}
+
+/// Lets the engine started on line `n` of `env` go on.
+fn go_to(data: &std::path::Path, n: usize) {
+    let pid = nth(&data.join("env.jsonl"), n)["pid"].as_u64().unwrap();
+    std::fs::write(data.join("go").with_extension(pid.to_string()), "").unwrap();
+}
+
 /// Runs `command` as the agent: its terminal's id. No window shows the chat's terminals.
 fn run(port: u16, token: &str, command: &str) -> String {
     let said = text(&call_tool(
@@ -43,25 +63,14 @@ fn run(port: u16, token: &str, command: &str) -> String {
 #[test]
 fn a_command_that_ends_by_itself_wakes_its_agent_and_a_stopped_one_does_not() {
     let data = TempDir::new();
+    let _go = LetGo(data.0.join("go"));
     let env = data.0.join("env.jsonl");
-    let service = TestService::with_engine(
-        &data.0,
-        &[
-            ("GATHR_REPLAY", &held_recording(&data.0, "signed_in")),
-            ("GATHR_REPLAY_HOLD", &data.0.join("go")),
-            ("GATHR_REPLAY_ENV", &env),
-        ],
-    );
+    let (service, chat, lead) = team(&data.0, &naming_ann(&data.0), &[]);
     let port = service.info.port;
-    let account = service.add_account("Ann's");
-    sign_in_account(&data.0, &account);
-    let ann = service.send(
-        "POST",
-        "/api/agents",
-        json!({ "name": "Ann", "account": account }),
-    );
-    let ann = ann.json()["id"].as_str().unwrap().to_string();
-    let chat = service.new_chat();
+    let history = service.call("GET", &format!("/api/chats/{chat}")).json();
+    let members = history["members"].as_array().unwrap().iter();
+    let ann = members.clone().find(|m| m["name"] == "Ann").unwrap()["agent"].clone();
+    let ann = ann.as_str().unwrap().to_string();
     let message = json!({ "text": "Run the build", "agent": ann });
     let sent = service.send("POST", &format!("/api/chats/{chat}/messages"), message);
     assert_eq!(sent.status, 200, "{}", sent.body);
@@ -115,4 +124,44 @@ fn a_command_that_ends_by_itself_wakes_its_agent_and_a_stopped_one_does_not() {
     // The stopped one and the one that ended at once never woke anyone, a while on.
     std::thread::sleep(Duration::from_secs(3));
     assert_eq!(woken(&service, &chat).len(), 1);
+
+    // The Lead's @Ann handed into the running wake turn: Gathr's copy there shows as itself, not as the wake's line.
+    go_to(&data.0, 0);
+    let wake = until(20, "the wake turn running", || {
+        let history = service.call("GET", &format!("/api/chats/{chat}")).json();
+        let turns = history["turns"].as_array().cloned().unwrap_or_default();
+        let wake = turns.into_iter().find(|t| t["opened"] == "terminal")?;
+        (wake["status"] == "running").then(|| wake["id"].clone())
+    });
+    let started = std::fs::read_to_string(&env).unwrap().lines().count();
+    let path = format!("/api/chats/{chat}/messages");
+    let sent = service.send(
+        "POST",
+        &path,
+        json!({ "text": "Plan the walk", "agent": lead }),
+    );
+    assert_eq!(sent.status, 200, "{}", sent.body);
+    go_to(&data.0, started);
+    let told = until(30, "the Lead's message in the wake turn", || {
+        let history = service.call("GET", &format!("/api/chats/{chat}")).json();
+        let messages = history["messages"].as_array().cloned().unwrap_or_default();
+        let told: Vec<Value> = messages
+            .into_iter()
+            .filter(|m| m["turn"] == wake && m["role"] == "gathr")
+            .collect();
+        told.iter()
+            .any(|m| m["copy_of"].is_string())
+            .then_some(told)
+    });
+    let (copies, own): (Vec<&Value>, Vec<&Value>) =
+        told.iter().partition(|m| m["copy_of"].is_string());
+    assert!(
+        copies.iter().all(|m| m.get("terminal").is_none()),
+        "{told:?}"
+    );
+    assert_eq!(own.len(), 1, "{told:?}");
+    assert!(
+        own[0]["terminal"].as_str().unwrap().starts_with(&first),
+        "{told:?}"
+    );
 }

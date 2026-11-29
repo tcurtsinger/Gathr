@@ -290,8 +290,10 @@ fn message_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     if compacted {
         row["compacted"] = json!(true);
     }
-    // Gathr's words waking an agent whose command ended: their first line, which the window shows.
-    if gathrs && r.get::<_, Option<String>>(14)?.as_deref() == Some("terminal") {
+    // Gathr's words waking an agent whose command ended: their first line, which the window shows. Not
+    // a teammate's message Gathr handed into that turn.
+    let wake = gathrs && row["copy_of"].is_null();
+    if wake && r.get::<_, Option<String>>(14)?.as_deref() == Some("terminal") {
         let first = row["body"]
             .as_str()
             .and_then(|b| b.lines().next())
