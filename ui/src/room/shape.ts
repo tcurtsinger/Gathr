@@ -71,8 +71,9 @@ const open = (t: Turn) => t.status === 'running' || t.status === 'queued';
  * they started; a reply, the service's or the person's, under the main message it answers. Of Gathr's own lines only
  * a compaction's shows, as a quiet line, as does each agent joining or leaving the assistant's chat (the line that
  * opens an answered question's turn isn't: the question's card shows the answer); the words waking an agent whose
- * terminal command ended show on that turn's card. A turn that said nothing and ended shows nothing, nor does a
- * compaction's turn. An agent's question to the person sits in the main chat when it was asked.
+ * terminal command ended show on that turn's card. A turn that said nothing and ended shows nothing (while something it
+ * started still runs, a card with only that), nor does a compaction's turn. An agent's question to the person sits in
+ * the main chat when it was asked.
  */
 export function shape(s: RoomState): (Item | Asked | Line)[] {
   const byTurn = new Map<string, Message[]>();
@@ -85,6 +86,7 @@ export function shape(s: RoomState): (Item | Asked | Line)[] {
     if (m.role !== 'assistant' || !m.turn) continue;
     byTurn.set(m.turn, [...(byTurn.get(m.turn) ?? []), m]);
   }
+  const left = new Set(s.background.flatMap((b) => (b.ended ? [] : [b.turn])));
   const cards = new Map<string, Card>();
   for (const id of new Set([...Object.keys(s.turns), ...byTurn.keys()])) {
     const mine = byTurn.get(id) ?? [];
@@ -111,8 +113,11 @@ export function shape(s: RoomState): (Item | Asked | Line)[] {
     const blocks = mine.flatMap((m) =>
       m.kind === 'block' && typeof m.body === 'object' ? [{ ...(m.body as Block), message: m.id }] : [],
     );
-    if (!text && !blocks.length && turn.status === 'done') continue;
+    // A turn that said nothing shows only while something it started still runs, then only that.
+    const silent = !text && !blocks.length && turn.status === 'done';
+    if (silent && !left.has(id)) continue;
     const steps = mine.flatMap((m): Step[] => {
+      if (silent) return [];
       if (m.kind === 'tool') return [m.body as ToolBody];
       return m.kind === 'text' && m !== shown && m.body ? [{ note: m.body as string }] : [];
     });

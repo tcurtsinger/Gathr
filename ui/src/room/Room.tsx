@@ -22,6 +22,7 @@ import { FilesCard } from './FilesCard';
 import { type Made, notesOf, readNote } from './note';
 import { type OnAnswer, QuestionCard, waits } from './Question';
 import { Quiet } from './Quiet';
+import { LeftRunning, leftOf, StillWorking } from './Running';
 import { Shown } from './Shown';
 import {
   type Card,
@@ -76,6 +77,8 @@ export interface Acts {
   changes?: () => void;
   /** Shows one of the chat's terminals in its tab. */
   terminal?: (id: string) => void;
+  /** Shows the chat's Background tab. */
+  background?: () => void;
   /** Answers a question from its card; unset in an archived chat. */
   answer?: OnAnswer;
   /** Sends the person's message that started a failed turn again, to the same agent. Unset in an archived chat. */
@@ -149,7 +152,7 @@ const Items = memo(function Items({
     found,
     notes: notesOf(state.messages, state.turns),
     openers: openersOf(state.messages),
-    behind: behindOf(state.background),
+    behind: leftOf(state.background),
   };
   return shape(state).map((item) => {
     if (item.kind === 'said') return <You key={item.id} said={item} ctx={ctx} />;
@@ -172,15 +175,8 @@ interface Ctx {
   notes: Made[];
   /** The person's message that started each turn, by the turn: what Retry sends again. */
   openers: Map<string, Message>;
-  /** When the oldest command each turn left running in the background began, by the turn. */
-  behind: Map<string, string>;
-}
-
-/** When the oldest command each turn left running in the background began, by the turn: its card still works. */
-function behindOf(background: Background[]) {
-  const by = new Map<string, string>();
-  for (const b of background) if (!b.ended && !by.has(b.turn)) by.set(b.turn, b.started);
-  return by;
+  /** What each turn left running, by the turn. */
+  behind: Map<string, Background[]>;
 }
 
 /** The person's message that started each turn, by the turn. */
@@ -371,6 +367,7 @@ function Main({ card, ctx }: { card: Card; ctx: Ctx }) {
           />
         )}
         <Asks turn={card.id} agent={agent} ctx={ctx} />
+        <Left id={card.id} ctx={ctx} />
       </article>
       {running && (
         <div className="room-bar room-live">
@@ -382,11 +379,7 @@ function Main({ card, ctx }: { card: Card; ctx: Ctx }) {
         <Bar
           name={ctx.people.name(agent)}
           state={
-            ctx.behind.has(card.id) ? (
-              <Behind started={ctx.behind.get(card.id) ?? ''} />
-            ) : (
-              card.turn.status !== 'done' && <State card={card} />
-            )
+            ctx.behind.has(card.id) ? <StillWorking /> : card.turn.status !== 'done' && <State card={card} />
           }
           text={card.text ?? ''}
           said={card.said}
@@ -399,15 +392,10 @@ function Main({ card, ctx }: { card: Card; ctx: Ctx }) {
   );
 }
 
-/** Under a card whose turn ended with a command still running in the background: Working, as long as that has run. */
-function Behind({ started }: { started: string }) {
-  const now = useNow(true);
-  return (
-    <span className="room-state live">
-      <StateMark state="working" size={12} spin />
-      Working · {since(now - Date.parse(started))}
-    </span>
-  );
+/** At a message's foot, what its turn left running. */
+function Left({ id, ctx }: { id: string; ctx: Ctx }) {
+  const left = ctx.behind.get(id);
+  return left ? <LeftRunning tasks={left} open={ctx.acts} /> : null;
 }
 
 /** Under the card, after the agent's name: "Working · 2m" while it runs, or why it stopped short. */
@@ -919,6 +907,7 @@ function Reply({ item, ctx }: { item: Item; ctx: Ctx }) {
         <Kept card={item} ctx={ctx} />
         {!running && <Bar text={item.text ?? ''} said={item.said} last={item.last} ctx={ctx} />}
         <Asks turn={item.id} agent={agent} ctx={ctx} />
+        <Left id={item.id} ctx={ctx} />
       </div>
     </div>
   );

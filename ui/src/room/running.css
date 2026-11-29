@@ -1,0 +1,79 @@
+/* One thing an agent left running: its mark, the command on one line, how long. In the Agents panel and at a message's foot. */
+.run-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: calc(100% + 12px);
+  min-width: 0;
+  min-height: 0;
+  margin: 0 -6px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  color: inherit;
+  text-align: left;
+}
+.run-row:disabled {
+  opacity: 1;
+}
+.run-row:not(:disabled):hover {
+  background: var(--hover-tint);
+}
+.run-row > svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--muted-foreground);
+}
+.run-what {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.run-what[data-cmd] {
+  font-family: var(--font-mono, ui-monospace, "Cascadia Mono", Consolas, monospace);
+  font-size: 12.5px;
+}
+.run-since {
+  margin-left: auto;
+  padding-left: 8px;
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* At a message's foot, under a hairline: quiet, as the line of the terminal that woke it, its clock in the attention blue. */
+.room-running {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+}
+.room-card > .room-running {
+  margin: 0 18px;
+  padding: 6px 0 8px;
+  border-top: 1px solid var(--border);
+}
+/* A message that is only what its turn left running. */
+.room-card > .room-running:first-child {
+  padding-top: 8px;
+  border-top: 0;
+}
+.room-reply .room-running {
+  margin-top: 4px;
+}
+.room-running .run-row {
+  padding: 2px 6px;
+}
+.room-running .run-row > svg {
+  width: 13px;
+  height: 13px;
+}
+.room-running .run-row:hover:enabled {
+  background: none;
+  color: var(--foreground);
+}
+.room-running .run-since {
+  color: var(--attention);
+}

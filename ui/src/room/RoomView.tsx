@@ -32,6 +32,7 @@ import { TopLine } from '../TopLine';
 import { AgentsPanel } from './AgentsPanel';
 import { NeedsYou } from './Question';
 import { type Found, people as peopleOf, Room } from './Room';
+import { useBackground } from './Running';
 import {
   openBackground,
   openChanges,
@@ -96,7 +97,10 @@ interface Props {
 /** A chat: the middle of the window, and its sidebar. */
 export function RoomView(props: Props) {
   const { chat, agents, draft, picks = [], onDraft, unsent, onUnsent } = props;
-  const { state, failure, reload, approve, answer } = useRoom(chat.id);
+  const { state: told, failure, reload, approve, answer } = useRoom(chat.id);
+  // What agents left running counts their commands in the chat's terminals too.
+  const background = useBackground(chat.id, told.background);
+  const state = useMemo(() => ({ ...told, background }), [told, background]);
   useCard(failure, { label: 'Retry', run: reload });
   // A refused Stop, Pause or like.
   const [refused, setRefused] = useState<Failure>();
@@ -201,6 +205,10 @@ export function RoomView(props: Props) {
         latest.current.onSidebar(true);
         openTerminalTab(id, terminal);
       },
+      background: () => {
+        latest.current.onSidebar(true);
+        openBackground(id);
+      },
       answer: archived ? undefined : answer,
       retry: archived
         ? undefined
@@ -248,10 +256,7 @@ export function RoomView(props: Props) {
               people={team}
               signedOut={props.signedOut}
               onSignIn={props.onSignIn}
-              onBackground={() => {
-                props.onSidebar(true);
-                openBackground(chat.id);
-              }}
+              open={acts}
             />
             <NeedsYou
               questions={state.questions}

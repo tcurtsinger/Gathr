@@ -202,10 +202,11 @@ impl Tools {
         }
         let vars = gathr::run::fresh().await;
         let terminals = self.state.terminals.clone();
-        let chat = caller.chat.clone();
+        let (chat, turn) = (caller.chat.clone(), caller.on().map(|on| on.turn));
         let place = folder.clone();
         let opened = tokio::task::spawn_blocking(move || {
-            terminals.open(&chat, &place, Some(&agent), Some(&command), vars)
+            let (agent, command) = (Some(agent.as_str()), Some(command.as_str()));
+            terminals.open(&chat, &place, agent, turn.as_deref(), command, vars)
         });
         let id = opened
             .await
