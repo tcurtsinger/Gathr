@@ -56,6 +56,7 @@ impl Task {
             reply: None,
             streamed: false,
             worded: false,
+            agreed: false,
             tools: HashMap::new(),
             thought: None,
             thought_began: None,

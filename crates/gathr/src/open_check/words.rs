@@ -6,16 +6,15 @@ use rusqlite::Connection;
 use crate::Error;
 use crate::agents::name_of;
 
-/// How a check that holds up or finds nothing ends, and how an objection reads. The answer is named
-/// by `answer`, never by its id, which an agent then wrote into its words (0082). An objection
-/// starts with REPLY, which files it under the answer.
+/// How a check that holds up or finds nothing ends, and how an objection reads: AGREE puts the member's thumbs-up
+/// on the answer (`reactions::agree`). An objection starts with REPLY, which marks it as an answer to the lead.
 fn verdict(author: &str) -> String {
     format!(
-        "If it holds up, call react with message \"answer\", then end your turn with only NO_REPLY: that thumbs-up \
-         is your whole check, so write nothing else, not even what you checked. If something in it is wrong, \
-         missing or claimed without evidence, say what in a few lines with your evidence, start with REPLY on a \
-         line of its own to comment on {author}'s message. Object only to what would mislead the person: wording \
-         you would have put differently is not a reason."
+        "If it holds up, end your turn with only AGREE: your thumbs-up goes on the answer and is your whole \
+         check, so write nothing else, not even what you checked. If something in it is wrong, missing or claimed \
+         without evidence, start with REPLY on a line of its own, quote the line as a markdown blockquote \
+         (> {author}: their words) and say what is wrong in a few lines with your evidence. Object only to what \
+         would mislead the person: wording you would have put differently is not a reason."
     )
 }
 
@@ -54,7 +53,7 @@ pub(super) fn check(
         asked,
         format!("{author}'s answer:\n{}", body(answer)?),
         format!(
-            "{} If there's nothing to check, such as small talk, write only NO_REPLY.",
+            "{} If there's nothing to check, such as small talk, write only AGREE.",
             verdict(&author)
         ),
     ];

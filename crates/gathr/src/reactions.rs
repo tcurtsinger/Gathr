@@ -89,6 +89,43 @@ pub fn add(
     })
 }
 
+/// The thumbs-up of a turn that ended on AGREE, on the message it answers: the answer it checked, else the last
+/// message of the person's or another agent's that reached it. Its agent and what was added; none when it answers no
+/// such message, or gave a thumbs-up of its own in the turn.
+pub fn agree(conn: &Connection, turn: &str, trace: &str) -> Result<Option<(String, Added)>, Error> {
+    let found: Option<(String, String, bool)> = conn
+        .query_row(
+            "SELECT u.chat_id, u.agent_id, EXISTS (SELECT 1 FROM reactions r WHERE r.chat_id = u.chat_id
+                    AND r.agent_id = u.agent_id AND r.created_ts >= u.created_ts)
+             FROM turns u WHERE u.id = ?1 AND u.agent_id IS NOT NULL",
+            [turn],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let Some((chat, agent, false)) = found else {
+        return Ok(None);
+    };
+    let answers = "SELECT o.id FROM messages c JOIN messages o ON o.id = COALESCE(c.copy_of, c.id)
+                   LEFT JOIN turns ot ON ot.id = o.turn_id
+                   WHERE c.turn_id = ?1 AND o.kind = 'text'
+                     AND (o.role = 'user' OR (o.role = 'assistant' AND ot.agent_id IS NOT ?2))
+                   ORDER BY c.ts DESC, c.rowid DESC LIMIT 1";
+    let message = match crate::open_check::answer_of(conn, turn) {
+        Ok(answer) => Some(answer),
+        Err(Error::Refused(_)) => conn
+            .query_row(answers, [turn, &agent], |r| r.get::<_, String>(0))
+            .optional()?,
+        Err(e) => return Err(e),
+    };
+    let Some(message) = message else {
+        return Ok(None);
+    };
+    Ok(Some((
+        agent.clone(),
+        add(conn, &chat, &message, &agent, trace)?,
+    )))
+}
+
 /// The chat's thumbs-ups on its history, oldest first.
 pub fn on_history(conn: &Connection, chat: &str, history: &mut Value) -> Result<(), Error> {
     let mut statement = conn.prepare_cached(

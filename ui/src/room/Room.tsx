@@ -1,7 +1,7 @@
-import { BookOpen, Check, ChevronRight, CircleAlert, Copy, Plug, ThumbsUp, User } from 'lucide-react';
+import { BookOpen, Check, ChevronRight, CircleAlert, Copy, Plug, ThumbsUp } from 'lucide-react';
 import { memo, type ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { api, type Background, type Member, type Message, type Reaction } from '../api';
+import { api, type Background, type Member, type Message, type Reaction, type Turn } from '../api';
 import { type Approval, AskApproval } from '../components/Approval';
 import { DesignsMark } from '../components/DesignsMark';
 import { AppLogo, appName } from '../components/EngineLogo';
@@ -99,7 +99,7 @@ interface Props {
   state: RoomState;
   people: People;
   acts: Acts;
-  /** Scrolled to and marked briefly once it is drawn; a reply's thread opens for it. */
+  /** Scrolled to and marked briefly once it is drawn. */
   found?: Found;
   /** Above the messages: a new chat's greeting. */
   header?: ReactNode;
@@ -109,7 +109,7 @@ interface Props {
   children?: ReactNode;
 }
 
-/** The room: the person's messages and each agent's main message, replies to an agent tucked under it. */
+/** The room: the person's messages and each agent's, one chat in order, then who is at work with nothing to show. */
 export function Room({ chat, project, state, people, acts, found, header, after, children }: Props) {
   const scroll = useStuck(state, found);
   return (
@@ -133,7 +133,7 @@ export function Room({ chat, project, state, people, acts, found, header, after,
   );
 }
 
-/** The thread itself, drawn again only when what it shows changes: typing in the box beneath leaves it be. */
+/** The chat itself, drawn again only when what it shows changes: typing in the box beneath leaves it be. */
 const Items = memo(function Items({
   chat,
   project,
@@ -154,13 +154,48 @@ const Items = memo(function Items({
     openers: openersOf(state.messages),
     behind: leftOf(state.background),
   };
-  return shape(state).map((item) => {
-    if (item.kind === 'said') return <You key={item.id} said={item} ctx={ctx} />;
-    if (item.kind === 'card') return <Main key={item.id} card={item} ctx={ctx} />;
-    if (item.kind === 'line') return <Quiet key={item.id} line={item} people={people} />;
-    return <QuestionCard key={item.id} question={item.question} people={people} onAnswer={acts.answer} />;
-  });
+  const { items, working } = shape(state);
+  return (
+    <>
+      {items.map((item) => {
+        if (item.kind === 'said') return <You key={item.id} said={item} ctx={ctx} />;
+        if (item.kind === 'card') return <Main key={item.id} card={item} ctx={ctx} />;
+        if (item.kind === 'line') return <Quiet key={item.id} line={item} people={people} />;
+        return <QuestionCard key={item.id} question={item.question} people={people} onAnswer={acts.answer} />;
+      })}
+      <AtWork turns={working} people={people} />
+    </>
+  );
 });
+
+/** "Cass", "Cass and Juno", "Cass, Juno and Pia". */
+const listed = (names: string[]) =>
+  names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+
+/**
+ * At the chat's foot, who is at work with nothing to show yet (the owner's pick, 2026-11-29): "Orin is working · 4s",
+ * "Cass, Juno and Pia are checking" while they check the lead's answer. No empty card: an agent's card comes with its
+ * first words or step, and a check that ends in a thumbs-up never has one.
+ */
+function AtWork({ turns, people }: { turns: Turn[]; people: People }) {
+  const now = useNow(turns.length > 0);
+  if (!turns.length) return null;
+  const agents = [...new Set(turns.map((t) => t.agent ?? ''))];
+  const doing = turns.every((t) => t.opened === 'check') ? 'checking' : 'working';
+  const began = turns[0].created ? Date.parse(turns[0].created) : now;
+  return (
+    <div className="room-at-work room-state live" role="status">
+      {agents.map((a) => (
+        <Face key={a} agent={people.face(a)} size={16} />
+      ))}
+      <StateMark state="working" size={12} spin />
+      <span>
+        {listed(agents.map(people.name))} {agents.length === 1 ? 'is' : 'are'} {doing}
+        {turns.length === 1 && ` · ${since(now - began)}`}
+      </span>
+    </div>
+  );
+}
 
 interface Ctx {
   chat: string;
@@ -193,8 +228,8 @@ function holds(item: Item, message?: string) {
 }
 
 /**
- * The person's message: a bubble at the right, its files' tiles under the words, with its replies under it when it has
- * any. Files alone sit without a bubble. Its bar is under it. Words an app sent for them are drawn as `Outside` does.
+ * The person's message: a bubble at the right, its files' tiles under the words. Files alone sit without a bubble. Its
+ * bar is under it. Words an app sent for them are drawn as `Outside` does.
  */
 function You({ said, ctx }: { said: Said; ctx: Ctx }) {
   if (said.message.app) return <Outside said={said} app={said.message.app} ctx={ctx} />;
@@ -223,7 +258,6 @@ function You({ said, ctx }: { said: Said; ctx: Ctx }) {
         said={[said.message]}
         ctx={ctx}
       />
-      {said.replies.length > 0 && <Thread replies={said.replies} ctx={ctx} />}
     </div>
   );
 }
@@ -244,7 +278,6 @@ function Outside({ said, app, ctx }: { said: Said; app: string; ctx: Ctx }) {
         <Words className="room-body" text={body} chat={ctx.chat} names={ctx.people.names} />
       </article>
       <Bar name={name} time={said.message.time} text={split(body).words} said={[said.message]} ctx={ctx} />
-      {said.replies.length > 0 && <Thread replies={said.replies} ctx={ctx} />}
     </div>
   );
 }
@@ -318,8 +351,8 @@ function Picked({ message, words: text }: { message: Message; words: string }) {
 }
 
 /**
- * An agent's main message: its picture in the margin, the card, its name under it, then its replies folded. The card
- * has no head; one waiting on the person has a blue frame. The lead's picture has "Lead" under it.
+ * An agent's message: its picture in the margin, the card, its name under it. The card has no head; one waiting on
+ * the person has a blue frame. The lead's picture has "Lead" under it.
  */
 function Main({ card, ctx }: { card: Card; ctx: Ctx }) {
   // A turn sent to no agent has none: it is drawn as "An agent".
@@ -387,7 +420,6 @@ function Main({ card, ctx }: { card: Card; ctx: Ctx }) {
           ctx={ctx}
         />
       )}
-      {card.replies.length > 0 && <Thread replies={card.replies} ctx={ctx} />}
     </div>
   );
 }
@@ -685,7 +717,6 @@ function Kept({ card, ctx }: { card: Card; ctx: Ctx }) {
 }
 
 interface BarProps {
-  /** Left out in a thread, where the time is beside the name. */
   time?: string | null;
   /** A scheduled run's words: when they were due, said in place of the time. */
   scheduled?: string;
@@ -706,14 +737,15 @@ interface BarProps {
 
 /**
  * The thin row under a message (the owner's pick, 2026-11-22): under a card, who said it; the time, on the person's own
- * words; Copy, then the one thumbs-up with its number last, so a growing number moves nothing. The thumb is filled once the person gave theirs, and who gave one shows
- * while the pointer is on it. On the person's own message the thumb is there only once an agent gave one.
+ * words; Copy, then the one thumbs-up, last, so what it grows by moves nothing: after it the face of each agent that
+ * gave one (the owner's pick, 2026-11-29). The thumb is filled once the person gave theirs. On the person's own message
+ * the thumb is there only once an agent gave one.
  */
 function Bar({ time, scheduled, from, text, said, last, name, state, ctx }: BarProps) {
   const [copied, setCopied] = useState(false);
   const ids = new Set(said.map((m) => m.id));
   const given = ctx.reactions.filter((r) => ids.has(r.message));
-  const who = [...new Set(given.map((r) => (r.agent === PERSON ? 'You' : ctx.people.name(r.agent))))];
+  const agents = [...new Set(given.flatMap((r) => (r.agent === PERSON ? [] : [r.agent])))];
   const mine = given.some((r) => r.agent === PERSON);
   const like = ctx.acts.like;
   const press = last && like ? () => like(last.id, !mine) : undefined;
@@ -749,7 +781,11 @@ function Bar({ time, scheduled, from, text, said, last, name, state, ctx }: BarP
         </IconButton>
       )}
       {(press || given.length > 0) && (
-        <span className="room-thumb" data-mine={mine || undefined}>
+        <span
+          className="room-thumb"
+          data-mine={mine || undefined}
+          data-given={agents.length > 0 || undefined}
+        >
           {press ? (
             <IconButton aria-label="Like" aria-pressed={mine} onClick={press}>
               <ThumbsUp className="room-bar-icon" />
@@ -757,8 +793,9 @@ function Bar({ time, scheduled, from, text, said, last, name, state, ctx }: BarP
           ) : (
             <ThumbsUp className="room-bar-icon room-thumb-still" aria-hidden="true" />
           )}
-          {given.length > 0 && <b>{given.length}</b>}
-          {who.length > 0 && <span className="room-tip">{who.join(', ')}</span>}
+          {agents.map((a) => (
+            <Face key={a} agent={ctx.people.face(a)} size={16} label={ctx.people.name(a)} />
+          ))}
         </span>
       )}
     </div>
@@ -780,135 +817,6 @@ function Asks({ turn, agent, ctx }: { turn: string; agent: string; ctx: Ctx }) {
           actions={ctx.acts}
         />
       ))}
-    </div>
-  );
-}
-
-/**
- * Replies to a message, tucked under it. Folded, a row of overlapping faces, one per reply, and the count; a click opens
- * the thread. Open, "Hide replies" at the foot folds it again.
- */
-function Thread({ replies, ctx }: { replies: Item[]; ctx: Ctx }) {
-  const [opened, setOpen] = useState(false);
-  // A search hit on one of the replies opens them.
-  const [seen, setSeen] = useState<string>();
-  if (ctx.found !== seen) {
-    setSeen(ctx.found);
-    if (replies.some((r) => holds(r, ctx.found))) setOpen(true);
-  }
-  // A reply that waits for an approval is never folded away.
-  const waits = replies.some((r) => ctx.approvals.some((a) => a.turn === r.id));
-  const open = opened || waits;
-  const count = `${replies.length} ${replies.length === 1 ? 'reply' : 'replies'}`;
-  return (
-    <div className="room-thread">
-      {!open && (
-        <button type="button" className="room-peek" aria-expanded={false} onClick={() => setOpen(true)}>
-          <span className="room-peek-faces">
-            {replies.map((r) =>
-              r.kind === 'card' ? (
-                <Face key={r.id} agent={ctx.people.face(r.turn.agent ?? '')} size={16} />
-              ) : r.message.app ? (
-                <span key={r.id} className="room-peek-other">
-                  <AppLogo app={r.message.app} className="room-reply-logo" />
-                </span>
-              ) : (
-                <span key={r.id} className="room-peek-other room-peek-you">
-                  <User />
-                </span>
-              ),
-            )}
-          </span>
-          <span className="room-peek-count">{count}</span>
-        </button>
-      )}
-      {open && (
-        <div className="room-replies">
-          {replies.map((r) => (
-            <Reply key={r.id} item={r} ctx={ctx} />
-          ))}
-        </div>
-      )}
-      {open && !waits && (
-        <button type="button" className="room-fold" aria-expanded onClick={() => setOpen(false)}>
-          <b>Hide replies</b>
-        </button>
-      )}
-    </div>
-  );
-}
-
-/** One reply in a thread: a small picture, the name (and the time, on the person's own), the words. */
-function Reply({ item, ctx }: { item: Item; ctx: Ctx }) {
-  const app = item.kind === 'said' && item.message.app;
-  if (item.kind === 'said' && app) {
-    const body = item.message.body as string;
-    return (
-      <div className="room-reply" data-reply={item.id} data-found={holds(item, ctx.found)}>
-        <AppLogo app={app} className="room-reply-logo" />
-        <div>
-          <div className="room-line">
-            <b>{appName(app)}</b> <span className="room-time">{clock(item.message.time)}</span>
-          </div>
-          <Words className="room-said" text={body} chat={ctx.chat} names={ctx.people.names} />
-          <Bar text={split(body).words} said={[item.message]} ctx={ctx} />
-        </div>
-      </div>
-    );
-  }
-  if (item.kind === 'said') {
-    const { words, files } = split(item.message.body as string);
-    return (
-      <div className="room-reply mine" data-reply={item.id} data-found={holds(item, ctx.found)}>
-        <span />
-        <div>
-          <div className="room-line">
-            <b>You</b> <span className="room-time">{clock(item.message.time)}</span>
-          </div>
-          {words && (
-            <p>
-              <Picked message={item.message} words={words} />
-            </p>
-          )}
-          {files.length > 0 && <PathTiles chat={ctx.chat} paths={files} />}
-          <Bar text={words} said={[item.message]} ctx={ctx} />
-        </div>
-      </div>
-    );
-  }
-  const agent = item.turn.agent ?? '';
-  const running = working(item);
-  const needs = ctx.approvals.some((a) => a.turn === item.id);
-  return (
-    <div className="room-reply" data-reply={item.id} data-found={holds(item, ctx.found)}>
-      <Face agent={ctx.people.face(agent)} size={20} />
-      <div>
-        <div className="room-line">
-          <b>{ctx.people.name(agent)}</b>{' '}
-          {needs ? (
-            <span className="room-state live">Needs you</span>
-          ) : (
-            (running || ctx.behind.has(item.id)) && <span className="room-state live">Working</span>
-          )}
-        </div>
-        {item.woke && <WokeBy chat={ctx.chat} woke={item.woke} onOpen={ctx.acts.terminal} />}
-        {item.text && (
-          <Words
-            className="room-said"
-            text={item.text}
-            chat={ctx.chat}
-            names={ctx.people.names}
-            agent={agent}
-          />
-        )}
-        <Why card={item} ctx={ctx} />
-        <Shown chat={ctx.chat} blocks={item.blocks} />
-        {!running && <FilesCard steps={item.steps} agent={agent} onView={ctx.acts.changes} />}
-        <Kept card={item} ctx={ctx} />
-        {!running && <Bar text={item.text ?? ''} said={item.said} last={item.last} ctx={ctx} />}
-        <Asks turn={item.id} agent={agent} ctx={ctx} />
-        <Left id={item.id} ctx={ctx} />
-      </div>
     </div>
   );
 }

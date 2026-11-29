@@ -1,7 +1,8 @@
 //! `@Name` in an agent's words wakes that member when its turn ends (0081): into its running turn in
 //! the chat, joined to its turn queued there, or a turn of its own answering the sender's, which a
 //! pause holds. Each counts as a hand-off; past the limit the chat pauses. Then the team's check, and
-//! once the chat is quiet, the hand-back to an agent whose board line still says doing.
+//! once the chat is quiet, the hand-back to an agent whose board line still says doing. Before all of it, a turn
+//! that ended on AGREE gives its thumbs-up.
 
 use std::sync::Arc;
 
@@ -16,6 +17,8 @@ pub struct Ended {
     pub chat: String,
     pub turn: String,
     pub trace: String,
+    /// Its last words were only AGREE (`room::agrees`).
+    pub agreed: bool,
 }
 
 /// Wakes each member the ended turn's words name, when it ended `done`. Apart from the agent's own
@@ -24,6 +27,9 @@ pub struct Ended {
 /// queued or running, each agent whose board line still says doing gets its turn back (`nudge`).
 pub fn wake(chats: Arc<Chats>, ended: Ended, done: bool) {
     tokio::spawn(async move {
+        if done && ended.agreed {
+            agreed(&chats, &ended).await;
+        }
         if done {
             woken(&chats, &ended).await;
         }
@@ -44,6 +50,32 @@ pub fn wake(chats: Arc<Chats>, ended: Ended, done: bool) {
         }
         hand_back(&chats, &ended).await;
     });
+}
+
+/// The thumbs-up of a turn that ended on AGREE, on the message it answers, told to the windows as `react`'s is.
+/// Only how the chat reads: a failure is recorded and holds nothing up.
+async fn agreed(chats: &Arc<Chats>, ended: &Ended) {
+    let (turn, trace) = (ended.turn.clone(), ended.trace.clone());
+    let given = chats.writer.call(move |c| {
+        let tx = c.transaction()?;
+        let given = gathr::reactions::agree(&tx, &turn, &trace)?;
+        tx.commit()?;
+        Ok::<_, gathr::Error>(given)
+    });
+    match given.await {
+        Some(Ok(Some((agent, added)))) if added.new => {
+            let reaction = json!({ "message": added.message, "agent": agent, "time": added.time });
+            chats.publish(json!({ "type": "reaction", "chat": ended.chat, "reaction": reaction }));
+        }
+        Some(Err(e)) => {
+            let event = Event::point("gathr.message.reaction")
+                .trace(&ended.trace)
+                .chat(&ended.chat)
+                .error("sqlite");
+            chats.writer.record(event.attr("why", e.to_string()));
+        }
+        _ => {}
+    }
 }
 
 async fn hand_back(chats: &Arc<Chats>, ended: &Ended) {

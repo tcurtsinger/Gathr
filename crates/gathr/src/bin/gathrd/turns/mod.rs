@@ -126,12 +126,14 @@ struct Running {
     /// `partial`'s length in UTF-16 units, as the window counts it: each delta says where it starts,
     /// so a window that read `partial` in a chat's history skips what that already held.
     partial_units: usize,
-    /// How `partial` starts, once known (`room::start`): the bytes of its REPLY or NO_REPLY line,
+    /// How `partial` starts, once known (`room::start`): the bytes of its REPLY or AGREE line,
     /// which are never sent, and the message the words sit under. `partial_units` counts what is sent.
     reply: Option<(usize, Option<String>)>,
     streamed: bool,
-    /// It has saved words: a NO_REPLY after them is saved too (`save_reply`).
+    /// It has saved words: an AGREE after them is saved too (`save_reply`).
     worded: bool,
+    /// Its newest words were only AGREE: ending on them, its thumbs-up goes on the message it answers.
+    agreed: bool,
     /// Tool calls under way.
     tools: HashMap<String, OpenTool>,
     thought: Option<thinking::OpenThought>,
@@ -164,7 +166,7 @@ struct Running {
 }
 
 impl Running {
-    /// What was sent of the words streaming now: never a REPLY or NO_REPLY line, nor what may still
+    /// What was sent of the words streaming now: never a REPLY or AGREE line, nor what may still
     /// be one.
     fn shown(&self) -> &str {
         self.reply

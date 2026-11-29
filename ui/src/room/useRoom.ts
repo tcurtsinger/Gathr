@@ -21,8 +21,6 @@ export interface RoomState {
   turns: Record<string, Turn>;
   /** Each running turn's words not saved yet. */
   partial: Record<string, string>;
-  /** The main message each streaming reply sits under, before its words are saved. */
-  under: Record<string, string>;
   members: Member[];
   reactions: Reaction[];
   approvals: Approval[];
@@ -37,7 +35,6 @@ export const emptyRoom: RoomState = {
   messages: [],
   turns: {},
   partial: {},
-  under: {},
   members: [],
   reactions: [],
   approvals: [],
@@ -51,7 +48,6 @@ export function fromHistory(h: History): RoomState {
     messages: h.messages,
     turns: Object.fromEntries(h.turns.map((t) => [t.id, t])),
     partial: Object.fromEntries((h.streaming ?? []).map((s) => [s.turn, s.text])),
-    under: Object.fromEntries((h.streaming ?? []).flatMap((s) => (s.reply_to ? [[s.turn, s.reply_to]] : []))),
     members: h.members ?? [],
     reactions: h.reactions ?? [],
     approvals: h.approvals.map((a) => ({
@@ -74,12 +70,8 @@ export function apply(s: RoomState, e: LiveEvent): RoomState {
       const was = s.partial[e.turn] ?? '';
       const at = e.at ?? was.length;
       if (at + e.text.length <= was.length) return s;
-      // Each block of words says where it sits: a turn's last one decides.
-      const { [e.turn]: _, ...rest } = s.under;
-      const under = e.reply_to ? { ...rest, [e.turn]: e.reply_to } : rest;
       return {
         ...s,
-        under,
         partial: { ...s.partial, [e.turn]: was + e.text.slice(Math.max(0, was.length - at)) },
       };
     }

@@ -11,7 +11,7 @@ export type Step = ToolBody | Note;
 /** An agent's terminal command that ended by itself: its name, its exit code (null when it didn't say), its id. */
 export type Woke = NonNullable<Message['terminal']>;
 
-/** An agent's turn as a card: its last words, its steps, and the replies tucked under it. */
+/** An agent's turn as a card: its last words and its steps. */
 export interface Card {
   kind: 'card';
   id: string;
@@ -27,7 +27,6 @@ export interface Card {
   /** What it showed, in the order it showed it: drawn under its words. */
   blocks: Block[];
   at: number;
-  replies: Item[];
   /** The command in a terminal whose end woke the agent for this turn. */
   woke?: Woke;
 }
@@ -38,7 +37,6 @@ export interface Said {
   id: string;
   message: Message;
   at: number;
-  replies: Item[];
 }
 
 /** An agent's question to the person: a card of its own, at the time it was asked. */
@@ -66,16 +64,23 @@ export type Item = Card | Said;
 const time = (iso?: string | null) => (iso ? Date.parse(iso) : Number.NaN);
 const open = (t: Turn) => t.status === 'running' || t.status === 'queued';
 
+/** The room as the screen shows it: what was said, in order, and the turns at work with nothing to show yet. */
+export interface Shaped {
+  items: (Item | Asked | Line)[];
+  working: Turn[];
+}
+
 /**
- * The room as the screen shows it: the person's messages and each agent's main message in the main chat, by when
- * they started; a reply, the service's or the person's, under the main message it answers. Of Gathr's own lines only
- * a compaction's shows, as a quiet line, as does each agent joining or leaving the assistant's chat (the line that
- * opens an answered question's turn isn't: the question's card shows the answer); the words waking an agent whose
- * terminal command ended show on that turn's card. A turn that said nothing and ended shows nothing (while something it
- * started still runs, a card with only that), nor does a compaction's turn. An agent's question to the person sits in
- * the main chat when it was asked.
+ * The room as the screen shows it, one chat in the order things started (the owner's pick, 2026-11-29): the person's
+ * messages and each agent's message, none under another. Of Gathr's own lines only a compaction's shows, as a quiet
+ * line, as does each agent joining or leaving the assistant's chat (the line that opens an answered question's turn
+ * isn't: the question's card shows the answer); the words waking an agent whose terminal command ended show on that
+ * turn's card. A running turn has a card once it has words or steps to show, a check of the lead's answer only once it
+ * has words, since most end in a thumbs-up: until then it is in `working`. A turn that said nothing and ended shows
+ * nothing (while something it started still runs, a card with only that), nor does a compaction's turn. An agent's
+ * question to the person sits in the chat when it was asked.
  */
-export function shape(s: RoomState): (Item | Asked | Line)[] {
+export function shape(s: RoomState): Shaped {
   const byTurn = new Map<string, Message[]>();
   // The person's message that opened a turn: the service makes the turn just before it, and its card goes after it.
   const opener = new Map<string, number>();
@@ -87,7 +92,8 @@ export function shape(s: RoomState): (Item | Asked | Line)[] {
     byTurn.set(m.turn, [...(byTurn.get(m.turn) ?? []), m]);
   }
   const left = new Set(s.background.flatMap((b) => (b.ended ? [] : [b.turn])));
-  const cards = new Map<string, Card>();
+  const cards: Card[] = [];
+  const working: Turn[] = [];
   for (const id of new Set([...Object.keys(s.turns), ...byTurn.keys()])) {
     const mine = byTurn.get(id) ?? [];
     // Words whose turn the history doesn't have, as some old chats' are, still show.
@@ -121,48 +127,18 @@ export function shape(s: RoomState): (Item | Asked | Line)[] {
       if (m.kind === 'tool') return [m.body as ToolBody];
       return m.kind === 'text' && m !== shown && m.body ? [{ note: m.body as string }] : [];
     });
-    const at = Math.max(time(turn.created ?? mine[0]?.time), opener.get(turn.id) ?? 0);
-    const card: Card = { kind: 'card', id: turn.id, turn, text, said, last, steps, blocks, at, replies: [] };
-    cards.set(turn.id, { ...card, woke: woke.get(turn.id) });
-  }
-  const cardOf = new Map<string, string>();
-  for (const c of cards.values()) for (const m of byTurn.get(c.id) ?? []) cardOf.set(m.id, c.id);
-
-  // Where each item sits: under the main message its `reply_to` names (an agent's card or the person's message),
-  // or in the main chat. An agent's card sits where its last words do.
-  const parent = new Map<string, string>();
-  const under = (id: string, to?: string | null) => {
-    const host = to && (cardOf.get(to) ?? to);
-    if (host && host !== id) parent.set(id, host);
-  };
-  for (const c of cards.values()) under(c.id, s.partial[c.id] ? s.under[c.id] : c.said.at(-1)?.reply_to);
-  const items: Item[] = [...cards.values()];
-  for (const m of s.messages) {
-    if (m.role !== 'user' || m.kind !== 'text') continue;
-    items.push({ kind: 'said', id: m.id, message: m, at: time(m.time), replies: [] });
-    under(m.id, m.reply_to);
-  }
-
-  // Replies are flat under the main message they belong to.
-  const root = (id: string) => {
-    const seen = new Set<string>();
-    let at = id;
-    while (parent.has(at) && !seen.has(at)) {
-      seen.add(at);
-      at = parent.get(at) as string;
+    // Nothing to show yet: no empty card, it is on the working line. One that waits on the person always has a card.
+    const quiet = !steps.length || turn.opened === 'check';
+    if (open(turn) && !text && !blocks.length && quiet && !s.approvals.some((a) => a.turn === id)) {
+      working.push(turn);
+      continue;
     }
-    return at;
-  };
-  // At the same moment, the person's message comes before the card that answers it.
-  const byAt = (a: Item, b: Item) =>
-    (a.at || 0) - (b.at || 0) || Number(a.kind === 'card') - Number(b.kind === 'card');
-  const byId = new Map(items.map((i) => [i.id, i]));
-  const main: Item[] = [];
-  for (const item of items.sort(byAt)) {
-    const top = parent.has(item.id) ? byId.get(root(item.id)) : undefined;
-    if (top && top !== item) top.replies.push(item);
-    else main.push(item);
+    const at = Math.max(time(turn.created ?? mine[0]?.time), opener.get(turn.id) ?? 0);
+    cards.push({ kind: 'card', id, turn, text, said, last, steps, blocks, at, woke: woke.get(id) });
   }
+  const said = s.messages.flatMap((m): Said[] =>
+    m.role === 'user' && m.kind === 'text' ? [{ kind: 'said', id: m.id, message: m, at: time(m.time) }] : [],
+  );
   const asked = s.questions.map(
     (q): Asked => ({ kind: 'question', id: `q${q.id}`, question: q, at: time(q.asked) }),
   );
@@ -177,9 +153,14 @@ export function shape(s: RoomState): (Item | Asked | Line)[] {
       at: time(st.time),
       agent: st.agent,
     });
-  // An agent joins just before its first turn is made, often in the same millisecond: its line comes first.
-  const first = (i: Item | Asked | Line) => Number(i.kind !== 'line');
-  return [...main, ...asked, ...lines].sort((a, b) => (a.at || 0) - (b.at || 0) || first(a) - first(b));
+  // At the same moment an agent's joining comes first (it joins just before its first turn is made), and the
+  // person's message before the card that answers it.
+  const rank = (i: Item | Asked | Line) => (i.kind === 'line' ? 0 : i.kind === 'card' ? 2 : 1);
+  const items = [...said, ...cards, ...asked, ...lines].sort(
+    (a, b) => (a.at || 0) - (b.at || 0) || rank(a) - rank(b),
+  );
+  working.sort((a, b) => time(a.created) - time(b.created));
+  return { items, working };
 }
 
 /** What a tool added by an agent needs from the person before it works. */

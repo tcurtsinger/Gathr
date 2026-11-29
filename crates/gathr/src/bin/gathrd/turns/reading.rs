@@ -367,7 +367,7 @@ impl Task {
     }
 
     /// A streamed piece of the running turn's words as it is sent: none while what came may still be
-    /// a REPLY or NO_REPLY line (`room::start`). The piece that tells sends all that came, past that
+    /// a REPLY or AGREE line (`room::start`). The piece that tells sends all that came, past that
     /// line, and from then each piece names the message the words sit under, as they are saved.
     async fn reply_delta(&mut self, text: String) -> Option<String> {
         let turn = self.turn.as_mut()?;
@@ -678,6 +678,7 @@ impl Task {
             chat: ids.chat,
             turn: ids.turn,
             trace: ids.trace,
+            agreed: turn.agreed,
         };
         crate::mentions::wake(self.chats.clone(), ended, status == "done");
         self.try_next().await;
