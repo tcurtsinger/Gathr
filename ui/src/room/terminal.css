@@ -86,9 +86,6 @@
 .term-end[data-failed] > span {
   color: var(--destructive);
 }
-.term-end[data-asking] > span {
-  color: var(--foreground);
-}
 /* The scrollbar shows only under the pointer: output alone doesn't flash it. */
 .term-screen:not(:hover) .xterm-scrollable-element > .scrollbar {
   opacity: 0;

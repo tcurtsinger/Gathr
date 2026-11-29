@@ -87,14 +87,12 @@ interface ViewProps {
   folders: StartFolder[];
   /** An address in its output, clicked: it opens in Gathr's Browser. */
   onLink: (url: string) => void;
-  /** Its tab's close was pressed while an agent's command runs: Stop or Keep, at its foot. */
-  asking?: { stop: () => void; keep: () => void };
   /** A command was typed in for the person: a line says Enter runs it, until a key is pressed; then this. */
   typedIn?: () => void;
 }
 
 /** One terminal at the tab's size: its folder, New and Stop over it, and a line at its foot once it ended. */
-export function TerminalView({ info, by, open, folders, onLink, asking, typedIn }: ViewProps) {
+export function TerminalView({ info, by, open, folders, onLink, typedIn }: ViewProps) {
   const box = useRef<HTMLDivElement>(null);
   const term = useRef<Xterm | null>(null);
   const fit = useRef<FitAddon | null>(null);
@@ -194,20 +192,9 @@ export function TerminalView({ info, by, open, folders, onLink, asking, typedIn 
             </Button>
           </div>
         )}
-        {info.running && typedIn && !asking && (
+        {info.running && typedIn && (
           <div className="term-end">
             <span>Enter to run</span>
-          </div>
-        )}
-        {info.running && asking && (
-          <div className="term-end" data-asking="">
-            <span>{`Stop ${info.name}? ${by} is using it.`}</span>
-            <Button type="button" variant="outline" size="sm" onClick={asking.keep}>
-              Keep
-            </Button>
-            <Button type="button" variant="destructive" size="sm" onClick={asking.stop}>
-              Stop
-            </Button>
           </div>
         )}
       </div>

@@ -50,6 +50,12 @@ export function BackgroundView(props: {
   const running = runningOf(tasks);
   const ended = tasks.filter((t) => t.ended).reverse();
   const now = useNow(running.length > 0);
+  // An agent's ended terminal is closed as its tab's close once did; the engines' own the service clears.
+  const clear = () => {
+    for (const t of ended) if (t.kind === TERMINAL) tell(chat, { type: 'close', id: t.id });
+    if (ended.some((t) => t.kind !== TERMINAL))
+      api.clearBackground(chat).catch((f: Failure) => setFailure(told('Clear failed', f)));
+  };
   if (!tasks.length)
     return (
       <div className="filetab-none">
@@ -88,18 +94,9 @@ export function BackgroundView(props: {
                 Finished <span>{ended.length}</span>
               </button>
               <span className="room-grow" />
-              {/* Clear leaves an agent's terminal be: it goes once its tab is closed. */}
-              {ended.some((t) => t.kind !== TERMINAL) && (
-                <IconButton
-                  aria-label="Clear finished"
-                  title="Clear finished"
-                  onClick={() =>
-                    api.clearBackground(chat).catch((f: Failure) => setFailure(told('Clear failed', f)))
-                  }
-                >
-                  <Trash2 className="bg-mark" />
-                </IconButton>
-              )}
+              <IconButton aria-label="Clear finished" title="Clear finished" onClick={clear}>
+                <Trash2 className="bg-mark" />
+              </IconButton>
             </h3>
             {!folded && ended.map(row)}
           </section>

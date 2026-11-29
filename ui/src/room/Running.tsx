@@ -38,7 +38,8 @@ function rowOf(t: TerminalInfo, agent: string, turn: string): Background {
 export function useBackground(chat: string, background: Background[]) {
   const { list } = useTerminals(chat);
   return useMemo(() => {
-    const ran = list.flatMap((t) => (t.agent && t.turn ? [rowOf(t, t.agent, t.turn)] : []));
+    // One saved before turns were kept has none: it is listed all the same, so it can be cleared.
+    const ran = list.flatMap((t) => (t.agent ? [rowOf(t, t.agent, t.turn ?? '')] : []));
     if (!ran.length) return background;
     return [...background, ...ran].sort((a, b) => Date.parse(a.started) - Date.parse(b.started));
   }, [list, background]);
