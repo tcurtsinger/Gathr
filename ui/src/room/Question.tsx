@@ -1,4 +1,4 @@
-import { Check, ChevronLeft } from 'lucide-react';
+import { Check, ChevronLeft, Inbox } from 'lucide-react';
 import { Popover } from 'radix-ui';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -391,19 +391,7 @@ export function NeedsYou(props: {
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
         <IconButton aria-label="Needs you" className="head-button needs-button">
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={2}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M13 3H7a4 4 0 0 0-4 4v10a4 4 0 0 0 4 4h10a4 4 0 0 0 4-4v-6" />
-            <circle cx="18.5" cy="5.5" r="2.5" />
-            <path d="M7.5 13h7M7.5 17h4" />
-          </svg>
+          <Inbox aria-hidden="true" />
           {rows.length > 0 && <span className="head-dot" />}
         </IconButton>
       </Popover.Trigger>
