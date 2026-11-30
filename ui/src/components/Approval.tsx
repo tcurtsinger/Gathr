@@ -1,6 +1,9 @@
-import { useEffect, useRef } from 'react';
+import { ChevronDown, FilePen, FilePlus } from 'lucide-react';
+import { type CSSProperties, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ApprovalCard } from '@/components/assistant-ui/elements/approval-card';
 import type { Failure } from '../api';
+import { Totals } from '../room/Changes';
 import { folderName } from '../room/Terminal';
 import { openTerminal } from '../room/terminals';
 import { useCard } from './Corner';
@@ -45,6 +48,8 @@ export function AskApproval({
     card.current?.querySelector<HTMLElement>(`[data-slot="${slot}"]`)?.focus();
   }, [failure, a.answer?.allow]);
   const { tool, command } = asked(a);
+  const change = changeOf(a);
+  const slot = useSlot(card, !!change);
   if (a.tool === RUN_THIS) {
     // A command an agent asks the person to run: Run runs it in a terminal of theirs, Open in terminal types it in.
     const folder = (a.input as { folder?: string } | null)?.folder;
@@ -76,24 +81,110 @@ export function AskApproval({
       />
     );
   }
+  const Icon = a.tool === 'Write' ? FilePlus : TITLES[a.tool] === 'Edit a file?' ? FilePen : undefined;
   return (
-    <ApprovalCard
-      ref={card}
-      state={sending ? 'running' : 'request'}
-      statusLabel={a.answer?.allow ? 'Allowing…' : 'Denying…'}
-      title={titleOf(tool)}
-      command={command}
-      data-approval={a.request}
-      description={
-        tool === 'wait check' ? 'Runs in sh (Git Bash on Windows), outside the sandbox.' : gathrsWhy(a.why)
-      }
-      style={{ overflowWrap: 'anywhere' }}
-      subtitle={agent}
-      allowOnceLabel="Allow"
-      denyLabel="Deny"
-      onAllowOnce={() => actions.approve(a.request, true)}
-      onDeny={() => actions.approve(a.request, false)}
-    />
+    <>
+      <ApprovalCard
+        ref={card}
+        state={sending ? 'running' : 'request'}
+        statusLabel={a.answer?.allow ? 'Allowing…' : 'Denying…'}
+        title={titleOf(tool)}
+        icon={Icon && <Icon className="size-4" />}
+        command={change ? undefined : command}
+        data-approval={a.request}
+        description={
+          tool === 'wait check' ? 'Runs in sh (Git Bash on Windows), outside the sandbox.' : gathrsWhy(a.why)
+        }
+        style={{ overflowWrap: 'anywhere' }}
+        subtitle={agent}
+        allowOnceLabel="Allow"
+        denyLabel="Deny"
+        onAllowOnce={() => actions.approve(a.request, true)}
+        onDeny={() => actions.approve(a.request, false)}
+      />
+      {slot && change && createPortal(<Change {...change} />, slot)}
+    </>
+  );
+}
+
+/** A place in the card over its buttons: the registry's card takes no children. */
+function useSlot(card: RefObject<HTMLDivElement | null>, on: boolean) {
+  const [slot, setSlot] = useState<HTMLDivElement>();
+  useLayoutEffect(() => {
+    const buttons = card.current?.lastElementChild;
+    if (!on || !buttons) return;
+    const el = document.createElement('div');
+    buttons.before(el);
+    setSlot(el);
+    return () => {
+      el.remove();
+      setSlot(undefined);
+    };
+  }, [card, on]);
+  return slot;
+}
+
+/** The lines of a change shown before "Show all". */
+const FIRST = 8;
+
+interface Line {
+  kind: 'added' | 'removed';
+  /** Its line in the file, when the input says: a new file's. */
+  n?: number;
+  text: string;
+}
+
+/**
+ * What a file tool would write, as Claude Code asks it: a Write's whole text, numbered, or an Edit's old text then its
+ * new. None when the input doesn't carry the text (Codex asks a file change with its folder only).
+ */
+function changeOf(a: Approval) {
+  const input = a.input as Record<string, unknown> | null | undefined;
+  const file = input?.file_path;
+  const split = (v: unknown) => (typeof v === 'string' && v ? v.replace(/\n$/, '').split('\n') : []);
+  if (typeof file !== 'string' || (a.tool !== 'Write' && a.tool !== 'Edit')) return;
+  const added = split(a.tool === 'Write' ? input?.content : input?.new_string);
+  const removed = split(a.tool === 'Edit' ? input?.old_string : undefined);
+  const lines: Line[] = [
+    ...removed.map((text) => ({ kind: 'removed' as const, text })),
+    ...added.map((text, i) => ({ kind: 'added' as const, n: a.tool === 'Write' ? i + 1 : undefined, text })),
+  ];
+  return lines.length ? { file, lines, added: added.length, removed: removed.length } : undefined;
+}
+
+/** The change in the Changes tab's look: its file and totals, its first lines, and the rest on "Show all". */
+function Change({ file, lines, added, removed }: NonNullable<ReturnType<typeof changeOf>>) {
+  const [all, setAll] = useState(false);
+  const cut = Math.max(file.lastIndexOf('/'), file.lastIndexOf('\\')) + 1;
+  return (
+    <div className="approval-change">
+      <div className="changes-head">
+        <span className="changes-path">
+          <bdi>
+            {file.slice(0, cut)}
+            <strong>{file.slice(cut)}</strong>
+          </bdi>
+        </span>
+        <Totals added={added} removed={removed} />
+      </div>
+      <div className="changes-lines" style={{ '--digits': String(lines.length).length } as CSSProperties}>
+        {(all ? lines : lines.slice(0, FIRST)).map((l, i) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: a change's lines are its own, in order
+          <div key={i} className="changes-line" data-kind={l.kind}>
+            <span />
+            <span>{l.n}</span>
+            <span>{l.kind === 'added' ? '+' : '−'}</span>
+            <span>{l.text}</span>
+          </div>
+        ))}
+      </div>
+      {lines.length > FIRST && (
+        <button type="button" className="approval-more" aria-expanded={all} onClick={() => setAll(!all)}>
+          <ChevronDown aria-hidden="true" />
+          {all ? 'Show fewer' : `Show all ${lines.length} lines`}
+        </button>
+      )}
+    </div>
   );
 }
 

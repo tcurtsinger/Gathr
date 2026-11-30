@@ -1,10 +1,10 @@
 import { ChevronLeft, ChevronRight, Folder, Plus } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { type Agent, api, type Failure, type Project, type ProjectChange, type Role } from '../api';
 import { AddedBy } from '../components/AddedBy';
 import { danger } from '../components/Confirm';
-import { useCard } from '../components/Corner';
+import { useCard, useLoads } from '../components/Corner';
 import { Face } from '../components/Face';
 import { DeleteInline } from '../DeleteConfirm';
 import { listen } from '../live';
@@ -36,11 +36,13 @@ export function Projects({
   const [failure, setFailure] = useState<Failure | null>(null);
   useCard(failure);
   const [opened, setOpened] = useState<string | null>(start ?? null);
+  // The card also tells what a delete left: a load clears only its own failure.
+  const loaded = useLoads(setFailure);
 
   const load = useCallback(() => {
-    api.projects().then(setProjects, setFailure);
-    api.agents().then((a) => setAgents(a.agents), setFailure);
-  }, []);
+    loaded('projects', api.projects(), setProjects);
+    loaded('agents', api.agents(), (a) => setAgents(a.agents));
+  }, [loaded]);
   useEffect(() => {
     load();
     return listen((event) => {
@@ -128,11 +130,19 @@ type Part = 'name' | 'folder' | 'team';
 
 /** A project's page: each change saves as it is made, as every other Settings row does (the owner's pick 1A, 2026-11-24). */
 function ProjectPage({ project, agents, onGoes, onBack, onSaved, onDeleted }: PageProps) {
-  const [deleting, setAsking] = useState(false);
-  const setDeleting = (yes: boolean) => {
-    onGoes?.(project.id, yes);
-    setAsking(yes);
-  };
+  const [deleting, setDeleting] = useState(false);
+  const goes = useRef(onGoes);
+  goes.current = onGoes;
+  const deleted = useRef(false);
+  // While its Delete is asked its chats are going; the question gone without a delete (No, Back, Settings closed),
+  // they aren't.
+  useEffect(() => {
+    if (!deleting) return;
+    goes.current?.(project.id, true);
+    return () => {
+      if (!deleted.current) goes.current?.(project.id, false);
+    };
+  }, [deleting, project.id]);
   const [name, setName] = useState(project.name);
   const [folder, setFolder] = useState(project.folder);
   const [saved, setSaved] = useState<Part | null>(null);
@@ -199,7 +209,10 @@ function ProjectPage({ project, agents, onGoes, onBack, onSaved, onDeleted }: Pa
             id={project.id}
             name={project.name}
             onCancel={() => setDeleting(false)}
-            onDeleted={onDeleted}
+            onDeleted={(left) => {
+              deleted.current = true;
+              onDeleted(left);
+            }}
           />
         ) : (
           <Button type="button" variant="outline" className={danger} onClick={() => setDeleting(true)}>

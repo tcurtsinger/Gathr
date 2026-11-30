@@ -1,5 +1,6 @@
 import { type KeyboardEvent, type PointerEvent, useLayoutEffect, useRef, useState } from 'react';
 import { keep, kept } from '../kept';
+import { zoom } from '../zoom';
 import './resize.css';
 
 interface Props {
@@ -33,12 +34,12 @@ export function ResizeHandle({ label, side, name, min, max }: Props) {
     if (width > 0) document.documentElement.style.setProperty(name, `${width}px`);
     const pane = ref.current?.parentElement;
     if (!pane) return;
-    const observer = new ResizeObserver(() => setNow(Math.round(pane.getBoundingClientRect().width)));
+    const observer = new ResizeObserver(() => setNow(pane.offsetWidth));
     observer.observe(pane);
     return () => observer.disconnect();
   }, [name]);
 
-  const width = () => ref.current?.parentElement?.getBoundingClientRect().width ?? min;
+  const width = () => ref.current?.parentElement?.offsetWidth ?? min;
   const resize = (to: number) =>
     root.setProperty(name, `${Math.round(Math.min(max(), Math.max(min, to)))}px`);
   const keepWidth = () => keep(cookie(name), String(parseFloat(root.getPropertyValue(name))));
@@ -78,7 +79,9 @@ export function ResizeHandle({ label, side, name, min, max }: Props) {
         e.currentTarget.setPointerCapture(e.pointerId);
         drag.current = { x: e.clientX, width: width() };
       }}
-      onPointerMove={(e) => drag.current && resize(drag.current.width + sign * (e.clientX - drag.current.x))}
+      onPointerMove={(e) =>
+        drag.current && resize(drag.current.width + (sign * (e.clientX - drag.current.x)) / zoom())
+      }
       onPointerUp={end}
       onPointerCancel={end}
       onLostPointerCapture={end}

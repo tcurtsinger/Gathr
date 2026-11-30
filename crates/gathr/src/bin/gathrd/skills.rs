@@ -1,7 +1,7 @@
 //! Skills for the Plugins screen (`gathr::skills`): read from the Skills folder each time they're
 //! asked for, and changed there. Each change is sent live as `skills`.
 
-use std::path::Path as FilePath;
+use std::path::{Path as FilePath, PathBuf};
 use std::sync::Arc;
 
 use axum::body::Bytes;
@@ -70,6 +70,13 @@ async fn on_skills(
     answer
 }
 
+/// The Skills folder, for work done off the writer's thread.
+async fn folder(s: &State) -> Result<PathBuf, Error> {
+    let data = s.data.path().to_path_buf();
+    let dir = s.writer.call(move |c| skills::folder(c, &data)).await;
+    dir.unwrap_or_else(|| Err(Error::Other("the database didn't answer".into())))
+}
+
 async fn list(Extract(s): Extract<Arc<State>>, Extension(t): Extension<Trace>) -> Answer {
     on_skills(&s, &t, "Skills failed", false, listed).await
 }
@@ -108,9 +115,7 @@ async fn add(
     Query(q): Query<FromFile>,
     body: Bytes,
 ) -> Answer {
-    let data = s.data.path().to_path_buf();
-    let dir = s.writer.call(move |c| skills::folder(c, &data)).await;
-    let dir = dir.unwrap_or_else(|| Err(Error::Other("the database didn't answer".into())));
+    let dir = folder(&s).await;
     // Unpacking a zip is no work for the writer's thread: the skill is written off it, then shown.
     let written = tokio::task::spawn_blocking(move || {
         let dir = dir?;
@@ -184,9 +189,17 @@ async fn add_file(
     Query(q): Query<File>,
     body: Bytes,
 ) -> Answer {
-    on_skills(&s, &t, "Add failed", true, move |_, dir| {
-        skills::add_file(dir, &name, &q.path, &body, q.new)?;
-        Ok(json!({ "name": name }))
+    let dir = folder(&s).await;
+    // The file is written off the writer's thread.
+    let written = tokio::task::spawn_blocking(move || {
+        skills::add_file(&dir?, &name, &q.path, &body, q.new)?;
+        Ok::<_, Error>(name)
+    });
+    let written = written
+        .await
+        .unwrap_or_else(|e| Err(Error::Other(e.to_string())));
+    on_skills(&s, &t, "Add failed", true, move |_, _| {
+        Ok(json!({ "name": written? }))
     })
     .await
 }

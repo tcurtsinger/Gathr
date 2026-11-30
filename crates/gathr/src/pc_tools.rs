@@ -16,7 +16,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt};
 
-use crate::ids::{now_us, ulid};
+use crate::ids::now_us;
 use crate::platform::env::Vars;
 use crate::web_tools::{self, Remote, Tool};
 use crate::{Error, seal};
@@ -219,8 +219,11 @@ pub fn sealed_as(id: &str) -> String {
     format!("{id} variables")
 }
 
-/// What is stored of `runs`: its arguments as JSON, and its variables sealed, or none.
-fn stored(id: &str, runs: &Runs) -> Result<(String, Option<Vec<u8>>), Error> {
+/// What is stored of what a tool runs: its arguments as JSON, and its variables sealed, or none.
+pub type Stored = (String, Option<Vec<u8>>);
+
+/// What is stored of `runs` for the tool `id`.
+fn stored(id: &str, runs: &Runs) -> Result<Stored, Error> {
     let json = |e: serde_json::Error| Error::Other(e.to_string());
     let args = serde_json::to_string(&runs.args).map_err(json)?;
     if runs.variables.is_empty() {
@@ -230,10 +233,22 @@ fn stored(id: &str, runs: &Runs) -> Result<(String, Option<Vec<u8>>), Error> {
     Ok((args, Some(seal::seal(&sealed_as(id), &variables)?)))
 }
 
-/// Saves a tool on this PC, its variables sealed. Its link is empty: it has none.
-pub fn add(conn: &Connection, name: &str, runs: &Runs) -> Result<Tool, Error> {
-    let id = ulid(now_us());
-    let (args, variables) = stored(&id, runs)?;
+/// What is stored of `runs` for the tool `id`, for `add`. Sealing may start a program: never on the writer's thread.
+pub async fn seal_runs(id: &str, runs: &Runs) -> Result<Stored, Error> {
+    let (id, runs) = (id.to_string(), runs.clone());
+    tokio::task::spawn_blocking(move || stored(&id, &runs))
+        .await
+        .map_err(|e| Error::Other(e.to_string()))?
+}
+
+/// Saves a tool on this PC as `id`, with what `seal_runs` stored of `runs`. Its link is empty: it has none.
+pub fn add(
+    conn: &Connection,
+    id: &str,
+    name: &str,
+    runs: &Runs,
+    (args, variables): Stored,
+) -> Result<Tool, Error> {
     conn.execute(
         "INSERT INTO tools (id, name, link, enabled, added_ts, program, args, folder, variables)
          VALUES (?1, ?2, '', 1, ?3, ?4, ?5, ?6, ?7)",
@@ -247,12 +262,13 @@ pub fn add(conn: &Connection, name: &str, runs: &Runs) -> Result<Tool, Error> {
             variables
         ],
     )?;
-    web_tools::get(conn, &id)
+    web_tools::get(conn, id)
 }
 
-/// Replaces what the tool runs, and its name when one is given.
+/// Replaces what the tool runs, and its name when one is given. Its variables are sealed here, on the
+/// writer's thread, so the row and what its marker names in a Mac's Keychain change together.
 pub fn change(conn: &Connection, id: &str, name: Option<&str>, runs: &Runs) -> Result<Tool, Error> {
-    saved(conn, id)?;
+    sealed(conn, id)?;
     let (args, variables) = stored(id, runs)?;
     conn.execute(
         "UPDATE tools SET name = COALESCE(?2, name), program = ?3, args = ?4, folder = ?5,
@@ -262,8 +278,39 @@ pub fn change(conn: &Connection, id: &str, name: Option<&str>, runs: &Runs) -> R
     web_tools::get(conn, id)
 }
 
+/// What a tool runs as its row keeps it, its variables still sealed: for `Sealed::runs` or `saved`.
+pub struct Sealed {
+    id: String,
+    runs: Runs,
+    variables: Option<Vec<u8>>,
+}
+
+impl Sealed {
+    /// What the tool runs, its variables unsealed. Unsealing may start a program.
+    pub fn runs(self) -> Result<Runs, Error> {
+        let Sealed {
+            id,
+            mut runs,
+            variables,
+        } = self;
+        let json = |e: serde_json::Error| Error::Other(format!("{id}'s command wasn't read: {e}"));
+        if let Some(sealed) = variables {
+            runs.variables =
+                serde_json::from_str(&seal::unseal(&sealed_as(&id), &sealed)?).map_err(json)?;
+        }
+        Ok(runs)
+    }
+}
+
 /// What the tool runs, its variables unsealed: for starting it, and their names for an answer.
-pub fn saved(conn: &Connection, id: &str) -> Result<Runs, Error> {
+/// Unsealing may start a program: never on the writer's thread.
+pub async fn saved(sealed: Sealed) -> Result<Runs, Error> {
+    let unsealed = tokio::task::spawn_blocking(move || sealed.runs());
+    unsealed.await.map_err(|e| Error::Other(e.to_string()))?
+}
+
+/// What the tool runs, its variables sealed, for `saved`.
+pub fn sealed(conn: &Connection, id: &str) -> Result<Sealed, Error> {
     type Row = (
         Option<String>,
         Option<String>,
@@ -283,16 +330,15 @@ pub fn saved(conn: &Connection, id: &str) -> Result<Runs, Error> {
     let program = program.ok_or_else(|| Error::Refused(format!("{id} isn't on this PC")))?;
     let json = |e: serde_json::Error| Error::Other(format!("{id}'s command wasn't read: {e}"));
     let args = serde_json::from_str(args.as_deref().unwrap_or("[]")).map_err(json)?;
-    let variables = match variables {
-        Some(sealed) => {
-            serde_json::from_str(&seal::unseal(&sealed_as(id), &sealed)?).map_err(json)?
-        }
-        None => BTreeMap::new(),
-    };
-    Ok(Runs {
+    let runs = Runs {
         program,
         args,
         folder,
+        variables: BTreeMap::new(),
+    };
+    Ok(Sealed {
+        id: id.to_string(),
+        runs,
         variables,
     })
 }

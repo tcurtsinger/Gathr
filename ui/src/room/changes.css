@@ -1,14 +1,18 @@
-/* The Changes tab: each agent's changed files one under another, each file's lines in one column. */
-.changes {
+/* The Changes tab: each agent's changed files one under another, each file's lines in one column. An approval card
+   shows the change it asks for in the same look. */
+.changes,
+.approval-change {
   --plus: oklch(0.78 0.16 150);
   --minus: oklch(0.72 0.17 25);
   --mono: var(--font-mono, ui-monospace, "Cascadia Mono", Consolas, monospace);
+}
+.changes {
   display: flex;
   flex: 1;
   flex-direction: column;
   min-height: 0;
 }
-:root.light .changes {
+:root.light :is(.changes, .approval-change) {
   --plus: oklch(0.5 0.14 150);
   --minus: oklch(0.55 0.2 25);
 }
@@ -88,7 +92,7 @@
   font: 12.5px var(--mono);
   text-align: left;
 }
-.changes-head:hover {
+button.changes-head:hover {
   background: var(--hover-tint);
 }
 .changes-head > svg {
@@ -186,4 +190,52 @@
 .changes-gap > span:last-child {
   grid-column: 3 / 5;
   padding-left: 4px;
+}
+
+/* The change an approval asks for: its file over its first lines, one number column, long lines wrapped as code
+   blocks in the chat are. */
+.approval-change {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.approval-change .changes-head {
+  padding: 0 12px;
+  border-top: 0;
+}
+.approval-change .changes-lines {
+  padding: 2px 0;
+}
+.approval-change .changes-line {
+  grid-template-columns: var(--number) 16px minmax(0, 1fr);
+  width: auto;
+  height: auto;
+  min-height: 20px;
+  white-space: pre-wrap;
+}
+.approval-change .changes-line > span:first-child {
+  display: none;
+}
+.approval-more {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  width: 100%;
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  background: none;
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+}
+.approval-more:hover {
+  color: var(--foreground);
+}
+.approval-more > svg {
+  width: 14px;
+  height: 14px;
+}
+.approval-more[aria-expanded="true"] > svg {
+  rotate: 180deg;
 }

@@ -5,6 +5,7 @@ import { Dropdown } from '../components/Dropdown';
 import { Switch } from '../components/Switch';
 import { useNewestWins } from '../newest';
 import { savedTheme, setTheme, type Theme } from '../theme';
+import { savedSize, setSize, type TextSize } from '../zoom';
 import { AgentFolder } from './AgentFolder';
 import { AppVersion } from './AppVersion';
 import { AutoCompact } from './AutoCompact';
@@ -16,6 +17,7 @@ import { YourName } from './YourName';
 /** Settings > General (startup/v1): the person's name, what Gathr does on this computer, and its version. */
 export function General() {
   const [theme, setShown] = useState(savedTheme);
+  const [size, setShownSize] = useState(savedSize);
   const [on, setOn] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -77,6 +79,28 @@ export function General() {
               { value: 'system', label: 'System' },
               { value: 'light', label: 'Light' },
               { value: 'dark', label: 'Dark' },
+            ]}
+          />
+        </Row>
+        <Row
+          name={<label htmlFor="text-size">Text size</label>}
+          line="Makes the whole window bigger."
+          lineId="text-size-line"
+        >
+          <Dropdown
+            id="text-size"
+            aria-describedby="text-size-line"
+            value={size}
+            onChange={(v) => {
+              const next = v as TextSize;
+              setSize(next);
+              setShownSize(next);
+            }}
+            choices={[
+              { value: 'small', label: 'Small' },
+              { value: 'default', label: 'Default' },
+              { value: 'large', label: 'Large' },
+              { value: 'larger', label: 'Larger' },
             ]}
           />
         </Row>

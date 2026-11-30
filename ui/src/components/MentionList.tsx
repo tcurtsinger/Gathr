@@ -39,11 +39,13 @@ export function MentionList({ people, lit, onPick, apart }: Props) {
         onClick={() => onPick(k)}
       >
         <Face agent={{ id: p.id, name: p.name }} size={24} />
-        <span className="flex-1 truncate text-start">
-          {p.name}
+        <span className="mention-words">
+          <span className="mention-top">
+            <span className="mention-name">{p.name}</span>
+            {p.meta && <span className="mention-meta">{p.meta}</span>}
+          </span>
           {p.about && <span className="mention-about">{p.about}</span>}
         </span>
-        {p.meta && <span className="mention-meta">{p.meta}</span>}
       </ComposerMenuItem>
     );
   };

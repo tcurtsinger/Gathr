@@ -11,7 +11,7 @@ html:has(.app) {
 }
 body:has(.app) {
   position: relative;
-  height: 100dvh;
+  height: var(--vh);
   overflow: clip;
 }
 .app {
@@ -19,17 +19,21 @@ body:has(.app) {
   --inset: 6px;
   --nav: clamp(190px, var(--sidebar-width, 246px), 400px);
   /* The frame's room beside navigation, which the chat and the workspace share. */
-  --room: calc(100vw - var(--rail) - var(--inset) - var(--nav));
+  --room: calc(var(--vw) - var(--rail) - var(--inset) - var(--nav));
   display: grid;
   grid-template-columns: var(--rail) var(--nav) minmax(0, 1fr) auto;
   grid-template-rows: 40px minmax(0, 1fr);
-  height: 100dvh;
+  height: var(--vh);
   padding: 0 var(--inset) var(--inset) 0;
   background: var(--shell);
 }
 /* With the workspace open, navigation gives way to leave the chat and the workspace 360px each (DESIGN.md Layout). */
 .app:has(> .workspace) {
-  --nav: clamp(190px, min(var(--sidebar-width, 246px), 100vw - var(--rail) - var(--inset) - 720px), 400px);
+  --nav: clamp(
+    190px,
+    min(var(--sidebar-width, 246px), var(--vw) - var(--rail) - var(--inset) - 720px),
+    400px
+  );
 }
 .app > .rail {
   grid-area: 2 / 1;

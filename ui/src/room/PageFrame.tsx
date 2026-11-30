@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, type Failure } from '../api';
 import { useCard } from '../components/Corner';
+import { zoom } from '../zoom';
 import { FIND, KINDS, type Kind, PATH, type Part, WORDS } from './note';
 import './pageframe.css';
 
@@ -120,8 +121,9 @@ export function PageFrame({
       if (!f || e.source !== f.contentWindow || !n?.on) return;
       const got = clicked(e.data);
       if (!got) return;
+      // The page's own pixels are zoomed with the window's (zoom.ts); the part's box is given in the window's.
       const box = f.getBoundingClientRect();
-      const [x, y, w, h] = got.rect;
+      const [x, y, w, h] = got.rect.map((v) => v * zoom());
       n.onPart(got.part, new DOMRect(box.left + x, box.top + y, w, h), document.activeElement === f);
     };
     window.addEventListener('message', hear);

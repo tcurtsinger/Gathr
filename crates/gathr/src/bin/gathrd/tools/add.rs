@@ -255,7 +255,8 @@ async fn on_web(
             Err(_) => return Err("No tool at this link.".into()),
         };
     let name = name.or(named).unwrap_or(host);
-    let saved = db(s, move |c| web_tools::add(c, &name, &link, None)).await?;
+    let id = gathr::ids::ulid(gathr::ids::now_us());
+    let saved = db(s, move |c| web_tools::add(c, &id, &name, &link, None)).await?;
     let _ = s.chats.live.send(json!({ "type": "tools" }));
     Ok((added(&saved.name, &saved.id, needs, went), saved.id))
 }
@@ -275,30 +276,32 @@ async fn on_pc(
         .collect();
     // The same command with other variables is another tool: one server run once per league, say. A variable given
     // empty is the person's to fill in, so it matches whatever the saved one holds.
-    let asked = runs.clone();
-    let taken = db(s, move |c| {
-        for tool in web_tools::list(c)?.into_iter().filter(|t| t.kind == "pc") {
-            let Ok(was) = pc_tools::saved(c, &tool.id) else {
-                continue;
-            };
-            let command = (&was.program, &was.args, &was.folder)
-                == (&asked.program, &asked.args, &asked.folder);
-            let variables = was.variables.len() == asked.variables.len()
-                && (asked.variables.iter()).all(|(name, value)| {
-                    was.variables
-                        .get(name)
-                        .is_some_and(|w| value.is_empty() || value == w)
-                });
-            if command && variables {
-                return Ok(Some(tool.name));
-            }
-        }
-        Ok(None)
+    let saved = db(s, move |c| {
+        let on_pc = web_tools::list(c)?.into_iter().filter(|t| t.kind == "pc");
+        Ok(on_pc
+            .map(|tool| (pc_tools::sealed(c, &tool.id), tool.name))
+            .collect::<Vec<_>>())
     });
-    if let Some(name) = taken.await? {
-        return Err(format!(
-            "{name} already runs this command with the same variables."
-        ));
+    for (sealed, name) in saved.await? {
+        let Ok(sealed) = sealed else {
+            continue;
+        };
+        let Ok(was) = pc_tools::saved(sealed).await else {
+            continue;
+        };
+        let command =
+            (&was.program, &was.args, &was.folder) == (&runs.program, &runs.args, &runs.folder);
+        let variables = was.variables.len() == runs.variables.len()
+            && (runs.variables.iter()).all(|(name, value)| {
+                was.variables
+                    .get(name)
+                    .is_some_and(|w| value.is_empty() || value == w)
+            });
+        if command && variables {
+            return Err(format!(
+                "{name} already runs this command with the same variables."
+            ));
+        }
     }
     let trace = Trace(trace.to_string());
     let saved = crate::pc_tools::add(s, &trace, &command, name).await;

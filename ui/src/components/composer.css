@@ -7,7 +7,7 @@
   display: block;
   width: 100%;
   min-height: 44px;
-  max-height: 33dvh;
+  max-height: calc(var(--vh) * 0.33);
   field-sizing: content;
   padding: 6px 12px;
   resize: none;
@@ -21,10 +21,18 @@
   color: var(--muted-foreground);
 }
 /* The "@" list (composer B): the composer's one menu, as tall as five rows before it scrolls. */
+/* Each agent on two lines, its name then its whole description on up to two more; never wider than the box. */
 .mention-list {
-  max-height: min(19rem, 45dvh);
+  width: min(400px, 100%);
+  max-height: min(19rem, calc(var(--vh) * 0.45));
   overflow-y: auto;
   box-shadow: 0 8px 24px #00000033;
+}
+.mention-list [data-slot="composer-menu-item"] {
+  align-items: flex-start;
+}
+.mention-list .face {
+  margin-top: 1px;
 }
 :root.light .mention-list {
   box-shadow: 0 8px 24px #0000001a;
@@ -34,10 +42,35 @@
   flex-direction: column;
   gap: 2px;
 }
+.mention-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  text-align: start;
+}
+.mention-top {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  line-height: 20px;
+}
+.mention-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .mention-about {
-  margin-left: 8px;
+  display: -webkit-box;
+  overflow: hidden;
   color: var(--muted-foreground);
   font-size: 12.5px;
+  line-height: 17px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 .mention-meta {
   color: var(--muted-foreground);

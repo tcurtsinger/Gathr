@@ -268,7 +268,9 @@ export function RoomView(props: Props) {
               people={team}
               onGo={(item) => setReached({ over: props.found, at: { chat: chat.id, message: item } })}
             />
+            <span className="room-actions-line" />
             <PanelShortcuts chat={chat.id} open={sidebar} onOpen={() => props.onSidebar(true)} />
+            <span className="room-actions-line" />
             <WorkspaceToggle open={sidebar} onToggle={toggleSidebar} />
           </div>
         )}

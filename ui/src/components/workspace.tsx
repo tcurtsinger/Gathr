@@ -1,4 +1,5 @@
 import { PanelRight } from 'lucide-react';
+import { zoom } from '../zoom';
 import { IconButton } from './IconButton';
 import './workspace.css';
 
@@ -6,7 +7,7 @@ import './workspace.css';
 export function widest() {
   const nav = document.querySelector('.sidebar')?.getBoundingClientRect().right ?? 0;
   const end = document.querySelector('.workspace')?.getBoundingClientRect().right ?? innerWidth;
-  return Math.max(360, end - nav - 360);
+  return Math.max(360, (end - nav) / zoom() - 360);
 }
 
 /** The sidebar's button in the top line, open or closed. */

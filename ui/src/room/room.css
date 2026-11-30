@@ -685,12 +685,19 @@
   white-space: pre-wrap;
 }
 
-/* The top line's end: Agents, Needs you, then the sidebar's button. */
+/* The top line's end in three groups, a short line between each: Agents and Needs you, the panels, the sidebar's
+   button. */
 .room-actions {
   display: flex;
   flex: none;
   align-items: center;
   gap: 4px;
+}
+.room-actions-line {
+  width: 1px;
+  height: 16px;
+  margin: 0 6px;
+  background: var(--border);
 }
 .room-actions .head-button:is([aria-pressed="true"], [data-on], [data-state="open"]) {
   background: color-mix(in oklab, var(--foreground) 9%, transparent);

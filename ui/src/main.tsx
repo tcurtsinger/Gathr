@@ -4,8 +4,10 @@ import { App } from './App';
 import { preloadCodeBlock } from './components/Markdown';
 import { followTheme } from './theme';
 import './theme.css';
+import { setSize } from './zoom';
 
 followTheme();
+setSize();
 preloadCodeBlock();
 // A file dropped outside the chat column would make the window open it in place of Gathr.
 for (const kind of ['dragover', 'drop']) {
