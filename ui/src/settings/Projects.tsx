@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight, Folder, Plus } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { type Agent, api, type Failure, type Project, type ProjectChange, type Role } from '../api';
 import { AddedBy } from '../components/AddedBy';
@@ -12,6 +12,7 @@ import { report } from '../report';
 import { FolderField } from './FolderField';
 import { Lead, Team } from './ProjectTeam';
 import { Page, Row } from './Row';
+import { useOnLeave } from './saved';
 import './projects.css';
 
 export type Seat = { agent: string; role: Role };
@@ -20,7 +21,16 @@ export type Seat = { agent: string; role: Role };
  * Settings > Projects: the projects listed, each with its folder and team; one opens a page of its own, where its
  * name, folder and team save as they change.
  */
-export function Projects({ start, onAdd }: { start?: string; onAdd: () => void }) {
+export function Projects({
+  start,
+  onAdd,
+  onGoes,
+}: {
+  start?: string;
+  onAdd: () => void;
+  /** Its Delete is asked (or, with false, cancelled): the window keeps the open chat off the project's chats. */
+  onGoes?: (project: string, yes?: boolean) => void;
+}) {
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [agents, setAgents] = useState<Agent[]>([]);
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -46,6 +56,7 @@ export function Projects({ start, onAdd }: { start?: string; onAdd: () => void }
         key={project.id}
         project={project}
         agents={agents}
+        onGoes={onGoes}
         onBack={() => setOpened(null)}
         onSaved={(done) => setProjects((list) => list?.map((p) => (p.id === done.id ? done : p)) ?? null)}
         onDeleted={(left) => {
@@ -106,6 +117,7 @@ export function Projects({ start, onAdd }: { start?: string; onAdd: () => void }
 interface PageProps {
   project: Project;
   agents: Agent[];
+  onGoes?: (project: string, yes?: boolean) => void;
   onBack: () => void;
   onSaved: (project: Project) => void;
   /** What the delete couldn't remove yet, if anything. */
@@ -115,8 +127,12 @@ interface PageProps {
 type Part = 'name' | 'folder' | 'team';
 
 /** A project's page: each change saves as it is made, as every other Settings row does (the owner's pick 1A, 2026-11-24). */
-function ProjectPage({ project, agents, onBack, onSaved, onDeleted }: PageProps) {
-  const [deleting, setDeleting] = useState(false);
+function ProjectPage({ project, agents, onGoes, onBack, onSaved, onDeleted }: PageProps) {
+  const [deleting, setAsking] = useState(false);
+  const setDeleting = (yes: boolean) => {
+    onGoes?.(project.id, yes);
+    setAsking(yes);
+  };
   const [name, setName] = useState(project.name);
   const [folder, setFolder] = useState(project.folder);
   const [saved, setSaved] = useState<Part | null>(null);
@@ -150,22 +166,15 @@ function ProjectPage({ project, agents, onBack, onSaved, onDeleted }: PageProps)
     else if (next !== project.folder) save('folder', { folder: next });
   };
 
-  // A name typed and not yet left still saves when the page goes (Escape, another page, Settings closed).
-  const unsaved = useRef({ name, project });
-  unsaved.current = { name, project };
-  useEffect(
-    () => () => {
-      const { name, project } = unsaved.current;
-      const next = name.trim();
-      if (next && next !== project.name)
-        api
-          .saveProject(project.id, { name: next })
-          .catch((f: Failure) =>
-            report({ name: 'gathr.ui.project.save', error: f.error, attrs: { why: f.why } }),
-          );
-    },
-    [],
-  );
+  useOnLeave(() => {
+    const next = name.trim();
+    if (next && next !== project.name)
+      api
+        .saveProject(project.id, { name: next })
+        .catch((f: Failure) =>
+          report({ name: 'gathr.ui.project.save', error: f.error, attrs: { why: f.why } }),
+        );
+  });
 
   const status = (part: Part) =>
     saved === part ? (

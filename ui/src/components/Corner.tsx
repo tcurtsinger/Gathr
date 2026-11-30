@@ -1,6 +1,9 @@
 import { CircleAlert, LoaderCircle, X } from 'lucide-react';
 import {
+  type Dispatch,
   type RefObject,
+  type SetStateAction,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -61,6 +64,30 @@ export function useCard(failure: Told | null | undefined, action?: Action) {
     changed();
     return () => forget(key);
   }, [key, failure]);
+}
+
+/**
+ * A screen's loads, which share its one card with what the person does there: a load's failure is told until that
+ * same load next succeeds; a failure told since by anything else stays.
+ */
+export function useLoads(setFailure: Dispatch<SetStateAction<Failure | null>>) {
+  const told = useRef(new Map<string, Failure>());
+  return useCallback(
+    <T,>(load: string, answer: Promise<T>, use: (value: T) => void) =>
+      answer.then(
+        (value) => {
+          use(value);
+          const was = told.current.get(load);
+          told.current.delete(load);
+          if (was) setFailure((f) => (f === was ? null : f));
+        },
+        (f: Failure) => {
+          told.current.set(load, f);
+          setFailure(f);
+        },
+      ),
+    [setFailure],
+  );
 }
 
 /** A modal dialog makes the page behind it inert: while one is open, the cards show inside it (Dialog.tsx). */

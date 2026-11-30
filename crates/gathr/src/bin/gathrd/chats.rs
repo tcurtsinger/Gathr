@@ -15,7 +15,7 @@ use gathr::pauses::Pause;
 use gathr::store;
 use gathr::writer::Writer;
 use serde_json::Value;
-use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 use crate::turns;
 
@@ -151,7 +151,7 @@ pub struct Chats {
     /// One renewal gate per account folder, for every start on it: chats, sign-ins, model asks.
     gates: Mutex<HashMap<PathBuf, Gate>>,
     /// Each agent's task by `agent:<id>`, and each chat's for turns to no agent by `chat:<id>`.
-    tasks: Mutex<HashMap<String, mpsc::UnboundedSender<Cmd>>>,
+    tasks: Mutex<HashMap<String, Handle>>,
     /// Agents whose engine hasn't exited 30 s after its close: what each is held on (0010).
     holds: Mutex<HashMap<String, Value>>,
     /// Chats run on the oldest account until agents pick theirs (0026); none until one is added.
@@ -171,6 +171,13 @@ pub struct Chats {
 
 /// An agent (none for a turn sent to no agent) and a chat.
 type AgentInChat = (Option<String>, String);
+
+/// A task's commands, and whether it's starting a turn, when it reads none until that's done.
+#[derive(Clone)]
+struct Handle {
+    tx: mpsc::UnboundedSender<Cmd>,
+    starting: watch::Receiver<bool>,
+}
 
 impl Chats {
     pub fn new(
@@ -268,17 +275,18 @@ impl Chats {
     /// Closes every engine running in `folder` the gentle way, once each has exited; the chats
     /// carry on.
     pub async fn leave(&self, folder: &Path) {
-        self.ask_all(|done| Cmd::Leave {
+        self.ask_all(true, |done| Cmd::Leave {
             folder: folder.to_path_buf(),
             done,
         })
         .await;
     }
 
-    /// Stops the chat's turns, whichever agents they're for: the turns stopped.
+    /// Stops the chat's turns, whichever agents they're for: the turns stopped. An agent busy
+    /// starting a turn stops its own once that start returns, not listed here.
     pub async fn stop(&self, chat: &str) -> Vec<String> {
         let chat = chat.to_string();
-        let stopped = self.ask_all(|reply| Cmd::Stop {
+        let stopped = self.ask_all(false, |reply| Cmd::Stop {
             chat: chat.clone(),
             reply,
         });
@@ -287,7 +295,7 @@ impl Chats {
 
     /// Answers an approval the chat's running turn asked: false when none is open.
     pub async fn approve(&self, chat: &str, request_id: &str, allow: bool) -> bool {
-        let answered = self.ask_all(|reply| Cmd::Approve {
+        let answered = self.ask_all(false, |reply| Cmd::Approve {
             chat: chat.to_string(),
             request_id: request_id.to_string(),
             allow,
@@ -299,7 +307,7 @@ impl Chats {
     /// The chat's open approvals and its replies still streaming, one per agent at work, for a
     /// window that opens it later.
     pub async fn open(&self, chat: &str) -> (Vec<Value>, Vec<Value>) {
-        let open = self.ask_all(|reply| Cmd::Open {
+        let open = self.ask_all(false, |reply| Cmd::Open {
             chat: chat.to_string(),
             reply,
         });
@@ -330,7 +338,7 @@ impl Chats {
             .lock()
             .expect("never poisoned")
             .get(&key)
-            .cloned();
+            .map(|h| h.tx.clone());
         let (reply, answer) = oneshot::channel();
         let chat = caller.chat.clone();
         let asked = task.is_some_and(|t| {
@@ -345,8 +353,10 @@ impl Chats {
         asked && answer.await.unwrap_or(false)
     }
 
-    /// Sends every task a command and waits for every answer.
-    async fn ask_all<T>(&self, command: impl Fn(oneshot::Sender<T>) -> Cmd) -> Vec<T> {
+    /// Sends every task a command and waits for every answer; unless `all`, not for that of a task
+    /// starting a turn: it has no running turn, so nothing open or streaming, and it reads the
+    /// command once its start returns, as it would have anyway.
+    async fn ask_all<T>(&self, all: bool, command: impl Fn(oneshot::Sender<T>) -> Cmd) -> Vec<T> {
         let tasks: Vec<_> = self
             .tasks
             .lock()
@@ -355,15 +365,20 @@ impl Chats {
             .cloned()
             .collect();
         let mut waits = Vec::new();
-        for tx in tasks {
+        for task in tasks {
             let (reply, wait) = oneshot::channel();
-            if tx.send(command(reply)).is_ok() {
-                waits.push(wait);
+            if task.tx.send(command(reply)).is_ok() {
+                waits.push((wait, task.starting));
             }
         }
         let mut answers = Vec::new();
-        for wait in waits {
-            answers.extend(wait.await);
+        for (wait, mut starting) in waits {
+            let answer = tokio::select! {
+                biased;
+                answer = wait => answer.ok(),
+                _ = starting.wait_for(|s| *s), if !all => None,
+            };
+            answers.extend(answer);
         }
         answers
     }
@@ -372,7 +387,7 @@ impl Chats {
     pub fn retire(&self, agent: &str) {
         let tasks = self.tasks.lock().expect("the chats lock is never poisoned");
         if let Some(task) = tasks.get(&format!("agent:{agent}")) {
-            let _ = task.send(Cmd::Retire);
+            let _ = task.tx.send(Cmd::Retire);
         }
     }
 
@@ -390,12 +405,16 @@ impl Chats {
         };
     }
 
-    /// The account folder's renewal gate (0002).
+    /// The account folder's renewal gate (0002). The folder is named for its engine.
     pub fn gate(&self, folder: &Path) -> Gate {
+        let engine = folder
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("claude");
         let mut gates = self.gates.lock().expect("the gates lock is never poisoned");
         gates
             .entry(folder.to_path_buf())
-            .or_insert_with(|| Gate::new(folder))
+            .or_insert_with(|| Gate::new(folder, engine))
             .clone()
     }
 
@@ -406,13 +425,18 @@ impl Chats {
             None => format!("chat:{chat}"),
         };
         let mut tasks = self.tasks.lock().expect("the chats lock is never poisoned");
-        if let Some(tx) = tasks.get(&key).filter(|tx| !tx.is_closed()) {
-            return tx.clone();
+        if let Some(task) = tasks.get(&key).filter(|t| !t.tx.is_closed()) {
+            return task.tx.clone();
         }
         let (tx, rx) = mpsc::unbounded_channel();
+        let (started, starting) = watch::channel(false);
         let agent = agent.map(String::from);
-        tokio::spawn(turns::run(self.clone(), agent, rx));
-        tasks.insert(key, tx.clone());
+        tokio::spawn(turns::run(self.clone(), agent, rx, started));
+        let handle = Handle {
+            tx: tx.clone(),
+            starting,
+        };
+        tasks.insert(key, handle);
         tx
     }
 
@@ -483,7 +507,7 @@ impl Chats {
             .lock()
             .expect("never poisoned")
             .values()
-            .cloned()
+            .map(|h| h.tx.clone())
             .collect();
         for task in tasks {
             let _ = task.send(Cmd::Kick);
@@ -515,7 +539,8 @@ impl Chats {
         }
     }
 
-    /// Stop now in a scope: every agent's queue stops what it runs there; `by` is who did.
+    /// Stop now in a scope: every agent's queue stops what it runs there; `by` is who did. The
+    /// person's answers at once; an update's waits for every agent, each carrying its turn on.
     pub async fn stop_now(
         &self,
         scope: &str,
@@ -523,7 +548,7 @@ impl Chats {
         by: &str,
         carried: Option<Arc<HashSet<String>>>,
     ) {
-        self.ask_all(|done| Cmd::StopNow {
+        self.ask_all(by != crate::turns::STOP_NOW, |done| Cmd::StopNow {
             scope: scope.to_string(),
             target: target.to_string(),
             by: by.to_string(),
@@ -535,7 +560,7 @@ impl Chats {
 
     /// Ends a chat's work in every agent's queue once it's archived or, with close, being deleted.
     pub async fn end_chat(&self, chat: &str, close: bool) {
-        self.ask_all(|done| Cmd::EndChat {
+        self.ask_all(true, |done| Cmd::EndChat {
             chat: chat.to_string(),
             close,
             done,
@@ -545,7 +570,7 @@ impl Chats {
 
     /// Closes every engine at shutdown: the gentle way, killed only after the grace period.
     pub async fn close_all(&self) {
-        self.ask_all(|done| Cmd::Close { done }).await;
+        self.ask_all(true, |done| Cmd::Close { done }).await;
         self.tasks.lock().expect("never poisoned").clear();
     }
 

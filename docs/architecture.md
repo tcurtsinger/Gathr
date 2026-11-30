@@ -21,8 +21,9 @@ the chat's lines the agent hasn't heard, and `@Name` in an agent's words wakes t
 ([0081](archive/decisions/0081-agents-hear-the-room-and-name-each-other.md)), and quoting a member's line (`> Name: …`)
 wakes that member too. Switching closes the old process gently;
 after compaction, the conversation's next turn hears the chat's last lines.
-Stop uses the provider's interrupt. The turn boundary uses a `Driver` enum and shared `Frame` values,
-not the originally planned shared trait. Shared process cleanup follows 0031.
+Stop uses the provider's interrupt; an engine that hasn't ended the turn 10 s later is closed as shutdown
+closes one, and the agent's next turn resumes the conversation on a new engine.
+The turn boundary uses a `Driver` enum and shared `Frame` values, not the originally planned shared trait. Shared process cleanup follows 0031.
 [0001](archive/decisions/0001-engine-interface.md), [0031](archive/decisions/0031-short-programs-end-together.md),
 [0033](archive/decisions/0033-codex-driver.md).
 

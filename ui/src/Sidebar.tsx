@@ -28,10 +28,12 @@ interface Props {
   onArchive: (chat: Chat, opener: HTMLElement | null) => void;
   onDelete: (chat: Chat, opener: HTMLElement | null) => void;
   onRestore: (chat: Chat) => void;
+  /** Another screen shows in its place. */
+  hidden?: boolean;
 }
 
 export function Sidebar(props: Props) {
-  const { archived, projects, selected, onSelect, onNew, actions, assistant } = props;
+  const { archived, projects, selected, onSelect, onNew, actions, assistant, hidden } = props;
   // The assistant's chat is its row, in no list.
   const chats = props.chats.filter((c) => !c.assistant);
   // Projects and Chats start open, Archived folded; the person's fold of one holds while the window is open.
@@ -66,7 +68,7 @@ export function Sidebar(props: Props) {
     </div>
   );
   return (
-    <nav className="sidebar" aria-label="Chats">
+    <nav className="sidebar" aria-label="Chats" hidden={hidden}>
       <div className="brand">
         <span className="logo" aria-hidden="true">
           <i />

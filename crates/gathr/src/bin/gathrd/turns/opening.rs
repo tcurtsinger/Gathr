@@ -64,6 +64,7 @@ impl Task {
             service_approvals: HashMap::new(),
             push_allowed: false,
             stopping: false,
+            stopped_at: None,
             save_failed: None,
             signed_out: false,
             tools_started: 0,

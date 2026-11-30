@@ -98,6 +98,11 @@
     transform: rotate(360deg);
   }
 }
+@media (prefers-reduced-motion: reduce) {
+  .workspace-tablist .workspace-loading {
+    animation: none;
+  }
+}
 .workspace-tablist svg {
   width: 14px;
   height: 14px;

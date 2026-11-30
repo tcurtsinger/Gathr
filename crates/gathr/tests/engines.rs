@@ -363,6 +363,139 @@ fn a_deleted_agents_engine_closes_at_once() {
     );
 }
 
+/// `signed_in` held after its init, so its conversation is kept: it never reads its input again.
+fn held_after_init(dir: &Path) -> PathBuf {
+    let frames = std::fs::read_to_string(recording("signed_in")).unwrap();
+    let mut lines: Vec<&str> = frames.lines().collect();
+    lines.insert(2, r#"{"dir":"hold"}"#);
+    let held = dir.join("held-after-init.jsonl");
+    std::fs::write(&held, lines.join("\n") + "\n").unwrap();
+    held
+}
+
+/// Stop on an engine that never answers it (the owner's "Close the engine", 2026-11-30): after the
+/// wait the engine is closed, the turn ends stopped, the chat stops working, and the next message
+/// runs on a new engine in the same conversation.
+#[test]
+fn an_engine_that_doesnt_answer_stop_is_closed_and_the_next_turn_resumes() {
+    let data = TempDir::new();
+    let (go, args) = (data.0.join("go"), data.0.join("args.jsonl"));
+    let service = TestService::with_engine(
+        &data.0,
+        &[
+            ("GATHR_REPLAY", &held_after_init(&data.0)),
+            ("GATHR_REPLAY_HOLD", &go),
+            ("GATHR_REPLAY_ARGS", &args),
+            ("GATHR_STOP_WAIT_MS", Path::new("300")),
+        ],
+    );
+    let orin = agent(&service, &data.0, "Orin");
+    let chat = service.new_chat();
+    assert_eq!(send(&service, &chat, &orin)["status"], "running");
+    let kept = format!("SELECT session_id FROM engine_sessions WHERE chat_id = '{chat}'");
+    until(10, "the conversation to be kept", || {
+        query(&data.0, &kept).pop()
+    });
+
+    let stopped = service.send("POST", &format!("/api/chats/{chat}/stop"), json!({}));
+    assert_eq!(stopped.status, 200, "{}", stopped.body);
+    service.wait_for(&chat, 10, "the stopped turn's row", |h| {
+        statuses(h) == ["stopped"]
+    });
+    until(10, "the chat to stop working", || {
+        let chats = service.call("GET", "/api/chats").json();
+        let row = chats
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == chat.as_str())
+            .cloned();
+        (row.unwrap()["working"] == false).then_some(())
+    });
+    let sql = "SELECT error_type, json_extract(attrs, '$.why') AS why \
+               FROM event_log WHERE name = 'gathr.engine.close'";
+    let closes = query(&data.0, sql);
+    assert_eq!(closes.len(), 1, "{closes:?}");
+    assert_eq!(closes[0]["error_type"], "killed", "{closes:?}");
+
+    std::fs::write(&go, "").unwrap();
+    send(&service, &chat, &orin);
+    service.wait_for(&chat, 10, "the next turn, on a new engine", |h| {
+        statuses(h) == ["stopped", "done"]
+    });
+    let runs = runs(&args);
+    assert_eq!(runs.len(), 2, "{runs:?}");
+    assert!(
+        resumed(&runs[1]),
+        "the conversation wasn't resumed: {runs:?}"
+    );
+}
+
+/// One agent busy starting holds up nobody else's chat: while Orin's start waits on the account's
+/// renewal gate (Cass's start is renewing the login, up to 30 s), another chat opens, and Stop and
+/// Stop now there answer, all before Orin's start goes on.
+#[test]
+fn an_agent_starting_its_engine_holds_up_no_other_chat() {
+    let data = TempDir::new();
+    let go = data.0.join("go");
+    let service = TestService::with_engine(
+        &data.0,
+        &[
+            ("GATHR_REPLAY", &held_recording(&data.0)),
+            ("GATHR_REPLAY_HOLD", &go),
+        ],
+    );
+    let account = service.add_account("Team");
+    let login = |minutes: i64| {
+        let folder = data.0.join("accounts").join(&account).join("claude");
+        std::fs::create_dir_all(&folder).unwrap();
+        let expires = gathr::ids::now_us() / 1000 + minutes * 60_000;
+        let login = json!({ "claudeAiOauth": {
+            "accessToken": "made-up", "refreshToken": "made-up", "expiresAt": expires } });
+        std::fs::write(folder.join(".credentials.json"), login.to_string()).unwrap();
+    };
+    // Due for renewal: the first start renews it, and every other waits on the gate.
+    login(1);
+    let named = |name: &str| {
+        let body = json!({ "name": name, "account": account });
+        let added = service.send("POST", "/api/agents", body);
+        assert_eq!(added.status, 200, "{}", added.body);
+        added.json()["id"].as_str().unwrap().to_string()
+    };
+    let (cass, orin) = (named("Cass"), named("Orin"));
+    let (a, b) = (service.new_chat(), service.new_chat());
+    assert_eq!(send(&service, &b, &cass)["status"], "running");
+
+    std::thread::scope(|scope| {
+        let starting = scope.spawn(|| send(&service, &a, &orin));
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(
+            !starting.is_finished(),
+            "Orin's start didn't wait on the gate"
+        );
+
+        let asked = Instant::now();
+        let history = service.call("GET", &format!("/api/chats/{b}"));
+        assert_eq!(history.status, 200, "{}", history.body);
+        let stopped = service.send("POST", &format!("/api/chats/{b}/stop"), json!({}));
+        assert_eq!(stopped.status, 200, "{}", stopped.body);
+        let scope_b = json!({ "scope": "chat", "target": b });
+        let stopped_now = service.send("POST", "/api/pauses/stop", scope_b);
+        assert_eq!(stopped_now.status, 200, "{}", stopped_now.body);
+        assert!(
+            !starting.is_finished(),
+            "the answers came only once Orin's start went on, after {:?}",
+            asked.elapsed()
+        );
+
+        login(60);
+        let started = starting.join().unwrap();
+        assert_eq!(started["status"], "running", "{started}");
+    });
+    // The held engines go on, so they exit as the service stops rather than at its grace.
+    std::fs::write(&go, "").unwrap();
+}
+
 /// An engine that exits before reading a message sent into its turn: the message becomes the
 /// chat's next turn and is sent again, never dropped.
 #[test]
