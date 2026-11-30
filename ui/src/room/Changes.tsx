@@ -19,7 +19,7 @@ const sum = (files: ChangedFile[]) => ({
 });
 
 /** Lines added and removed, each when there are any. */
-function Totals({ added, removed }: { added: number; removed: number }) {
+export function Totals({ added, removed }: { added: number; removed: number }) {
   return (
     <span className="changes-totals">
       {added > 0 && <span className="changes-plus">+{added}</span>}
