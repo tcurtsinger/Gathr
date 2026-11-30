@@ -2,9 +2,11 @@
 //
 //   node scripts/release.mjs stamp <version>       the workspace's version, in Cargo.toml and Cargo.lock
 //   node scripts/release.mjs sidecar               target/release/{gathrd,gathr} beside the window, for `tauri build`
-//   node scripts/release.mjs collect <version> <out>
+//   node scripts/release.mjs collect <version> <out> [unsigned]
 //       after `tauri build`: this system's installer, its update and signature, and gathrd/gathr with the built
-//       UI as gathrd-<version>-<target>.tar.gz (0031), into <out>, with <out>/<target>.json naming them
+//       UI as gathrd-<version>-<target>.tar.gz (0031), signed with the updater's key (TAURI_SIGNING_PRIVATE_KEY and
+//       its _PASSWORD, through the Tauri CLI), into <out>, with <out>/<target>.json naming them. `unsigned`, for
+//       a pull request's build, which never gets the key: no window update and no signatures.
 //   node scripts/release.mjs feeds <version> <dir> <base url>
 //       every <target>.json in <dir> into gathrd.json (the service's feed) and latest.json (the window's)
 import { execFileSync } from "node:child_process";
@@ -44,7 +46,9 @@ function sidecar() {
   }
 }
 
-function collect(version, out) {
+function collect(version, out, mode) {
+  if (mode !== undefined && mode !== "unsigned") fail(`collect: ${mode} isn't "unsigned"`);
+  const signed = mode === undefined;
   mkdirSync(out, { recursive: true });
   const bundle = join(target, "release/bundle");
   const [installer, update] = windows
@@ -52,8 +56,11 @@ function collect(version, out) {
     : [`dmg/Gathr_${version}_aarch64.dmg`, "macos/Gathr.app.tar.gz"];
   const updateName = windows ? `Gathr_${version}_x64-setup.exe` : `Gathr_${version}_aarch64.app.tar.gz`;
   copyFileSync(join(bundle, installer), join(out, installer.split("/")[1]));
-  copyFileSync(join(bundle, update), join(out, updateName));
-  const signature = readFileSync(join(bundle, `${update}.sig`), "utf8").trim();
+  // A window update is only ever signed: unsigned, `tauri build` makes none (createUpdaterArtifacts off).
+  const window = signed
+    ? { target: system.updater, file: updateName, signature: readFileSync(join(bundle, `${update}.sig`), "utf8").trim() }
+    : undefined;
+  if (signed) copyFileSync(join(bundle, update), join(out, updateName));
 
   // gathrd, gathr and the built UI, as the service unpacks them: all at the archive's top. The same bytes the
   // installer puts in: on macOS the bundler signs gathrd again, and a copy that differs from the installed one
@@ -70,11 +77,19 @@ function collect(version, out) {
   execFileSync(tar(), ["-czf", join(out, archive), "-C", staging, `gathrd${exe}`, `gathr${exe}`, "ui"], { stdio: "inherit" });
   rmSync(staging, { recursive: true });
 
-  const part = {
-    gathrd: { target: system.target, file: archive, ...hashed(join(out, archive)) },
-    window: { target: system.updater, file: updateName, signature },
-  };
-  writeFileSync(join(out, `${system.target}.json`), `${JSON.stringify(part, null, 2)}\n`);
+  const gathrd = { target: system.target, file: archive, ...hashed(join(out, archive)) };
+  if (signed) gathrd.signature = sign(join(out, archive), version);
+  writeFileSync(join(out, `${system.target}.json`), `${JSON.stringify({ gathrd, window }, null, 2)}\n`);
+}
+
+// The Tauri CLI's signer, as `tauri build` signs the window's update: the same key, from the environment.
+// Without a key it fails, and so the release does.
+function sign(file, version) {
+  const cli = join(root, "ui/node_modules/@tauri-apps/cli/tauri.js");
+  execFileSync(process.execPath, [cli, "signer", "sign", "--app-version", version, file], { stdio: ["ignore", "ignore", "inherit"] });
+  const signature = readFileSync(`${file}.sig`, "utf8").trim();
+  rmSync(`${file}.sig`);
+  return signature;
 }
 
 function feeds(version, dir, base) {
@@ -85,8 +100,8 @@ function feeds(version, dir, base) {
   const gathrd = { version, platforms: {} };
   const latest = { version, pub_date: new Date().toISOString(), platforms: {} };
   for (const { gathrd: g, window: w } of parts) {
-    gathrd.platforms[g.target] = { file: g.file, sha256: g.sha256, size: g.size };
-    latest.platforms[w.target] = { signature: w.signature, url: `${base.replace(/\/$/, "")}/${w.file}` };
+    gathrd.platforms[g.target] = { file: g.file, sha256: g.sha256, size: g.size, signature: g.signature };
+    if (w) latest.platforms[w.target] = { signature: w.signature, url: `${base.replace(/\/$/, "")}/${w.file}` };
   }
   writeFileSync(join(dir, "gathrd.json"), `${JSON.stringify(gathrd, null, 2)}\n`);
   writeFileSync(join(dir, "latest.json"), `${JSON.stringify(latest, null, 2)}\n`);
@@ -109,5 +124,5 @@ function fail(why) {
 const [command, ...args] = process.argv.slice(2);
 if (!system && ["sidecar", "collect"].includes(command)) fail(`${process.platform} ships no release`);
 const commands = { stamp, sidecar, collect, feeds };
-if (!commands[command]) fail("usage: stamp <version> | sidecar | collect <version> <out> | feeds <version> <dir> <base url>");
+if (!commands[command]) fail("usage: stamp <version> | sidecar | collect <version> <out> [unsigned] | feeds <version> <dir> <base url>");
 commands[command](...args);
