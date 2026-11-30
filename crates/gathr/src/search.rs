@@ -1,4 +1,4 @@
-//! Search over chat titles and message text (plans/search.md): word prefixes through the FTS5
+//! Search over chat titles and message text (0035): word prefixes through the FTS5
 //! index of migration 0015, newest first; titles by substring.
 
 use rusqlite::Connection;
@@ -121,7 +121,7 @@ fn messages(
     limit: usize,
 ) -> Result<Vec<Value>, Error> {
     // Newest first by rowid, the order messages were saved: sorting by time instead sorts every
-    // match, 15 to 20 times slower at 115k messages (plans/search.md).
+    // match, 15 to 20 times slower at 115k messages.
     let mut stmt = conn.prepare_cached(
         "SELECT m.id, m.chat_id, c.title, c.archived_ts, m.role, t.agent_id, m.ts,
                 snippet(message_search, 0, char(57344), char(57345), '…', 16)

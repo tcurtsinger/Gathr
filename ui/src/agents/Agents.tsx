@@ -25,7 +25,7 @@ interface Props {
 
 /**
  * The Agents screen (agents/v1, 0026), in place of the chat list and the chat, as Plugins is: every agent in its
- * sidebar; the list with the assistant and Add; each agent's page with its account, model, effort and approvals.
+ * sidebar, the assistant tagged, with Add; each agent's page with its account, model, effort and approvals.
  */
 export function Agents({ at, onAssistant }: Props) {
   const [agents, setAgents] = useState<Agent[] | null>(null);

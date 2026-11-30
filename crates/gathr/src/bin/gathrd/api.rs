@@ -1,4 +1,4 @@
-//! The HTTP API and who may call it (docs/decisions/0004-service-process.md).
+//! The HTTP API and who may call it (docs/archive/decisions/0004-service-process.md).
 
 use std::sync::Arc;
 use std::time::Instant;

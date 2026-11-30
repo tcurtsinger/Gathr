@@ -1,5 +1,5 @@
 //! Keeps Gathr's copy of Claude Code current: at start, every 24 hours, and when asked
-//! (docs/decisions/0025-engine-copies.md).
+//! (docs/archive/decisions/0025-engine-copies.md).
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};

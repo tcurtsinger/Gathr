@@ -1,4 +1,4 @@
-//! What a Codex tool item ran, for its step in the chat (docs/decisions/0041-what-a-step-ran.md).
+//! What a Codex tool item ran, for its step in the chat (docs/archive/decisions/0041-what-a-step-ran.md).
 
 use serde_json::Value;
 

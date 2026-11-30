@@ -1,5 +1,5 @@
 //! Claude Code's stream-json frames: what the driver reads from stdout and writes to stdin
-//! (docs/decisions/0001-engine-interface.md).
+//! (docs/archive/decisions/0001-engine-interface.md).
 
 use serde_json::{Value, json};
 

@@ -1,5 +1,5 @@
 //! Chats with Claude Code through the real service, the engine played back from recordings
-//! (`tests/frames`) by `examples/replay_engine.rs`. docs/first-slice.md, hand checks 4 to 9.
+//! (`tests/frames`) by `examples/replay_engine.rs`. docs/archive/first-slice.md, hand checks 4 to 9.
 
 mod common;
 

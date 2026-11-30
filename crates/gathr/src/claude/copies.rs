@@ -1,5 +1,5 @@
 //! Gathr's own copies of Claude Code, in its data folder: installed from the release feed, checked,
-//! and switched to only once they pass (docs/decisions/0025-engine-copies.md).
+//! and switched to only once they pass (docs/archive/decisions/0025-engine-copies.md).
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};

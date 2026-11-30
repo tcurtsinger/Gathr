@@ -1,4 +1,4 @@
-//! Made-up test data (docs/first-slice.md): a chat of 500 messages, a turn with 50 tool calls
+//! Made-up test data (docs/archive/first-slice.md): a chat of 500 messages, a turn with 50 tool calls
 //! and a 20,000-word answer, with their events. Nothing here comes from a real conversation.
 
 use rusqlite::{Connection, params};

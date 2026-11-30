@@ -8,7 +8,7 @@ import { Accounts, engines } from './Accounts';
 import { Group, Page, Row } from './Row';
 import './engines.css';
 
-/** Settings > Engines (settings-entry/v5): the accounts, then each engine's program once. */
+/** Settings > Engines: the accounts, then each engine's program once. */
 export function Engines() {
   const [adding, setAdding] = useState(false);
   return (

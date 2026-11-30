@@ -1,4 +1,4 @@
-//! The chat and engine routes, and the live WebSocket (docs/first-slice.md).
+//! The chat and engine routes, and the live WebSocket (docs/archive/first-slice.md).
 
 use std::sync::Arc;
 

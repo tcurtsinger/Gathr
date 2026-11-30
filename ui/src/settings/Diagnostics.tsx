@@ -19,7 +19,7 @@ interface Props {
   reference?: string;
 }
 
-/** Settings > Turns: a chat's turns beside the chosen turn's timeline (diagnostics/v3). */
+/** Settings > Turns: a chat's turns beside the chosen turn's timeline. */
 export function Diagnostics({ reference, ...turns }: Props) {
   return reference ? <Reference reference={reference} /> : <Turns {...turns} />;
 }

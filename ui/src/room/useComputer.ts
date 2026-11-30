@@ -25,7 +25,7 @@ export interface ComputerUser {
   steps: ComputerStep[];
 }
 
-/** Computer use, the same in every chat (Shared computer-use/api.md): its tool's switch, its driver, and Pause. */
+/** Computer use, the same in every chat: its tool's switch, its driver, and Pause. */
 export interface Computer {
   tool: string;
   on: boolean;

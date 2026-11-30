@@ -4,7 +4,7 @@ mod common;
 
 use common::{TempDir, TestService, gathr, gathrd};
 
-/// Hand check 10 of docs/first-slice.md.
+/// Hand check 10 of docs/archive/first-slice.md.
 #[test]
 fn health_explains_a_database_that_wont_open() {
     let dir = TempDir::new();

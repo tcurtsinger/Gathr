@@ -1,4 +1,4 @@
-//! Removes secrets from text before it's written anywhere (docs/decisions/0011-event-record.md).
+//! Removes secrets from text before it's written anywhere (docs/archive/decisions/0011-event-record.md).
 //! Each removal leaves `[redacted:<kind>]`.
 
 pub mod stream;

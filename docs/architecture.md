@@ -1,6 +1,6 @@
 # Architecture
 
-This describes the built system and distinguishes accepted work that is not built yet.
+This describes the built system, then what archived decisions describe that is not built.
 
 ## The local service
 
@@ -66,7 +66,7 @@ renewal gate as every start does, and past 30 s its answer is let go but it is n
 ## Chats, projects and the room
 
 A chat has one to five agents; team chats have a lead.
-The service persists messages, replies, reactions, the person's likes, chat names, a board,
+The service persists messages, reactions, the person's likes, chat names, a board,
 questions to the person, pause/Stop, usage holds and archives.
 Agents use Gathr's MCP server at `/mcp`, each engine with a token of its own, to read the chat (`read_chat`), react,
 set a board line, ask the person, keep a note in Memory (`note`), put a table, a chart, a flow, math steps, a diagram
@@ -77,7 +77,7 @@ command with the same variables), schedule work in the chat (`schedule`,
 `unschedule`), read or update a pull request (`pr`, `ci_failures`, `update_pr`), run something that keeps running in a terminal tab of the
 chat (`terminal_run`), see and read every terminal of the chat (`terminal_list`, `terminal_read`, colours and secrets taken
 out) and type in one (`terminal_send`; run and send ask as the agent's Approvals say, as its own commands do; at most 5 of an
-agent's run at once in a chat), ask the person to run a command themselves (`ask_to_run`: a card with Run, Open in terminal
+agent's run at once in a chat), ask the person to run a command themselves (`ask_to_run`, one line: a card with Run, Open in terminal
 and Not now on its turn, as a push's approval is) and, the assistant in its own chat,
 send an agent it brought in back out (`send_out`) or propose a project (`propose_project`) or an agent (`propose_agent`), or a change to one (`propose_project_change`, `propose_agent_change`).
 The team checks the lead's answer in the open ([0080](archive/decisions/0080-the-team-checks-the-leads-answer-in-the-open.md)), in every chat but the assistant's.
@@ -132,12 +132,13 @@ OTLP export, pruning of events, daily rollups, `diag stalls` and `diag usage` ar
 React and TypeScript run in a Tauri 2 window or a local browser. Windows uses WebView2; macOS uses WKWebView.
 The desktop window closes to the tray/menu bar and Quit ends it and its service.
 When a chat starts needing the person, or a chat's agents have all stopped, and the window isn't in front, the desktop app shows a system notification (`gathr::notice` decides, `crates/gathr-app/src/notify.rs` shows; [0058](archive/decisions/0058-gathr-tells-you-outside-the-window.md)).
-Local Theme and panel widths persist in the client. Vite builds the UI; Biome, TypeScript and Vitest check it.
+Theme, Text size and panel widths persist in the client, per computer. Vite builds the UI; Biome, TypeScript and Vitest check it.
 [0012](archive/decisions/0012-ui-shell.md), [0016](archive/decisions/0016-macos.md), [0022](archive/decisions/0022-ui-tooling.md).
 
 The window has a rail (Home, Agents, Memory, Plugins, Designs, Scheduled, Settings), the chat list and the chat.
-A chat's right panel is tabs: Home (Find file, the Files, Designs, Changes, Browser and Terminal tiles, and the board), and a tab for
-each browser page, each of the chat's terminals and each file or design opened. Terminals are shells the service runs on a
+A chat's right panel is tabs: each view the top line's shortcuts open (Task board, Files, Terminal, Browser, Designs, and
+Changes, Computer and Background under More panels), then a tab for each browser page, each of the chat's terminals and each file
+or design opened. Terminals are shells the service runs on a
 pseudo console (`portable-pty`, ConPTY on Windows; `terminal.rs`), drawn with xterm.js. A file tab shows Markdown and CSV as they look (with Source), code with its colours, a picture, a
 PDF or a workbook; an HTML page shows as it looks in a sealed frame (`view.rs`). The window itself sets no content security policy today
 (`"csp": null` in `crates/gathr-app/tauri.conf.json`). Changes shows what each agent changed in its
@@ -156,20 +157,28 @@ browser itself and sync are off. The service drives it over the Chrome DevTools 
 Unix the browser's file descriptors 3 and 4, set up by `/bin/sh`; on Windows handles named on its command line,
 which `gathrd --browser-relay` passes on from its own stdin and stdout, as only an inherited handle can be named
 there. The window talks to it over `/api/browser` ([api.md](api.md)); nothing about pages is stored, and its events
-(`gathr.browser.start`, `.stop`, `.crash`) never carry a page's address or words.
+(`gathr.browser.start`, `.stop`, `.crash`) never carry a page's address or words. Agents can't drive it yet.
+The Computer tab shows what agents do on this PC through computer use: Gathr's own copy of cua-driver, fetched once,
+checked by SHA-256 and run as the tool Computer in Plugins (`crates/gathr/src/computer.rs`; Windows x64 only), whose
+calls `gathrd` relays, keeping each agent's last 50 steps and latest picture in memory and refusing every call while the
+person has paused it (`bin/gathrd/computer.rs`, `/api/computer` in [api.md](api.md)).
 The signed window and service updates and the service handover are built. The stopped service leaves its token and the page's
 sign-in in `handover.json` for the start that follows, so the window and page stay signed in; a newer copy a check
 installed is kept until Update switches to it (`crates/gathr/src/app/`).
 [0032](archive/decisions/0032-service-updates.md).
 
-## Accepted work not built yet
+## Described in archived decisions, not built
+
+Archived decisions describe these, and none is built. Nothing in the archive is a rule ([AGENTS.md](../AGENTS.md)).
 
 - Remote use across the person's computers: [0017](archive/decisions/0017-remote-use.md).
-- Agents' browser, profiles, live stream and handover: [0018](archive/decisions/0018-agent-browser.md).
+- Agents' own browsers (a profile each), their tools to drive one, and a visible window to take over:
+  [0018](archive/decisions/0018-agent-browser.md). The service-run browser and its live stream are built, as the person's
+  Browser tab.
 - Optional Decisions provider and settings: [0014](archive/decisions/0014-decisions-provider.md).
 - Catch-up digests, stored binding decisions and quality comparisons:
   [0020](archive/decisions/0020-context-per-turn.md).
 - Plan mode and further role/state defaults toward the no-prompting requirement:
   [0021](archive/decisions/0021-no-prompting-needed.md).
 
-The original first-slice scope and check procedure are in [first-slice.md](archive/first-slice.md).
+The original first-slice scope and check procedure are in [first-slice.md](archive/first-slice.md), as history.

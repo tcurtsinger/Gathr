@@ -1,4 +1,4 @@
-//! Gathr updates its own service between turns (docs/decisions/0032-service-updates.md), through
+//! Gathr updates its own service between turns (docs/archive/decisions/0032-service-updates.md), through
 //! copies of the real `gathrd` in a test data folder and a stand-in release feed on 127.0.0.1.
 mod common;
 

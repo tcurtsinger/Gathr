@@ -1,4 +1,4 @@
-//! One row of the event record (docs/decisions/0011-event-record.md).
+//! One row of the event record (docs/archive/decisions/0011-event-record.md).
 
 use rusqlite::{Connection, params};
 use serde_json::{Map, Value};

@@ -22,7 +22,7 @@ const DEBOUNCE = 150;
 const SLOW = 300;
 
 /**
- * Search across chats (plans/search.md, DESIGN.md "Navigation and workspace"): chat titles, then
+ * Search across chats (0035, DESIGN.md "Navigation and workspace"): chat titles, then
  * messages, newest first, with one cursor across both. The query stays between openings; an answer to
  * an older query is dropped.
  */

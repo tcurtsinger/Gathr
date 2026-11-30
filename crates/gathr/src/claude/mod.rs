@@ -1,4 +1,4 @@
-//! The Claude Code driver (docs/decisions/0001-engine-interface.md).
+//! The Claude Code driver (docs/archive/decisions/0001-engine-interface.md).
 
 pub mod command;
 pub mod copies;

@@ -14,7 +14,7 @@ import { KeepAwake } from './KeepAwake';
 import { Page, Row } from './Row';
 import { YourName } from './YourName';
 
-/** Settings > General (startup/v1): the person's name, what Gathr does on this computer, and its version. */
+/** Settings > General: the person's name, what Gathr does on this computer, and its version. */
 export function General() {
   const [theme, setShown] = useState(savedTheme);
   const [size, setShownSize] = useState(savedSize);

@@ -1,4 +1,4 @@
-//! What came back from a step, as the chat keeps it (docs/decisions/0044-what-a-step-returned.md):
+//! What came back from a step, as the chat keeps it (docs/archive/decisions/0044-what-a-step-returned.md):
 //! up to five lines, each hidden and cut as a step's input is (0041). Each driver picks what came
 //! back; the cut and the cleaning are here, once.
 

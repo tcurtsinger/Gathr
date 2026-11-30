@@ -59,7 +59,7 @@ const said: Record<string, string> = {
   unknown: 'Checking',
 };
 
-/** Settings > Engines' accounts (settings-entry/v5): each named, on one engine, signed in on its own. `adding`: the
+/** Settings > Engines' accounts: each named, on one engine, signed in on its own. `adding`: the
  * page's Add was pressed, and a row to name the new account shows under the list. */
 export function Accounts({ adding, onAdded }: { adding: boolean; onAdded: () => void }) {
   const [accounts, setAccounts] = useState<Account[] | null>(null);
