@@ -159,20 +159,48 @@ fn start(data: &DataDir, gathrd: &Path, env: Env) -> Result<Found, Error> {
                     started: false,
                 });
             }
-            let lines = CrashLog::new(data.crash_log()).last_lines(3).join("; ");
-            return Err(Error::Other(format!("gathrd exited ({status}): {lines}")));
+            let lines = gathrd_lines(&CrashLog::new(data.crash_log()));
+            return Err(Error::Other(format!(
+                "gathrd exited ({status}){ITS_LOG}{lines}"
+            )));
         }
         if Instant::now() > deadline {
             // Before `service.json` it has started no engine, so ending it loses nothing.
             let _ = child.kill();
             let _ = child.wait();
+            // No pid: the window writes a failure down once while it repeats, and a pid differs on every try.
             return Err(Error::Other(format!(
-                "gathrd pid {pid} didn't start within {} s",
+                "gathrd didn't start within {} s",
                 START_WAIT.as_secs()
             )));
         }
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// How the window's line in the crash log about a start that failed begins.
+pub const RESTART_FAILED: &str = "the window starting gathrd again failed";
+
+/// Between why a start failed and gathrd's last lines, in its error.
+const ITS_LOG: &str = "; its log: ";
+
+/// gathrd's last lines in the crash log. Never the window's, whose line carries the error before:
+/// each try would carry all the ones before it, and the log would grow faster with every try.
+fn gathrd_lines(log: &CrashLog) -> String {
+    let mut own: Vec<String> = log
+        .last_lines(usize::MAX)
+        .into_iter()
+        .filter(|l| !l.contains(RESTART_FAILED))
+        .collect();
+    own.drain(..own.len().saturating_sub(3));
+    own.join("; ")
+}
+
+/// Why a start failed, without gathrd's lines, whose times and pid differ on every try.
+pub fn reason(failed: &str) -> &str {
+    failed
+        .split_once(ITS_LOG)
+        .map_or(failed, |(reason, _)| reason)
 }
 
 /// The data folder's lock, or the service holding it.
@@ -350,6 +378,46 @@ mod tests {
         assert_eq!(hex(a), known, "{folder}'s store changed with the build");
         let b = super::webview_store(&Path::new(folder).with_file_name("Data-B"));
         assert_ne!(a, b, "two folders share a store");
+    }
+
+    /// A start that keeps failing: its error carries gathrd's last lines, never the window's line
+    /// about the try before, so no line holds the ones before it.
+    #[test]
+    fn a_start_that_keeps_failing_never_carries_the_window_line_before_it() {
+        use super::{ITS_LOG, RESTART_FAILED, gathrd_lines, reason};
+        use crate::crash_log::CrashLog;
+        let root = std::env::temp_dir().join(format!("gathr-retries-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let log = CrashLog::new(root.join("crash.log"));
+        let mut errors = Vec::new();
+        for i in 0..200 {
+            log.append(&format!("gathrd 0.1.0 pid {i} on a made-up folder"));
+            log.append("start failed: the database didn't open: made up");
+            let error = format!(
+                "gathrd exited (exit code: 1){ITS_LOG}{}",
+                gathrd_lines(&log)
+            );
+            // On every try and with the whole error, as the window doesn't, to be sure.
+            log.append(&format!("{RESTART_FAILED} after 5 ms: {error}"));
+            errors.push(error);
+        }
+        let lines = log.last_lines(usize::MAX);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(lines.len(), 600);
+        for line in &lines {
+            assert!(line.matches(RESTART_FAILED).count() <= 1, "{line}");
+            assert!(line.len() < 500, "{line}");
+        }
+        assert!(
+            errors
+                .iter()
+                .all(|e| reason(e) == "gathrd exited (exit code: 1)")
+        );
+        assert!(
+            errors[199].contains("pid 199 on") && !errors[199].contains("pid 198 on"),
+            "{}",
+            errors[199]
+        );
     }
 
     /// The window names a service stuck in its hand-over, and only the one holding the folder.

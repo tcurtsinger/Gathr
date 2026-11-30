@@ -22,6 +22,8 @@ pub fn run(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         let mut silent = 0;
+        // The failure the window last wrote down: one that repeats every few seconds is written once.
+        let mut noted = None;
         loop {
             std::thread::sleep(Duration::from_secs(1));
             let service = app.state::<Service>();
@@ -32,7 +34,7 @@ pub fn run(app: &AppHandle) {
                     silent += 1;
                     if silent >= SILENT {
                         silent = 0;
-                        start_again(&app, None);
+                        start_again(&app, None, &mut noted);
                     }
                 }
                 continue;
@@ -47,12 +49,15 @@ pub fn run(app: &AppHandle) {
                     let attrs = serde_json::json!({ "from_pid": known.pid, "pid": now.pid });
                     sign_in(&app, now, "gathr.ui.window.follow", attrs);
                 }
-                _ if answers(&known) => silent = 0,
+                _ if answers(&known) => {
+                    silent = 0;
+                    noted = None;
+                }
                 _ => {
                     silent += 1;
                     if silent >= SILENT {
                         silent = 0;
-                        start_again(&app, Some(known.pid));
+                        start_again(&app, Some(known.pid), &mut noted);
                     }
                 }
             }
@@ -64,12 +69,13 @@ fn answers(info: &ServiceInfo) -> bool {
     http::call(info.port, &info.token, "GET", "/health").is_ok_and(|r| r.status == 200)
 }
 
-fn start_again(app: &AppHandle, from_pid: Option<u32>) {
+fn start_again(app: &AppHandle, from_pid: Option<u32>, noted: &mut Option<String>) {
     let since = Instant::now();
     let data = app.state::<Service>().data.clone();
     let found = launch::beside_me("gathrd").and_then(|g| launch::find_or_start(&data, &g));
     match found {
         Ok(found) => {
+            *noted = None;
             let attrs = serde_json::json!({
                 "from_pid": from_pid, "pid": found.info.pid, "started_service": found.started
             });
@@ -78,11 +84,24 @@ fn start_again(app: &AppHandle, from_pid: Option<u32>) {
         // No service to record it: the crash log, which `gathr diag health` shows. The window
         // keeps what it shows and tries again in a few seconds.
         Err(e) => {
-            let ms = since.elapsed().as_millis();
-            let line = format!("the window starting gathrd again failed after {ms} ms: {e}");
-            CrashLog::new(data.crash_log()).append(&line);
+            let e = e.to_string();
+            let reason = launch::reason(&e);
+            if first_time(noted, reason) {
+                let ms = since.elapsed().as_millis();
+                let line = format!("{} after {ms} ms: {reason}", launch::RESTART_FAILED);
+                CrashLog::new(data.crash_log()).append(&line);
+            }
         }
     }
+}
+
+/// Whether `reason` is a failure other than the one last written down, which it becomes.
+fn first_time(noted: &mut Option<String>, reason: &str) -> bool {
+    if noted.as_deref() == Some(reason) {
+        return false;
+    }
+    *noted = Some(reason.to_string());
+    true
 }
 
 /// Signs the window in to `info` with a fresh one-time link and keeps it for Quit and the tray.
@@ -120,4 +139,29 @@ fn sign_in(app: &AppHandle, info: ServiceInfo, event: &str, mut attrs: serde_jso
     );
     // The window's update comes from the same release as the service's.
     update::signed_in(app);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::first_time;
+
+    #[test]
+    fn a_start_failing_the_same_way_is_written_down_once_until_one_succeeds() {
+        let mut noted = None;
+        let tries = [
+            "exited (1)",
+            "exited (1)",
+            "exited (1)",
+            "locked",
+            "locked",
+            "exited (1)",
+        ];
+        let written: Vec<bool> = tries.iter().map(|r| first_time(&mut noted, r)).collect();
+        assert_eq!(written, [true, false, false, true, false, true]);
+        noted = None;
+        assert!(
+            first_time(&mut noted, "exited (1)"),
+            "after a start that succeeded"
+        );
+    }
 }
