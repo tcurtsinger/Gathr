@@ -40,9 +40,14 @@ pub fn ask(
             (!inside_one).then_some(OUTSIDE)
         }
         "Bash" | "PowerShell" => {
-            let command = input.get("command").and_then(Value::as_str);
-            let command = command.filter(|_| runs_push(tool, input))?;
-            pushes_risky(command).then_some("it may force, delete or skip Gathr's push hook")
+            let command = input.get("command").and_then(Value::as_str)?;
+            if changes_hooks(command) {
+                return Some(
+                    "it changes where git looks for hooks, which can skip Gathr's push hook",
+                );
+            }
+            let risky = runs_push(tool, input) && pushes_risky(command);
+            risky.then_some("it may force, delete or skip Gathr's push hook")
         }
         _ => None,
     }
@@ -247,8 +252,8 @@ fn pushes(command: &str) -> bool {
     push_words(command).next().is_some()
 }
 
-/// The words of each `git … push` in a command, from `git` on.
-fn push_words(command: &str) -> impl Iterator<Item = Vec<&str>> {
+/// The words of each `git …` in a command, from `git` on.
+fn git_words(command: &str) -> impl Iterator<Item = Vec<&str>> {
     let parts = command.split([';', '&', '|', '\n', '(', ')', '{', '}']);
     parts.filter_map(|part| {
         let words: Vec<&str> = part
@@ -259,15 +264,41 @@ fn push_words(command: &str) -> impl Iterator<Item = Vec<&str>> {
             let name = w.rsplit(['/', '\\']).next().unwrap_or(w).to_lowercase();
             name == "git" || name == "git.exe"
         })?;
-        let words = words[git..].to_vec();
-        words[1..].contains(&"push").then_some(words)
+        Some(words[git..].to_vec())
+    })
+}
+
+/// The words of each `git … push` in a command, from `git` on.
+fn push_words(command: &str) -> impl Iterator<Item = Vec<&str>> {
+    git_words(command).filter(|words| words[1..].contains(&"push"))
+}
+
+/// Whether a shell command may change where git looks for hooks, and so the worktree's own
+/// `core.hooksPath` that runs Gathr's `pre-push` hook: any git command naming `core.hooksPath`
+/// (`git config …`, `git -c core.hooksPath=…`), or a `git config` that edits the config or
+/// removes or renames a whole section. A false match only asks.
+fn changes_hooks(command: &str) -> bool {
+    const WHOLE: [&str; 7] = [
+        "-e",
+        "--edit",
+        "edit",
+        "--remove-section",
+        "remove-section",
+        "--rename-section",
+        "rename-section",
+    ];
+    git_words(command).any(|words| {
+        let lower: Vec<String> = words.iter().map(|w| w.to_lowercase()).collect();
+        let config = lower[1..].iter().any(|w| w == "config");
+        lower.iter().any(|w| w.contains("hookspath"))
+            || config && lower.iter().any(|w| WHOLE.contains(&w.as_str()))
     })
 }
 
 /// Whether a push command asks for what its worktree's `pre-push` hook can't see or stop: a force
 /// (`--force`, `-f`, a `+` refspec), a deletion (`--delete`, `-d`, `:branch`), `--mirror`, or a
-/// way past the hook (`--no-verify`, another `core.hooksPath`). The hook still sees the refs of
-/// what goes through and asks for the rest (`crate::pushes`).
+/// way past the hook (`--no-verify`; another `core.hooksPath` is `changes_hooks`). The hook still
+/// sees the refs of what goes through and asks for the rest (`crate::pushes`).
 fn pushes_risky(command: &str) -> bool {
     push_words(command).any(|words| {
         words.iter().any(|w| {
@@ -275,7 +306,6 @@ fn pushes_risky(command: &str) -> bool {
             let short = w.strip_prefix('-').filter(|f| !f.starts_with('-'));
             lower.starts_with("--force")
                 || ["--delete", "--mirror", "--no-verify"].contains(&lower.as_str())
-                || lower.contains("hookspath")
                 || short.is_some_and(|f| f.contains(['f', 'd']))
                 || w.starts_with('+')
                 || w.starts_with(':')
@@ -659,6 +689,35 @@ mod tests {
             "echo --force; git log",
             "cargo test -- --force",
         ] {
+            assert_eq!(run("Bash", not), None, "{not}");
+        }
+    }
+
+    #[test]
+    fn a_command_that_changes_git_hooks_path_asks() {
+        let folders = [at(&["w"])];
+        let run = |tool: &str, command: &str| {
+            ask(
+                tool,
+                &json!({ "command": command }),
+                &folders,
+                &data(),
+                false,
+            )
+        };
+        for changes in [
+            "git config --worktree --unset core.hooksPath",
+            "git config core.hookspath /tmp/none",
+            "git config --unset-all core.hooksPath && git push origin HEAD:main",
+            "git config unset --worktree core.hooksPath",
+            "git -c core.hooksPath=/dev/null commit -m x",
+            "git config --worktree --remove-section core",
+            "git config --worktree -e",
+        ] {
+            assert!(run("Bash", changes).is_some(), "{changes}");
+        }
+        assert!(run("PowerShell", "git config --worktree --unset core.hooksPath").is_some());
+        for not in ["git config user.name x", "git status"] {
             assert_eq!(run("Bash", not), None, "{not}");
         }
     }

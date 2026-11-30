@@ -82,6 +82,12 @@ fn a_command_that_ends_by_itself_wakes_its_agent_and_a_stopped_one_does_not() {
         first["GATHR_AGENT_TOKEN"].as_str().map(String::from)
     });
 
+    // A command asked of the person with a line break in it is refused before any card.
+    let asked = json!({ "command": "npm login\rRemove-Item x" });
+    let refused = call_tool(port, &token, "ask_to_run", asked);
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert!(text(&refused).contains("one line"), "{refused}");
+
     // Sent Ctrl+C, as terminal_send's stop types it: whether or not the command heeds it, its end wakes nobody.
     let wait = match cfg!(windows) {
         true => "echo started; Start-Sleep 5",
