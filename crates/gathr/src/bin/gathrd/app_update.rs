@@ -330,7 +330,7 @@ impl AppUpdates {
     }
 
     /// One check, recorded as one `gathr.app.update` event: the version ready to switch to.
-    fn check(&self, feed: &str) -> Option<String> {
+    fn check(&self, feed: &release::Feed) -> Option<String> {
         let (trace, began) = (ids::trace_id(), Instant::now());
         let found = self.find(feed);
         let event = Event::point("gathr.app.update")
@@ -365,7 +365,7 @@ impl AppUpdates {
         ready
     }
 
-    fn find(&self, feed: &str) -> Result<Found, Failure> {
+    fn find(&self, feed: &release::Feed) -> Result<Found, Failure> {
         let target = platform::release_target()
             .ok_or_else(|| failed("platform")("No build for this computer".into()))?;
         let latest = release::latest(feed, target, &self.stop)?;
@@ -379,7 +379,7 @@ impl AppUpdates {
         // Installed by an earlier check whose hold gave up.
         let installed = !self.copies.path(&latest.version).is_file();
         if installed {
-            release::install(&self.copies, &latest, &self.stop)?;
+            release::install(&self.copies, &latest, &feed.key, &self.stop)?;
         }
         Ok(Found::Ready {
             version: latest.version,

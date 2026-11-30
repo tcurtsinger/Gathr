@@ -26,8 +26,72 @@ pub fn seed_copy(data: &Path, version: &str) -> PathBuf {
     program
 }
 
-/// Publishes `version` as the newest release: `program` as its `gathrd`, with a UI saying `ui`.
-pub fn publish(feed: &Feed, dir: &Path, version: &str, program: &str, ui: &str) {
+/// A minisign key pair made for this run, in the form Tauri's updater uses: its public key and
+/// signatures are each base64 of minisign's own text.
+pub struct Key {
+    pub public: String,
+    secret: minisign::SecretKey,
+}
+
+impl Key {
+    pub fn new() -> Key {
+        let pair = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+        let public = pair.pk.to_box().unwrap().into_string();
+        Key {
+            public: base64(public.as_bytes()),
+            secret: pair.sk,
+        }
+    }
+
+    /// `bytes`' signature, as `tauri signer sign` writes it.
+    pub fn sign(&self, bytes: &[u8]) -> String {
+        let signed = minisign::sign(None, &self.secret, bytes, None, None).unwrap();
+        base64(signed.to_string().as_bytes())
+    }
+}
+
+/// The key the made-up releases are signed with.
+pub fn key() -> &'static Key {
+    static KEY: std::sync::OnceLock<Key> = std::sync::OnceLock::new();
+    KEY.get_or_init(Key::new)
+}
+
+/// Its public half, for a service's `GATHR_APP_RELEASES_KEY` beside its `GATHR_APP_RELEASES`.
+pub fn release_key() -> PathBuf {
+    PathBuf::from(&key().public)
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, &b)| n | ((b as u32) << (16 - 8 * i)));
+        for i in 0..4 {
+            let c = ALPHABET[((n >> (18 - 6 * i)) & 63) as usize] as char;
+            out.push(if i <= chunk.len() { c } else { '=' });
+        }
+    }
+    out
+}
+
+/// Publishes `version` as the newest release, signed with `key()`: `program` as its `gathrd`,
+/// with a UI saying `ui`.
+pub fn publish(feed: &Feed, dir: &Path, version: &str, program: &str, ui: &str) -> Value {
+    publish_signed(feed, dir, version, program, ui, key())
+}
+
+/// `publish`, signed with `key`; its manifest.
+pub fn publish_signed(
+    feed: &Feed,
+    dir: &Path,
+    version: &str,
+    program: &str,
+    ui: &str,
+    key: &Key,
+) -> Value {
     let stage = dir.join(format!("stage-{}", gathr::ids::span_id()));
     std::fs::create_dir_all(stage.join("ui")).unwrap();
     std::fs::copy(program, stage.join(program_name())).unwrap();
@@ -46,9 +110,11 @@ pub fn publish(feed: &Feed, dir: &Path, version: &str, program: &str, ui: &str) 
     let target = gathr::platform::release_target().expect("a platform Gathr ships for");
     let file = format!("gathrd-{version}-{target}.tar.gz");
     let manifest = json!({ "version": version, "platforms": { target: {
-        "file": file, "sha256": gathr::fetch::sha256(&bytes), "size": bytes.len() } } });
+        "file": file, "sha256": gathr::fetch::sha256(&bytes), "size": bytes.len(),
+        "signature": key.sign(&bytes) } } });
     feed.put(&file, bytes);
     feed.put("gathrd.json", manifest.to_string().into_bytes());
+    manifest
 }
 
 /// The service that took over from `pid` on the folder, once it answers.

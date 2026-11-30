@@ -1,11 +1,12 @@
 name: Release
 
 # A GitHub Release per merge (F7): on each push to main, both installers, the window's update
-# (latest.json, signed with the updater's key) and the service's (gathrd.json, 0031). It doesn't wait
-# for CI (the owner's call of 2026-11-19): CI is information (0045), and waiting made every release
-# about half an hour later and let one test that failed at random stop it.
-# A PR that changes how releases are built builds them too, unpublished, pointed at a feed on
-# 127.0.0.1:47199, so an update can be tried on a computer before merge.
+# (latest.json) and the service's (gathrd.json, 0031), each signed with the updater's key. It doesn't
+# wait for CI (the owner's call of 2026-11-19): CI is information (0045), and waiting made every
+# release about half an hour later and let one test that failed at random stop it.
+# A PR that changes how releases are built builds them too, unpublished, unsigned and pointed at a
+# feed on 127.0.0.1:47199: the key is only ever given to a push to main, where a build without it
+# fails ("Yes, real key on main only", the owner's pick of 2026-11-30).
 on:
   push:
     branches: [main]
@@ -44,7 +45,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install the pinned toolchain
         run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: release
       - uses: actions/setup-node@v7
@@ -57,29 +58,37 @@ jobs:
       - run: node scripts/release.mjs stamp ${{ env.VERSION }}
       - run: npx vite build
         working-directory: ui
-      # Both feeds: the service's built in (0032), the window's as a config.
+      # Both feeds: the service's built in (0032), the window's as a config, which also makes no
+      # window update: unsigned, `tauri build` can't make one.
       - name: point a PR's build at a local feed
         if: github.event_name == 'pull_request'
         shell: bash
         run: |
           echo "GATHR_APP_FEED=http://127.0.0.1:47199" >> "$GITHUB_ENV"
-          echo '{"plugins": {"updater": {"endpoints": ["http://127.0.0.1:47199/latest.json"],
+          echo '{"bundle": {"createUpdaterArtifacts": false},
+            "plugins": {"updater": {"endpoints": ["http://127.0.0.1:47199/latest.json"],
             "dangerousInsecureTransportProtocol": true}}}' > "$RUNNER_TEMP/local-feed.json"
       - run: node scripts/release.check.mjs
       - run: cargo build --release -p gathr --bin gathrd --bin gathr
       - run: node scripts/release.mjs sidecar
+      # The updater's key only on a push to main; without it there, `tauri build` and the signing in
+      # `collect` fail, so nothing unsigned is published.
       - name: installers
         shell: bash
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name == 'push' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name == 'push' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         run: |
           extra=()
           if [ -f "$RUNNER_TEMP/local-feed.json" ]; then extra=(--config "$RUNNER_TEMP/local-feed.json"); fi
           ui/node_modules/.bin/tauri build --config crates/gathr-app/tauri.release.conf.json "${extra[@]}" \
             --bundles ${{ matrix.bundles }}
-      - run: node scripts/release.mjs collect ${{ env.VERSION }} release
-      - name: packaged diagnostics CLI
+      - name: collect, signing the service's archive
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name == 'push' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name == 'push' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: node scripts/release.mjs collect ${{ env.VERSION }} release ${{ github.event_name == 'pull_request' && 'unsigned' || '' }}
+      - name: packaged service and CLI
         run: node scripts/release-smoke.mjs ${{ env.VERSION }} release
       - uses: actions/upload-artifact@v4
         with:

@@ -1,9 +1,10 @@
 //! The window updates itself (F7): Tauri's updater checks the release feed at start and every
-//! hour, downloads an update and checks its signature with the updater's key. One Update for both
-//! parts (0032): once the service hands over to a release the person chose with Update, the window
-//! installs its own part of it at once and restarts. Otherwise it installs once hidden in the tray.
-//! Only the window restarts: the service runs from its own copy in the data folder (0031), so the
-//! installer never touches it, and it keeps running through the restart.
+//! hour, downloads an update and checks its signature with the updater's key, and keeps it ready.
+//! One Update for both parts (0032): once the service hands over to a release the person chose
+//! with Update, the window installs its own part of it at once and restarts; nothing installs
+//! before that ("Only on Update", the owner's pick of 2026-11-30). Only the window restarts: the
+//! service runs from its own copy in the data folder (0031), so the installer never touches it,
+//! and it keeps running through the restart.
 
 use std::path::Path;
 use std::sync::Mutex;
@@ -18,8 +19,9 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 use crate::{Service, report};
 
 const EVERY: Duration = Duration::from_secs(60 * 60);
-/// Left in the data folder by an install made while hidden, or while shown: the next start comes
-/// back the same way, whatever its arguments say (a start at login carries `--hidden`).
+/// Left in the data folder by an install made while hidden (Update, then the window closed), or
+/// while shown: the next start comes back the same way, whatever its arguments say (a start at
+/// login carries `--hidden`).
 const RESTART_HIDDEN: &str = "window-restart-hidden";
 const RESTART_SHOWN: &str = "window-restart-shown";
 
@@ -37,17 +39,15 @@ pub struct Updates {
 #[derive(Debug, PartialEq)]
 enum Install {
     Now,
-    WhenHidden,
     Nothing,
 }
 
-/// Ready and asked for, or ready while hidden: now. Ready while shown and not asked for: once
-/// hidden, as a restart with the person at work would reload the page under them.
-fn when(ready: bool, asked: bool, shown: bool) -> Install {
-    match (ready, asked || !shown) {
-        (false, _) => Install::Nothing,
+/// Ready and asked for: now, shown or hidden. Never unasked, so no release reaches the person's
+/// data without their Update.
+fn when(ready: bool, asked: bool) -> Install {
+    match (ready, asked) {
         (true, true) => Install::Now,
-        (true, false) => Install::WhenHidden,
+        _ => Install::Nothing,
     }
 }
 
@@ -96,12 +96,6 @@ fn service_version(app: &AppHandle) -> Option<String> {
     answer.json()["version"].as_str().map(String::from)
 }
 
-/// The window was hidden: a ready update installs now.
-pub fn hidden(app: &AppHandle) {
-    let app = app.clone();
-    std::thread::spawn(move || settle(&app));
-}
-
 /// Fetches an update unless one is ready or another check runs, then acts on what is ready.
 fn check(app: &AppHandle) {
     if cfg!(debug_assertions) {
@@ -121,12 +115,12 @@ fn settle(app: &AppHandle) {
     let updates = app.state::<Updates>();
     let ready = updates.ready.lock().unwrap().is_some();
     let asked = updates.asked.load(Ordering::SeqCst);
-    match when(ready, asked, shown(app)) {
-        Install::Now => install(app, if asked { "update" } else { "hide" }),
+    match when(ready, asked) {
+        Install::Now => install(app),
         Install::Nothing if !updates.checking.load(Ordering::SeqCst) => {
             updates.asked.store(false, Ordering::SeqCst);
         }
-        Install::Nothing | Install::WhenHidden => {}
+        Install::Nothing => {}
     }
 }
 
@@ -158,7 +152,7 @@ fn fetched(app: &AppHandle) {
 
 /// Installs the ready update and restarts the window, shown or hidden as it was. On Windows the
 /// installer exits this process and starts the new window itself.
-fn install(app: &AppHandle, via: &str) {
+fn install(app: &AppHandle) {
     let updates = app.state::<Updates>();
     let Some((update, bytes)) = updates.ready.lock().unwrap().take() else {
         return;
@@ -168,7 +162,7 @@ fn install(app: &AppHandle, via: &str) {
     let hidden = !shown(app);
     let folder = app.state::<Service>().data.path().to_path_buf();
     updates.installing.store(true, Ordering::SeqCst);
-    let attrs = serde_json::json!({ "version": update.version, "via": via, "hidden": hidden });
+    let attrs = serde_json::json!({ "version": update.version, "hidden": hidden });
     report(app, "gathr.ui.update.install", since, &attrs, None);
     match mark_restart(&folder, hidden)
         .map_err(|e| e.to_string())
@@ -215,20 +209,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_update_the_person_asked_for_installs_now_while_shown() {
-        assert_eq!(when(true, true, true), Install::Now);
+    fn an_update_the_person_asked_for_installs_now() {
+        assert_eq!(when(true, true), Install::Now);
     }
 
     #[test]
-    fn an_update_nobody_asked_for_waits_until_the_window_is_hidden() {
-        assert_eq!(when(true, false, true), Install::WhenHidden);
-        assert_eq!(when(true, false, false), Install::Now);
+    fn an_update_nobody_asked_for_never_installs() {
+        assert_eq!(when(true, false), Install::Nothing);
     }
 
     #[test]
     fn with_nothing_ready_nothing_installs() {
-        assert_eq!(when(false, true, true), Install::Nothing);
-        assert_eq!(when(false, false, false), Install::Nothing);
+        assert_eq!(when(false, true), Install::Nothing);
+        assert_eq!(when(false, false), Install::Nothing);
     }
 
     #[test]

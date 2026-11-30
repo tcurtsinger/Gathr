@@ -157,7 +157,7 @@ Unix the browser's file descriptors 3 and 4, set up by `/bin/sh`; on Windows han
 which `gathrd --browser-relay` passes on from its own stdin and stdout, as only an inherited handle can be named
 there. The window talks to it over `/api/browser` ([api.md](api.md)); nothing about pages is stored, and its events
 (`gathr.browser.start`, `.stop`, `.crash`) never carry a page's address or words.
-The signed window updater and service handover are built. The stopped service leaves its token and the page's
+The signed window and service updates and the service handover are built. The stopped service leaves its token and the page's
 sign-in in `handover.json` for the start that follows, so the window and page stay signed in; a newer copy a check
 installed is kept until Update switches to it (`crates/gathr/src/app/`).
 [0032](archive/decisions/0032-service-updates.md).

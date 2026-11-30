@@ -57,6 +57,7 @@ fn a_ready_release_waits_for_the_person_then_its_agents_carry_on() {
         &data,
         &[
             ("GATHR_APP_RELEASES", &feed.url()),
+            ("GATHR_APP_RELEASES_KEY", &release_key()),
             ("GATHR_CLAUDE_PATH", &replay_engine()),
             ("GATHR_REPLAY", &held),
             ("GATHR_REPLAY_HOLD", &go),
@@ -137,6 +138,7 @@ fn a_background_command_never_holds_an_update() {
         &data,
         &[
             ("GATHR_APP_RELEASES", &feed.url()),
+            ("GATHR_APP_RELEASES_KEY", &release_key()),
             ("GATHR_CLAUDE_PATH", &replay_engine()),
             ("GATHR_REPLAY", &recording("background")),
             ("GATHR_REPLAY_HOLD", &dir.0.join("go")),
@@ -175,7 +177,14 @@ fn nothing_ready_and_a_bad_download_each_say_why_with_a_reference() {
     let data = dir.0.join("data");
     let old = seed_copy(&data, "0.0.1");
     let feed = Feed::start();
-    let service = TestService::start_program(&old, &data, &[("GATHR_APP_RELEASES", &feed.url())]);
+    let service = TestService::start_program(
+        &old,
+        &data,
+        &[
+            ("GATHR_APP_RELEASES", &feed.url()),
+            ("GATHR_APP_RELEASES_KEY", &release_key()),
+        ],
+    );
     let _next = Successor(data.clone());
     let none = service.send("POST", "/api/app/update", json!({ "install": true }));
     assert_eq!(none.status, 409, "nothing is ready: {}", none.body);
@@ -235,7 +244,14 @@ fn a_failed_check_while_a_release_is_ready_keeps_it_ready_and_says_nothing() {
         env!("CARGO_BIN_EXE_gathrd"),
         "new ui",
     );
-    let service = TestService::start_program(&old, &data, &[("GATHR_APP_RELEASES", &feed.url())]);
+    let service = TestService::start_program(
+        &old,
+        &data,
+        &[
+            ("GATHR_APP_RELEASES", &feed.url()),
+            ("GATHR_APP_RELEASES_KEY", &release_key()),
+        ],
+    );
     let _next = Successor(data.clone());
     let first = ready(&service);
 
@@ -248,6 +264,60 @@ fn a_failed_check_while_a_release_is_ready_keeps_it_ready_and_says_nothing() {
     assert_eq!(app["state"], "ready", "{app}");
     assert_eq!(app["update"]["version"], VERSION, "{app}");
     assert!(app["failed"].is_null(), "{app}");
+}
+
+/// Only an archive signed with the updater's key is placed. One with no signature, one signed with
+/// another key and one changed after it was signed are each refused before anything of it is
+/// unpacked or run.
+#[test]
+fn only_a_release_signed_with_the_updaters_key_is_placed() {
+    use gathr::app::{Copies, release};
+    let dir = TempDir::new();
+    let feed = Feed::start();
+    let copies = Copies::new(&DataDir::new(dir.0.join("data")));
+    let from = release::Feed {
+        url: feed.url().to_string_lossy().into_owned(),
+        key: key().public.clone(),
+    };
+    let target = gathr::platform::release_target().unwrap();
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let gathrd = env!("CARGO_BIN_EXE_gathrd");
+    let install = || {
+        let latest = release::latest(&from, target, &stop)?;
+        release::install(&copies, &latest, &from.key, &stop)
+    };
+    let placed = || std::fs::read_dir(copies.root()).map_or(0, |d| d.count());
+
+    let mut unsigned = publish(&feed, &dir.0, VERSION, gathrd, "new ui");
+    unsigned["platforms"][target]["signature"].take();
+    feed.put("gathrd.json", unsigned.to_string().into_bytes());
+    let refused = install().unwrap_err();
+    assert_eq!(refused.kind, "manifest", "{}", refused.why);
+    assert_eq!(
+        feed.asked_for(".tar.gz"),
+        0,
+        "an unsigned archive was downloaded"
+    );
+
+    publish_signed(&feed, &dir.0, VERSION, gathrd, "new ui", &Key::new());
+    let refused = install().unwrap_err();
+    assert_eq!(refused.kind, "signature", "{}", refused.why);
+
+    let first = publish(&feed, &dir.0, VERSION, gathrd, "new ui");
+    let mut changed = publish(&feed, &dir.0, VERSION, gathrd, "changed ui");
+    changed["platforms"][target]["signature"] = first["platforms"][target]["signature"].clone();
+    feed.put("gathrd.json", changed.to_string().into_bytes());
+    let refused = install().unwrap_err();
+    assert_eq!(refused.kind, "signature", "{}", refused.why);
+    assert_eq!(
+        placed(),
+        0,
+        "a refused archive left something in the folder"
+    );
+
+    publish(&feed, &dir.0, VERSION, gathrd, "new ui");
+    install().unwrap_or_else(|f| panic!("{}: {}", f.kind, f.why));
+    assert!(copies.path(VERSION).is_file());
 }
 
 fn current(data: &Path) -> Value {
@@ -291,8 +361,14 @@ fn dies_on_trial(migrated: bool, resigned: bool) {
         env!("CARGO_BIN_EXE_gathrd"),
         "new ui",
     );
-    let mut service =
-        TestService::start_program(&old, &data, &[("GATHR_APP_RELEASES", &feed.url())]);
+    let mut service = TestService::start_program(
+        &old,
+        &data,
+        &[
+            ("GATHR_APP_RELEASES", &feed.url()),
+            ("GATHR_APP_RELEASES_KEY", &release_key()),
+        ],
+    );
     let _next = Successor(data.clone());
     update_now(&service);
     let new = successor(&data, service.info.pid);
@@ -399,6 +475,7 @@ fn a_killed_engines_children_dont_hold_up_the_hand_over() {
         &data,
         &[
             ("GATHR_APP_RELEASES", &feed.url()),
+            ("GATHR_APP_RELEASES_KEY", &release_key()),
             ("GATHR_CLAUDE_PATH", &replay_engine()),
             ("GATHR_REPLAY", &recording("signed_in")),
             ("GATHR_REPLAY_INIT", Path::new("linger")),
@@ -497,8 +574,14 @@ fn a_release_that_fails_to_start_rolls_back_to_the_copy_before() {
         env!("CARGO_BIN_EXE_gathr"),
         "bad ui",
     );
-    let mut service =
-        TestService::start_program(&old, &data, &[("GATHR_APP_RELEASES", &feed.url())]);
+    let mut service = TestService::start_program(
+        &old,
+        &data,
+        &[
+            ("GATHR_APP_RELEASES", &feed.url()),
+            ("GATHR_APP_RELEASES_KEY", &release_key()),
+        ],
+    );
     let _next = Successor(data.clone());
 
     update_now(&service);
