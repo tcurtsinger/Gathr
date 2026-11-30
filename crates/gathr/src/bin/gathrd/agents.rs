@@ -174,20 +174,14 @@ async fn change(
     Path(id): Path<String>,
     Json(body): Json<Body>,
 ) -> Answer {
-    change_as(&s, &t, &id, body.change(), None).await
+    change_as(&s, &t, &id, body.change()).await
 }
 
-/// A change by the person (`by` none) or by an agent through its settings tool (0043 C5a).
-pub async fn change_as(
-    s: &Arc<State>,
-    t: &Trace,
-    id: &str,
-    change: Change,
-    by: Option<String>,
-) -> Answer {
+/// The person's change to an agent.
+pub async fn change_as(s: &Arc<State>, t: &Trace, id: &str, change: Change) -> Answer {
     const ERROR: &str = "Save failed";
     let agent = find(s, t, id, ERROR).await?.changed(change.clone());
-    save(s, t, ("change", ERROR), agent, Some((change, by))).await
+    save(s, t, ("change", ERROR), agent, Some(change)).await
 }
 
 /// Add agent, from the card of an agent the assistant proposed (`propose_agent`): as proposed, or with what the Agents
@@ -227,7 +221,7 @@ async fn add_proposed(
     }
     let added = crate::team::written(&t, added, ERROR)?
         .map_err(|why| fail(status(&why), ERROR, why.why(), &t.0))?;
-    record(&s, &t, "add", &added.agent, None);
+    record(&s, &t, "add", &added.agent);
     s.chats
         .publish(json!({ "type": "message", "chat": added.proposed_in, "message": added.block }));
     Ok(Json(
@@ -266,15 +260,14 @@ async fn engine_offers(
 }
 
 /// Checks the model and effort against the account's engine, then writes the agent: a new one, or
-/// `edit`'s change and who made it, applied to the agent as saved at the write.
+/// `edit`'s change, applied to the agent as saved at the write.
 async fn save(
     s: &Arc<State>,
     t: &Trace,
     (change, error): (&'static str, &'static str),
     agent: Agent,
-    edit: Option<(Change, Option<String>)>,
+    edit: Option<Change>,
 ) -> Answer {
-    let by = edit.as_ref().and_then(|(_, by)| by.clone());
     let refused = |status, why: &str| Err(fail(status, error, why, &t.0));
     engine_offers(s, t, error, &agent).await?;
     let chats = s.chats.clone();
@@ -284,7 +277,7 @@ async fn save(
             // Read in the write's own call, so a removal that began first is always seen.
             let removing = chats.being_removed();
             match edit {
-                Some((change, by)) => agents::change(conn, &agent, change, by.is_some(), &removing),
+                Some(change) => agents::change(conn, &agent, change, &removing),
                 None => agents::add(conn, &agent, &removing),
             }
         })
@@ -300,12 +293,12 @@ async fn save(
             );
         }
     };
-    record(s, t, change, &agent, by);
+    record(s, t, change, &agent);
     Ok(Json(json!(agent)))
 }
 
 /// Records the change and tells every window.
-pub fn record(s: &State, t: &Trace, change: &'static str, agent: &Agent, by: Option<String>) {
+pub fn record(s: &State, t: &Trace, change: &'static str, agent: &Agent) {
     let event = Event::point("gathr.agent.change")
         .trace(&t.0)
         .ok()
@@ -314,8 +307,7 @@ pub fn record(s: &State, t: &Trace, change: &'static str, agent: &Agent, by: Opt
         .attr("model", agent.model.clone())
         .attr("effort", agent.effort.clone())
         .attr("approvals", agent.approvals.as_str())
-        .attr("change", change)
-        .attr("by", by);
+        .attr("change", change);
     s.writer.record(event);
     s.chats.publish(json!({ "type": "agents" }));
 }

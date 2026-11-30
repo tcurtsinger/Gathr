@@ -253,9 +253,9 @@ fn with_bo_signed_out_anns_turn_runs_and_bos_waits_for_sign_in_over_a_restart() 
 }
 
 /// A turn sent again after its engine refused the login reads what it read the first time: Gathr's
-/// line before the words, here a reply's naming who else got it.
+/// line before the words, here the one naming who else got it.
 #[test]
-fn a_reply_sent_again_after_a_refused_login_reads_gathrs_line_again() {
+fn a_message_sent_again_after_a_refused_login_reads_gathrs_line_again() {
     let data = TempDir::new();
     // Each engine's first turn answers; its second meets a refused login.
     let frames = |name: &str| std::fs::read_to_string(common::recording(name)).unwrap();
@@ -275,16 +275,10 @@ fn a_reply_sent_again_after_a_refused_login_reads_gathrs_line_again() {
     );
     let asked = asked.json()["turn"].as_str().unwrap().to_string();
     turn_is(&service, &chat, &asked, &["done"]);
-    let shown = history(&service, &chat);
-    let mut theirs = shown["messages"].as_array().unwrap().iter();
-    let to = theirs
-        .rfind(|m| m["turn"] == asked.as_str() && m["role"] == "assistant")
-        .unwrap()["id"]
-        .clone();
 
     let words = "@Bo does it pass the old mill?";
     let picks = json!([{ "at": 0, "len": 3, "agent": bo }]);
-    let body = json!({ "text": words, "agent": ann, "picks": picks, "reply_to": to });
+    let body = json!({ "text": words, "agent": ann, "picks": picks });
     let sent = post(&service, &chat, body);
     assert_eq!(sent.status, 200, "{}", sent.body);
     let turn = sent_to(&sent.json(), &ann)["turn"]
@@ -296,7 +290,7 @@ fn a_reply_sent_again_after_a_refused_login_reads_gathrs_line_again() {
     common::sign_in_account(&data.0, account.as_str().unwrap());
     turn_is(&service, &chat, &turn, &["done"]);
 
-    let line = "They sent it to you and Bo.";
+    let line = "The person sent this to you and Bo.";
     let both = escaped(&format!("{line}\n\n{words}"));
     let sql = format!(
         "SELECT body FROM engine_raw WHERE direction = 'in' AND turn_id = '{turn}' ORDER BY id"

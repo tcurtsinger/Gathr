@@ -387,25 +387,6 @@ pub fn add_person_message(
     insert_message(conn, chat, turn, ("user", "text"), body, now_us(), picks)
 }
 
-/// The person's reply under a message (0076), answering `reply` (checked by `replies::check`).
-pub fn add_reply(
-    conn: &Connection,
-    chat: &str,
-    turn: &str,
-    body: &str,
-    picks: Option<&str>,
-    reply: &crate::replies::Target,
-) -> Result<Value, Error> {
-    let ts = now_us();
-    let id = ulid(ts);
-    conn.prepare_cached(
-        "INSERT INTO messages (id, chat_id, turn_id, ts, role, kind, body, picks, reply_to)
-         VALUES (?1, ?2, ?3, ?4, 'user', 'text', ?5, ?6, ?7)",
-    )?
-    .execute(params![id, chat, turn, ts, body, picks, reply.reply_to])?;
-    message(conn, &id)
-}
-
 /// Gathr's copy of the message `of` in `turn`, with what the agent reads in it: a teammate's message,
 /// or the person's message to several agents (0028). Never drawn.
 pub fn add_copy(
@@ -705,7 +686,7 @@ pub fn take_over(conn: &Connection) -> Result<Vec<Waiting>, Error> {
         })
     })?;
     let mut waiting: Vec<Waiting> = rows.collect::<Result<_, _>>()?;
-    // A reply's agent reads what it answers first, as it would have before the restart (0076).
+    // The agent reads Gathr's line before the words first, as it would have before the restart.
     for w in &mut waiting {
         if let Some(line) = crate::replies::of_turn(conn, &w.turn)? {
             w.text = format!("{line}\n\n{}", w.text);

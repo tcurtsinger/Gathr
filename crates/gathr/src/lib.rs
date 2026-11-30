@@ -51,7 +51,6 @@ pub mod proposals;
 pub mod pushes;
 pub mod questions;
 pub mod reactions;
-pub mod reads;
 pub mod redact;
 pub mod replies;
 pub mod room;
