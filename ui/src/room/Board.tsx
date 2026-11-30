@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { api, type BoardLine } from '../api';
 import { Face } from '../components/Face';
 import { listen } from '../live';
+import { newestWins } from '../newest';
 import './board.css';
 
 const STATES: Record<BoardLine['state'], string> = {
@@ -21,14 +22,16 @@ export function Board({ chat }: { chat: string }) {
   const [done, setDone] = useState(false);
   useEffect(() => {
     setDone(false);
+    // A read that started before a live board came can't put older lines back.
+    const newest = newestWins();
     const load = () =>
-      api.board(chat).then(
+      newest(api.board(chat)).then(
         (b) => setLines(b.lines),
         () => {},
       );
     load();
     return listen((event) => {
-      if (event.type === 'board' && event.chat === chat) setLines(event.lines);
+      if (event.type === 'board' && event.chat === chat) newest(Promise.resolve(event.lines)).then(setLines);
       if (event.type === 'lagged') load();
     });
   }, [chat]);

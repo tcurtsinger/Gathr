@@ -104,6 +104,11 @@ pub async fn agent(
     if let Some((chat, line)) = removed.left {
         crate::team::stayed(&s.chats, &chat, vec![line]);
     }
+    for (chat, questions) in removed.questions {
+        s.chats
+            .publish(json!({ "type": "questions", "chat": chat, "questions": questions }));
+        crate::chat_state::changed(&s.chats, &chat, &t.0).await;
+    }
     // The next assistant takes the assistant's chat over.
     crate::team::take_over(&s, &t).await;
     for project in &removed.projects {

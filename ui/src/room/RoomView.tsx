@@ -123,6 +123,9 @@ export function RoomView(props: Props) {
   const usual = fresh ? recipients([], who, members, state, assistant)[0] : undefined;
   // The agent picked for it instead, beside its project.
   const [chosen, setChosen] = useState<string>();
+  // The item Needs you last went to, drawn as a search hit is, until the next search hit.
+  const [reached, setReached] = useState<{ over?: Found; at: Found }>();
+  const found = reached && reached.over === props.found ? reached.at : props.found;
   const to = recipients(picks, who, members, state, assistant, chosen);
   const ahead = fresh ? recipients([], who, members, state, assistant, chosen)[0] : undefined;
   // The picker lists the usual one first, the others by name.
@@ -165,8 +168,11 @@ export function RoomView(props: Props) {
   };
   // Each key typed in the box draws this view again: the thread doesn't follow (`Room`'s `Items`) while what it's
   // given stays the same, its acts and the file opener each using the latest of what they call.
-  const latest = useRef({ send, onSidebar: props.onSidebar });
-  latest.current = { send, onSidebar: props.onSidebar };
+  const note = (text: string, agent?: string) =>
+    send(text, agent ?? recipients([], who, members, state)[0]?.id);
+  const latest = useRef({ send, note, onSidebar: props.onSidebar });
+  latest.current = { send, note, onSidebar: props.onSidebar };
+  const onNote = useCallback((text: string, agent?: string) => latest.current.note(text, agent), []);
   const [id, archived] = [chat.id, !!chat.archived];
   const sendDraft = () => {
     onDraft('', []);
@@ -262,6 +268,7 @@ export function RoomView(props: Props) {
               approvals={state.approvals.filter((a) => !a.answer || a.answer.failure)}
               turns={state.turns}
               people={team}
+              onGo={(item) => setReached({ over: props.found, at: { chat: chat.id, message: item } })}
             />
             <PanelShortcuts chat={chat.id} open={sidebar} onOpen={() => props.onSidebar(true)} />
             <WorkspaceToggle open={sidebar} onToggle={toggleSidebar} />
@@ -275,7 +282,7 @@ export function RoomView(props: Props) {
           state={state}
           people={team}
           acts={acts}
-          found={props.found}
+          found={found}
           header={
             fresh && (
               <div className="room-greeting">
@@ -365,14 +372,7 @@ export function RoomView(props: Props) {
           )}
         </Room>
       </main>
-      {sidebar && (
-        <RoomSidebar
-          chat={chat.id}
-          room={state}
-          onAnswer={answer}
-          onNote={(text, agent) => send(text, agent ?? recipients([], who, members, state)[0]?.id)}
-        />
-      )}
+      {sidebar && <RoomSidebar chat={chat.id} room={state} onAnswer={answer} onNote={onNote} />}
     </OpenFile.Provider>
   );
 }

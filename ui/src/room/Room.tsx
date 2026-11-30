@@ -31,7 +31,7 @@ import { FilesCard } from './FilesCard';
 import { type Made, notesOf, readNote } from './note';
 import { type OnAnswer, QuestionCard, waits } from './Question';
 import { Quiet } from './Quiet';
-import { LeftRunning, leftOf, StillWorking } from './Running';
+import { LeftRunning, leftOf, StillWorking, useNow } from './Running';
 import { Shown } from './Shown';
 import {
   type Card,
@@ -94,7 +94,7 @@ export interface Acts {
   retry?: (message: Message, agent: string) => void;
 }
 
-/** A search hit: the chat it opened and the message in it. */
+/** A search hit: the chat it opened and the message in it. Needs you uses it for the item it goes to, by its id. */
 export interface Found {
   chat: string;
   message: string;
@@ -175,8 +175,9 @@ const Items = memo(function Items({
   // How many are left out at the top: all but the newest as the chat opens, fewer after each "Show earlier". What
   // arrives later adds to what is drawn, so nothing leaves the screen by itself.
   const [left, setLeft] = useState<{ chat: string; out: number }>();
+  // A search hit's message, or the item Needs you goes to: a question, or the card asking an approval.
   const hit = found
-    ? items.findIndex((i) => (i.kind === 'said' || i.kind === 'card') && holds(i, found))
+    ? items.findIndex((i) => i.id === found || ((i.kind === 'said' || i.kind === 'card') && holds(i, found)))
     : -1;
   let out = left?.chat === chat ? left.out : Math.max(0, items.length - DRAWN);
   if (hit >= 0) out = Math.min(out, hit);
@@ -234,7 +235,8 @@ function AtWork({ turns, people }: { turns: Turn[]; people: People }) {
       <StateMark state="working" size={12} spin />
       <span>
         {listed(agents.map(people.name))} {agents.length === 1 ? 'is' : 'are'} {doing}
-        {turns.length === 1 && ` · ${since(now - began)}`}
+        {/* The seconds aren't told: a screen reader hears who works when that changes, not each tick. */}
+        {turns.length === 1 && <span aria-hidden="true">{` · ${since(now - began)}`}</span>}
       </span>
     </div>
   );
@@ -867,17 +869,6 @@ function Asks({ turn, agent, ctx }: { turn: string; agent: string; ctx: Ctx }) {
 /** "9:21", in the person's own clock. */
 export function clock(iso?: string | null) {
   return iso ? new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
-}
-
-/** Now, read again every second while something runs: a turn's first minute counts in seconds. */
-function useNow(running: boolean) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (!running) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [running]);
-  return running ? Math.max(now, Date.now()) : now;
 }
 
 /**

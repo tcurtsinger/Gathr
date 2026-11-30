@@ -38,14 +38,14 @@ impl Seed {
         (format!("seed{:04}", self.n), gathr::ids::now_us() + self.n)
     }
 
-    /// A turn of `agent` that ran and ended: its id.
+    /// A turn of `agent` that was sent, ran and ended: its id.
     fn turn(&mut self, agent: &str) -> String {
         let (id, ts) = self.next();
         let turn = format!("turn-{id}");
         self.conn
             .execute(
-                "INSERT INTO turns (id, chat_id, trace_id, status, created_ts, ended_ts, agent_id, position)
-                 VALUES (?1, ?2, 'seedtrace', 'done', ?3, ?3, ?4, ?5)",
+                "INSERT INTO turns (id, chat_id, trace_id, status, created_ts, sent_ts, ended_ts, agent_id, position)
+                 VALUES (?1, ?2, 'seedtrace', 'done', ?3, ?3, ?3, ?4, ?5)",
                 rusqlite::params![turn, self.chat, ts, agent, 10_000 + self.n],
             )
             .unwrap();

@@ -64,9 +64,10 @@ export const filesOf = (a: ChatChanges['agents'][number]) => [
 /**
  * The Changes tab: every file each agent changed, one under another by agent, each folding open or shut: in its
  * worktree, then under each other checkout it wrote in. A file's lines are read when it is first open, and again when
- * its totals change.
+ * its totals change. The change is read on each look while the tab is `open`.
  */
-export function Changes({ chat, changes }: { chat: string; changes?: ChatChanges }) {
+export function Changes({ chat, room, open }: { chat: string; room: RoomState; open: boolean }) {
+  const changes = useChanges(chat, room, open);
   // Each file's fold, by agent, checkout and path, kept from when it is first seen: as the whole change's size says then.
   const folds = useRef(new Map<string, boolean>()).current;
   const [, setFolded] = useState(0);

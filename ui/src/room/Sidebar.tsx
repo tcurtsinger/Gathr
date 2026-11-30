@@ -10,7 +10,15 @@ import {
   SquareTerminal,
   X,
 } from 'lucide-react';
-import { type CSSProperties, type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  type CSSProperties,
+  memo,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -31,7 +39,7 @@ import { widest } from '../components/workspace';
 import { BackgroundTasksMark, BackgroundView } from './Background';
 import { Board } from './Board';
 import { BrowserView } from './Browser';
-import { Changes, useChanges } from './Changes';
+import { Changes } from './Changes';
 import { ComputerView } from './Computer';
 import { Designs, DesignTab } from './Design';
 import { FileTab, type Opened, Tree } from './Files';
@@ -282,15 +290,21 @@ function place(tree: FileTree, path: string, agent?: string): Opened {
   return { path: whole, crumbs };
 }
 
-/** The panel beside the chat: shortcuts open views and pages as closable tabs. */
-export function RoomSidebar(props: PanelProps) {
+/** The panel beside the chat: shortcuts open views and pages as closable tabs. A key typed in the box leaves it be. */
+export const RoomSidebar = memo(function RoomSidebar(props: PanelProps) {
   return (
     <aside className="workspace" aria-label="Chat sidebar">
       <ResizeHandle label="Resize chat sidebar" side="left" name="--workspace-width" min={360} max={widest} />
       <Panel key={props.chat} {...props} />
     </aside>
   );
-}
+});
+
+/** A tab's body, not drawn again while it stays hidden: each streamed piece gives the panel a new room. */
+const Kept = memo(
+  ({ children }: { hidden: boolean; children: ReactNode }) => children,
+  (was, now) => was.hidden && now.hidden,
+);
 
 interface PanelProps {
   chat: string;
@@ -374,7 +388,6 @@ function fitting(items: Item[], width: number, strip: HTMLElement | null) {
 
 function Panel({ chat, room, onAnswer, onNote }: PanelProps) {
   const tabs = useSyncExternalStore(listen, () => tabsOf(chat));
-  const changes = useChanges(chat, room, true);
   const [tree, setTree] = useState<FileTree>();
   useEffect(() => {
     api.tree(chat).then(setTree, () => {});
@@ -451,7 +464,7 @@ function Panel({ chat, room, onAnswer, onNote }: PanelProps) {
       className="workspace-view"
       hidden={tabs.at !== key}
     >
-      {body}
+      <Kept hidden={tabs.at !== key}>{body}</Kept>
     </section>
   );
   const nameOf = (f: Opened) => f.crumbs.at(-1) ?? f.path;
@@ -482,11 +495,13 @@ function Panel({ chat, room, onAnswer, onNote }: PanelProps) {
     ),
     name: t.name,
     where: t.folder,
-    mark: t.running ? (
-      <StateMark state="working" size={9} spin />
-    ) : t.code ? (
-      <StateMark state="cant" size={9} />
-    ) : undefined,
+    // A shell the person types in is alive while it waits at its prompt: only a command it runs is working.
+    mark:
+      t.running && t.command ? (
+        <StateMark state="working" size={9} spin />
+      ) : t.code ? (
+        <StateMark state="cant" size={9} />
+      ) : undefined,
     selected: tabs.at === termKey(t.id),
     select: () => go(termKey(t.id)),
     // An agent's only hides: it lives on in the Background tab.
@@ -598,7 +613,7 @@ function Panel({ chat, room, onAnswer, onNote }: PanelProps) {
             icon={<Search aria-hidden="true" />}
             label="Find file"
             project={tree?.project?.name}
-            changes={changes}
+            room={room}
             onOpen={find}
           >
             <Tree chat={chat} room={room} onOpen={(file) => show(chat, file)} />
@@ -614,7 +629,7 @@ function Panel({ chat, room, onAnswer, onNote }: PanelProps) {
             onOpen={(d) => show(chat, { path: d.path, crumbs: [d.name], design: true })}
           />,
         )}
-      {tabs.changes && view(CHANGES, <Changes chat={chat} changes={changes} />)}
+      {tabs.changes && view(CHANGES, <Changes chat={chat} room={room} open={tabs.at === CHANGES} />)}
       {tabs.browser && view(BROWSER, <BrowserView open={tabs.at === BROWSER} />)}
       {tabs.computer && view(COMPUTER, <ComputerView chat={chat} nameOf={nameOfAgent} />)}
       {tabs.background &&
@@ -657,7 +672,7 @@ function Panel({ chat, room, onAnswer, onNote }: PanelProps) {
               onNote={onNote}
             />
           ) : (
-            <FileTab chat={chat} file={f} />
+            <FileTab chat={chat} file={f} room={room} open={tabs.at === f.path} />
           ),
         ),
       )}

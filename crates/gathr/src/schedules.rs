@@ -224,6 +224,12 @@ fn queue_run(
     })
 }
 
+/// Who said a run's words, as its teammates and checkers hear them: the agent that scheduled them, never the person.
+pub fn speaker(agent: Option<&str>) -> String {
+    let agent = agent.unwrap_or("An agent");
+    format!("{agent}'s schedule ({agent}'s own words, not a new message from the person)")
+}
+
 /// Gathr's line before a run's words, for its agent: which schedule, and when it was due.
 pub fn line(conn: &Connection, message: &str) -> Result<Option<String>, Error> {
     type Found = (String, String, i64, i64, Option<String>, Option<String>);

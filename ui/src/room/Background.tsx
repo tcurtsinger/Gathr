@@ -5,7 +5,7 @@ import { useCard } from '../components/Corner';
 import { Face } from '../components/Face';
 import { IconButton } from '../components/IconButton';
 import { since } from '../components/marks';
-import { isCommand, TERMINAL } from './Running';
+import { isCommand, TERMINAL, useNow } from './Running';
 import { tell } from './terminals';
 import './background.css';
 
@@ -94,7 +94,7 @@ export function BackgroundView(props: {
                 Finished <span>{ended.length}</span>
               </button>
               <span className="room-grow" />
-              <IconButton aria-label="Clear finished" title="Clear finished" onClick={clear}>
+              <IconButton aria-label="Clear finished" onClick={clear}>
                 <Trash2 className="bg-mark" />
               </IconButton>
             </h3>
@@ -155,7 +155,7 @@ function Row(props: {
         >
           <ChevronRight aria-hidden="true" className="bg-chev" data-hidden={!can || undefined} />
           {name && t.agent && <Face agent={{ id: t.agent, name }} size={16} />}
-          <span className="bg-name" data-cmd={isCommand(t) || undefined} title={t.description}>
+          <span className="bg-name" data-cmd={isCommand(t) || undefined}>
             {t.description}
           </span>
         </button>
@@ -169,7 +169,7 @@ function Row(props: {
           <span className="bg-end">{since(took, true)}</span>
         )}
         {!t.ended && (
-          <IconButton aria-label="Stop" title="Stop" className="bg-stop" disabled={stopping} onClick={stop}>
+          <IconButton aria-label="Stop" className="bg-stop" disabled={stopping} onClick={stop}>
             <Square className="bg-stop-mark" />
           </IconButton>
         )}
@@ -192,14 +192,3 @@ function Row(props: {
 
 type Told = Pick<Failure, 'error' | 'why' | 'ref'>;
 const told = (error: string, f: Failure): Told => ({ error, why: f.why, ref: f.ref });
-
-/** Now, read again each second while anything runs. */
-function useNow(ticking: boolean) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (!ticking) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [ticking]);
-  return ticking ? Math.max(now, Date.now()) : now;
-}

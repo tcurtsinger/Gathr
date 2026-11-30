@@ -97,10 +97,17 @@ export function RunningRow({ task, onOpen }: { task: Background; onOpen?: () => 
 
 /** How long it has run, read again each second: "40s", "18m". */
 function Since({ started }: { started: string }) {
+  const now = useNow(true);
+  return <span className="run-since">{since(now - Date.parse(started))}</span>;
+}
+
+/** Now, read again each second while `ticking`: a run's first minute counts in seconds. */
+export function useNow(ticking: boolean) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
+    if (!ticking) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, []);
-  return <span className="run-since">{since(Math.max(now, Date.now()) - Date.parse(started))}</span>;
+  }, [ticking]);
+  return ticking ? Math.max(now, Date.now()) : now;
 }
