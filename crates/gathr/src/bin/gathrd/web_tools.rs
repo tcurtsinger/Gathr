@@ -9,6 +9,7 @@ use axum::extract::{Extension, Path, State as Extract};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
+use gathr::ids::{now_us, ulid};
 use gathr::tool_sign_in;
 use gathr::web_tools::{self, Access, Problem, Tool};
 use serde::Deserialize;
@@ -217,8 +218,15 @@ async fn add(
         .or_else(|| web_tools::own_name(&remote))
         .unwrap_or(host);
     drop(remote);
+    let id = ulid(now_us());
+    let sealed = match key {
+        Some(key) => Some(web_tools::seal_key(&id, &key).await),
+        None => None,
+    };
     let answer = db(&s, &t, "Add failed", move |conn| {
-        Ok(json!({ "tool": web_tools::add(conn, &name, &link, key.as_deref())? }))
+        let sealed = sealed.transpose()?;
+        let tool = web_tools::add(conn, &id, &name, &link, sealed.as_deref())?;
+        Ok(json!({ "tool": tool }))
     })
     .await;
     told(&s, answer)

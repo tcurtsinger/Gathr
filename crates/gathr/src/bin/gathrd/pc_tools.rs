@@ -106,9 +106,17 @@ pub fn stop(id: &str) {
     }
 }
 
+/// What the tool runs, read on the writer's thread and unsealed off it: none when the database didn't answer.
+pub async fn saved(s: &State, id: &str) -> Option<Result<Runs, gathr::Error>> {
+    let find = id.to_string();
+    match s.writer.call(move |c| pc_tools::sealed(c, &find)).await? {
+        Ok(sealed) => Some(pc_tools::saved(sealed).await),
+        Err(e) => Some(Err(e)),
+    }
+}
+
 async fn run(s: Arc<State>, id: String, copy: Arc<Copy>) {
-    let find = id.clone();
-    let saved = s.writer.call(move |c| pc_tools::saved(c, &find)).await;
+    let saved = saved(&s, &id).await;
     let vars = gathr::run::fresh().await;
     let say = |why: &str| {
         copy.printed
@@ -248,8 +256,10 @@ pub async fn add(s: &Arc<State>, t: &Trace, text: &str, name: Option<String>) ->
         .map(|n| n.trim().to_string())
         .filter(|n| !n.is_empty())
         .unwrap_or(read.name);
+    let id = gathr::ids::ulid(gathr::ids::now_us());
+    let stored = pc_tools::seal_runs(&id, &read.runs).await;
     let saved = db(s, t, "Add failed", move |conn| {
-        Ok(json!({ "tool": pc_tools::add(conn, &name, &read.runs)? }))
+        Ok(json!({ "tool": pc_tools::add(conn, &id, &name, &read.runs, stored?)? }))
     });
     let Json(saved) = saved.await?;
     let id = saved["tool"]["id"].as_str().unwrap_or_default();
@@ -274,7 +284,7 @@ pub async fn change(
     let changing = id.clone();
     let data = s.data.path().to_path_buf();
     let saved = db(s, t, "Save failed", move |conn| {
-        let was = pc_tools::saved(conn, &changing)?;
+        let was = pc_tools::sealed(conn, &changing)?.runs()?;
         let runs = match read {
             Some(read) => pc_tools::kept(read.runs, &was),
             None => was,
@@ -296,15 +306,15 @@ pub async fn change(
 /// it didn't start. A disabled one isn't started.
 pub async fn one(s: &Arc<State>, t: &Trace, tool: Tool) -> Answer {
     let id = tool.id.clone();
-    // Only the variables' names leave the writer, and which of them have no value yet.
-    let read = s.writer.call(move |conn| {
-        pc_tools::saved(conn, &id).map(|runs| {
+    // Only the variables' names are kept, and which of them have no value yet.
+    let read = saved(s, &id).await.map(|read| {
+        read.map(|runs| {
             let empty = runs.variables.iter().filter(|(_, value)| value.is_empty());
             let empty: Vec<String> = empty.map(|(name, _)| name.clone()).collect();
             (nameless(runs), empty)
         })
     });
-    let (runs, empty) = match read.await {
+    let (runs, empty) = match read {
         Some(Ok(read)) => read,
         Some(Err(e)) => {
             return Err(fail(

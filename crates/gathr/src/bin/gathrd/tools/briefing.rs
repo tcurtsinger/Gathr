@@ -262,8 +262,8 @@ for the teammates who should check it. Change nothing yet.
 teammate it fits.
 - Each change is reviewed by a teammate who didn't make it before it is merged, and you merge it.
 - When it is done, tell the person once what changed and what is still open.
-- A quick answer or a change of a few lines needs no plan or check, and neither does anything the person says \
-to just do.
+- A quick answer or a change of a few lines needs no plan first, and neither does anything the person says \
+to just do. Your answer to the person is still checked by the teammates who took no part.
 - When a teammate reports to you and work is left, make sure someone is on it before your turn ends: do it, or \
 name who does with @Name.";
 
