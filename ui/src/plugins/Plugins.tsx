@@ -11,7 +11,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { api, type Failure, type Skill, type WebTool } from '../api';
 import { Confirm } from '../components/Confirm';
-import { useCard } from '../components/Corner';
+import { useCard, useLoads } from '../components/Corner';
 import { IconButton } from '../components/IconButton';
 import { listen } from '../live';
 import { Screen } from '../Screen';
@@ -69,8 +69,9 @@ export function Plugins({ at }: { at?: PluginAt }) {
   const [changingKey, setChangingKey] = useState<{ tool: WebTool; opener: HTMLElement | null } | null>(null);
   const search = useRef<HTMLInputElement>(null);
 
-  const loadSkills = useCallback(() => api.skills().then((s) => setSkills(s.skills), setFailure), []);
-  const loadTools = useCallback(() => api.tools().then(setTools, setFailure), []);
+  const loaded = useLoads(setFailure);
+  const loadSkills = useCallback(() => loaded('skills', api.skills(), (s) => setSkills(s.skills)), [loaded]);
+  const loadTools = useCallback(() => loaded('tools', api.tools(), setTools), [loaded]);
   useEffect(() => {
     loadSkills();
     loadTools();

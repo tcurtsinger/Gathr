@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, type Failure, type Settings } from '../api';
 import { useCard } from '../components/Corner';
 import { useNewestWins } from '../newest';
@@ -33,4 +33,14 @@ export function useSettings() {
     );
   };
   return { saved, save };
+}
+
+/**
+ * Runs `leave` as the page goes: Escape or the X closes Settings, or another page opens, with no blur from the
+ * field first, so what was typed and not yet left still saves.
+ */
+export function useOnLeave(leave: () => void) {
+  const latest = useRef(leave);
+  latest.current = leave;
+  useEffect(() => () => latest.current(), []);
 }

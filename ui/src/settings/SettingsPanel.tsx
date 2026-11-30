@@ -41,6 +41,8 @@ interface Props {
   onClose: () => void;
   /** Projects' Add: New project's dialog. */
   onNewProject: () => void;
+  /** A project's Delete is asked (or, with false, cancelled): its chats are going. */
+  onProjectGoes?: (project: string, yes?: boolean) => void;
 }
 
 const groups: [string, [Page, string, LucideIcon | typeof BackgroundMark | typeof ConnectMark][]][] = [
@@ -70,7 +72,7 @@ const groups: [string, [Page, string, LucideIcon | typeof BackgroundMark | typeo
 ];
 
 /** Settings, centred over the current screen (0023): its pages at the left in three groups. The screen under it keeps its state. */
-export function SettingsPanel({ target, onPage, onClose, onNewProject }: Props) {
+export function SettingsPanel({ target, onPage, onClose, onNewProject, onProjectGoes }: Props) {
   // Each pick in the left column opens its page afresh: Projects again goes back to the list.
   const [visit, setVisit] = useState(0);
   return (
@@ -121,7 +123,7 @@ export function SettingsPanel({ target, onPage, onClose, onNewProject }: Props) 
             ) : target.page === 'teamwork' ? (
               <Teamwork />
             ) : target.page === 'projects' ? (
-              <Projects start={target.project} onAdd={onNewProject} />
+              <Projects start={target.project} onAdd={onNewProject} onGoes={onProjectGoes} />
             ) : target.page === 'friction' ? (
               <Friction />
             ) : (

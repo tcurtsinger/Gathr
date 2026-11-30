@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { danger } from './Confirm';
 import './confirm.css';
@@ -19,9 +19,15 @@ export function ConfirmRemove({
   /** The verb stays off until what it will do is known. */
   waiting?: boolean;
   onCancel: () => void;
-  onRemove: () => void;
+  /** While what it returns runs, the verb, Cancel and Escape wait, as the modal Confirm's do. */
+  onRemove: () => unknown;
 }) {
   const question = useId();
+  const [busy, setBusy] = useState(false);
+  const remove = () => {
+    setBusy(true);
+    Promise.resolve(onRemove()).finally(() => setBusy(false));
+  };
   return (
     <fieldset
       className="confirm"
@@ -30,16 +36,24 @@ export function ConfirmRemove({
         if (e.key !== 'Escape') return;
         e.preventDefault();
         e.stopPropagation();
-        onCancel();
+        if (!busy) onCancel();
       }}
     >
       <span id={question}>
         {verb} {name}?{body && <span className="confirm-line"> {body}</span>}
       </span>
-      <Button type="button" variant="outline" autoFocus onClick={onCancel}>
+      <Button type="button" variant="outline" autoFocus disabled={busy} onClick={onCancel}>
         Cancel
       </Button>
-      <Button type="button" variant="outline" className={danger} disabled={waiting} onClick={onRemove}>
+      {/* Not disabled while busy: it keeps focus, so Escape still comes here rather than closing Settings. */}
+      <Button
+        type="button"
+        variant="outline"
+        className={danger}
+        disabled={waiting}
+        aria-disabled={busy || undefined}
+        onClick={() => busy || remove()}
+      >
         {verb}
       </Button>
     </fieldset>
