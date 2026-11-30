@@ -1,6 +1,5 @@
-//! Agents message each other (plan agent-messages.md, owner's room task 36): `message` shows in the
-//! team chat as the sender's, wakes the member it names at most once, and counts toward the
-//! hand-off limit, past which the chat pauses.
+//! The hand-off limit between agents, past which the chat pauses: a setting, 50 unless set, with none
+//! for no limit and 0 refused.
 
 mod common;
 

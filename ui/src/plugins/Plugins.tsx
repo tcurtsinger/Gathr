@@ -13,6 +13,7 @@ import { api, type Failure, type Skill, type WebTool } from '../api';
 import { Confirm } from '../components/Confirm';
 import { useCard, useLoads } from '../components/Corner';
 import { IconButton } from '../components/IconButton';
+import { dropDrafts } from '../drafts';
 import { listen } from '../live';
 import { Screen } from '../Screen';
 import { AddPcTool } from './AddPcTool';
@@ -172,6 +173,8 @@ export function Plugins({ at }: { at?: PluginAt }) {
     const goneSkill = pickedSkill && skills && !skills.some((s) => s.name === pickedSkill);
     const goneTool = pickedTool && tools && !tools.some((t) => t.id === pickedTool);
     if (goneSkill || goneTool) setView({ page: 'list' });
+    // A removed tool's Change draft goes.
+    if (tools) dropDrafts('change-pc:', tools);
   }, [pickedSkill, skills, pickedTool, tools]);
 
   const dot = (tone: 'attention' | 'danger', label: string) => (

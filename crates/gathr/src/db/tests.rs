@@ -314,6 +314,93 @@ fn a_turn_a_restart_cut_before_0053_reads_stopped() {
     assert_eq!(rows, ["cut stopped", "broke failed"]);
 }
 
+/// 0089 drops where the person left off: every other table keeps every row, and search finds what it found.
+#[test]
+fn the_reads_go_and_every_other_row_stays() {
+    let path = temp_db("reads");
+    let conn = Connection::open(&path).unwrap();
+    for sql in &MIGRATIONS[..88] {
+        conn.execute_batch(sql).unwrap();
+    }
+    conn.execute_batch(
+        "PRAGMA user_version = 88;
+         INSERT INTO chats (id, title, created_ts) VALUES ('c', 'C', 1);
+         INSERT INTO turns (id, chat_id, trace_id, status, created_ts, opened_by) VALUES ('t', 'c', 'x', 'done', 1, 'reply');
+         INSERT INTO messages (id, chat_id, turn_id, ts, role, kind, body, reply_to) VALUES
+             ('gone', 'c', 't', 1, 'user', 'text', 'clover deleted', NULL),
+             ('said', 'c', 't', 2, 'assistant', 'text', 'clover field', NULL),
+             ('asked', 'c', 't', 3, 'user', 'text', 'clover seeds', 'said');
+         DELETE FROM messages WHERE id = 'gone';
+         INSERT INTO reactions (message_id, agent_id, chat_id, created_ts) VALUES ('said', 'person', 'c', 4);
+         INSERT INTO reads VALUES ('c', '', 3, NULL), ('c', 'm:said', 3, 1);",
+    )
+    .unwrap();
+    let rows = |conn: &Connection| -> Vec<String> {
+        let mut tables = conn
+            .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name != 'reads' ORDER BY name")
+            .unwrap();
+        let tables: Vec<String> = tables
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        let mut all = Vec::new();
+        for table in tables {
+            let sql = format!("SELECT rowid, * FROM \"{table}\"");
+            let sql = conn
+                .prepare(&sql)
+                .map_or(format!("SELECT * FROM \"{table}\""), |_| sql);
+            let mut stmt = conn.prepare(&sql).unwrap();
+            let width = stmt.column_count();
+            let rows = stmt.query_map([], |r| {
+                let values: Vec<String> = (0..width)
+                    .map(|i| format!("{:?}", r.get_ref(i).unwrap()))
+                    .collect();
+                Ok(format!("{table} {}", values.join(" ")))
+            });
+            all.extend(rows.unwrap().map(Result::unwrap));
+        }
+        all.sort();
+        all
+    };
+    let found = |conn: &Connection| -> Vec<i64> {
+        let sql =
+            "SELECT rowid FROM message_search WHERE message_search MATCH 'clover' ORDER BY rowid";
+        let mut stmt = conn.prepare(sql).unwrap();
+        let rows = stmt.query_map([], |r| r.get(0)).unwrap();
+        rows.map(Result::unwrap).collect()
+    };
+    let before = rows(&conn);
+    assert!(
+        before.iter().any(|r| r.starts_with("messages ")),
+        "{before:?}"
+    );
+    assert_eq!(found(&conn), [2, 3]);
+    drop(conn);
+
+    let conn = open(&path).unwrap();
+    assert_eq!(rows(&conn), before);
+    assert_eq!(found(&conn), [2, 3]);
+    // A reply the person sent before still loads with what it answered, and its turn as a reply's.
+    let history = crate::store::history(&conn, "c").unwrap();
+    assert_eq!(history["messages"][1]["reply_to"], "said", "{history}");
+    assert_eq!(history["turns"][0]["opened"], "reply", "{history}");
+    let left: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM sqlite_schema WHERE name = 'reads'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(left, 0);
+    let broken: i64 = conn
+        .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(broken, 0);
+}
+
 #[test]
 fn a_database_from_a_newer_build_is_refused() {
     let path = temp_db("newer");

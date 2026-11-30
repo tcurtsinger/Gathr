@@ -271,7 +271,7 @@ export function App() {
           setFresh(null);
           setSelected(made.id);
         }
-        api.send(made.id, text, agent, picks, undefined, files).then(
+        api.send(made.id, text, agent, picks, files).then(
           () => loadChats().then(setChats, quiet),
           (e: Failure) => keep(made.id, failed(e)),
         );

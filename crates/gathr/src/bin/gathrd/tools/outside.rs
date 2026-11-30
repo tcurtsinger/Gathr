@@ -390,7 +390,7 @@ async fn agent(s: &Arc<State>, trace: &str, ask: AddAgent, app: &str) -> Result<
     })
     .await?;
     let agent = added.map_err(|why| format!("{}.", why.why().trim_end_matches('.')))?;
-    crate::agents::record(s, &Trace(trace.to_string()), "add", &agent, None);
+    crate::agents::record(s, &Trace(trace.to_string()), "add", &agent);
     Ok(format!("Added the agent:\n{}", agent.name))
 }
 

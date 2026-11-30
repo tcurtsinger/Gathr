@@ -1,5 +1,5 @@
 /* The one switch (startup/v1): a 44 by 24 track whose thumb's side says on or off along with its
-   colour, in a 44 by 32 hit area (44 by 44 on narrow, touch-sized layouts). */
+   colour, in a 44 by 32 hit area. */
 .switch {
   position: relative;
   flex-shrink: 0;
@@ -39,9 +39,4 @@
 .switch[aria-checked="true"] span {
   left: 23px;
   background: var(--canvas);
-}
-@media (max-width: 767px) {
-  .switch::after {
-    inset-block: -11px;
-  }
 }

@@ -43,10 +43,6 @@
 	/* Windows' own Close red, under the pointer on the window's Close, in both themes. */
 	--os-close: lab(48.4493% 77.4328 61.5452);
 	--backdrop: #00000088;
-	--radius-control: 8px;
-	--radius-floating: 16px;
-	--radius-composer: 24px;
-	--space: 16px;
 	/* ui/ compatibility: muted and accent historically mean text. */
 	--canvas: var(--background);
 	--surface: var(--card);

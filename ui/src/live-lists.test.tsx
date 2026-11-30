@@ -20,11 +20,10 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 
 const made: {
   chats: Chat[];
-  archived: Chat[];
   projects: Project[];
   refuse?: boolean;
   hold?: Promise<void>;
-} = { chats: [], archived: [], projects: [] };
+} = { chats: [], projects: [] };
 function service() {
   vi.stubGlobal('fetch', async (path: string) => {
     if (path === '/api/chats' && made.refuse)
@@ -34,7 +33,7 @@ function service() {
       await made.hold;
       return json(chats);
     }
-    if (path === '/api/chats?archived=true') return json(made.archived);
+    if (path === '/api/chats?archived=true') return json([]);
     if (path === '/api/agents') return json({ agents: [], removed: [] });
     if (path === '/api/projects') return json({ projects: made.projects });
     if (path === '/api/pauses') return json({ pauses: [], usage: [] });
@@ -46,7 +45,6 @@ function service() {
 
 afterEach(() => {
   made.chats = [];
-  made.archived = [];
   made.projects = [];
   made.refuse = false;
   made.hold = undefined;
@@ -109,29 +107,6 @@ test('a chat that is not open shows Working while it works, Needs you once it ne
   expect(document.querySelector('.chat-mark')).toBeNull();
 });
 
-test('the mark sits 8px after the cut title, never on it, and leaves More where it is', async () => {
-  made.chats = [
-    openChat,
-    { ...other, title: 'Made-up other chat with a title too long for its row in the sidebar' },
-  ];
-  service();
-  await render(<App />);
-  await expect.element(otherRow()).toBeVisible();
-  const boxes = () => {
-    const row = otherRow().element().parentElement as HTMLElement;
-    const box = (e: Element | null) => (e as Element).getBoundingClientRect().toJSON();
-    return [box(row.querySelector('.chat-link span')), box(row.querySelector('.row-more'))];
-  };
-  const before = boxes();
-  tell({ type: 'chat_state', chat: 'c1', working: true, needs: false, mark: 'working' });
-  await expect.element(dot('Working')).toBeVisible();
-  const [title, more] = boxes();
-  expect(more, 'More, before and after the mark').toEqual(before[1]);
-  const at = dot('Working').element().getBoundingClientRect();
-  expect(Math.round(at.left - title.right), 'the gap from the cut title to the mark').toBe(8);
-  expect(at.right).toBeLessThanOrEqual(otherRow().element().getBoundingClientRect().right);
-});
-
 test('a reload after missed events shows each chat as the service has it', async () => {
   made.chats = [openChat, other];
   service();
@@ -165,18 +140,4 @@ test('a state told while the list loads is kept when the older list lands', asyn
     .element(sidebar.getByRole('button', { name: 'Made-up renamed chat', exact: true }))
     .toBeVisible();
   await expect.element(dot('Working')).toBeVisible();
-});
-
-test('a chat archived while it worked has no mark in Archived', async () => {
-  made.chats = [openChat, { ...other, working: true, mark: 'working' }];
-  service();
-  await render(<App />);
-  await expect.element(dot('Working')).toBeVisible();
-
-  made.chats = [openChat];
-  made.archived = [{ ...other, archived: '2026-11-11T00:00:00Z' }];
-  tell({ type: 'chat', chat: 'c1', change: 'archived' });
-  await page.getByRole('button', { name: /^Archived/ }).click();
-  await expect.element(otherRow()).toBeVisible();
-  expect(document.querySelector('.chat-mark')).toBeNull();
 });

@@ -92,7 +92,6 @@ async fn history(
         crate::team::with_folders(conn, &data, &id, &mut history)?;
         gathr::context::on_members(conn, &id, &mut history)?;
         gathr::reactions::on_history(conn, &id, &mut history)?;
-        gathr::reads::on_history(conn, &id, &mut history)?;
         history["background"] = json!(gathr::background::in_chat(conn, &id)?);
         history["stays"] = json!(gathr::assistant::stays(conn, &id)?);
         Ok(history)
@@ -133,9 +132,6 @@ pub struct NewMessage {
     /// The chat's files it carries, by their saved names (`POST /api/chats/{chat}/files`).
     #[serde(default)]
     files: Vec<String>,
-    /// A reply under a message (0076): the message it answers.
-    #[serde(flatten)]
-    target: gathr::replies::Target,
     /// The AI app outside Gathr that sent it (`tools::outside`): never from the request's own JSON.
     #[serde(skip)]
     pub app: Option<String>,
@@ -173,12 +169,7 @@ pub async fn send(
     .await?;
     let lines = crate::files::lines(&s, &t, &chat, &body.files, "Send failed").await?;
     let text = gathr::files::with_lines(&body.text, &lines);
-    let target = replying(&s, &t, &chat, body.target).await?;
     let (agent, others) = addressee(&s, &t, &chat, sent_to, chosen).await?;
-    let opened = match target.is_reply() {
-        true => gathr::words::Opened::Reply,
-        false => gathr::words::Opened::Picked,
-    };
     let (reply, answer) = oneshot::channel();
     let task = s.chats.task(&chat, agent.as_deref());
     let command = Cmd::Send {
@@ -187,7 +178,6 @@ pub async fn send(
         agent: agent.clone(),
         agents: 1 + others.len(),
         picks,
-        target,
         app: body.app,
         trace: t.0.clone(),
         reply,
@@ -208,7 +198,8 @@ pub async fn send(
                 let lines = lines.map_err(|why| {
                     fail(StatusCode::INTERNAL_SERVER_ERROR, "Send failed", &why, &t.0)
                 })?;
-                turns.extend(crate::copies::give(&s, &t, &chat, (&message, opened), lines).await);
+                let of = (message.as_str(), gathr::words::Opened::Picked);
+                turns.extend(crate::copies::give(&s, &t, &chat, of, lines).await);
             }
             sent["turns"] = json!(turns);
             Ok(Json(sent))
@@ -223,42 +214,6 @@ pub async fn send(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Send failed",
             "the chat's task ended",
-            &t.0,
-        )),
-    }
-}
-
-/// What a reply answers, checked against the chat (0076): refused with why when it isn't a
-/// message's words or a task of this chat.
-async fn replying(
-    s: &State,
-    t: &Trace,
-    chat: &str,
-    target: gathr::replies::Target,
-) -> Result<gathr::replies::Target, Fail> {
-    if !target.is_reply() {
-        return Ok(target);
-    }
-    let id = chat.to_string();
-    let checked = s
-        .writer
-        .call(move |conn| gathr::replies::check(conn, &id, &target))
-        .await;
-    match checked {
-        Some(Ok(target)) => Ok(target),
-        Some(Err(gathr::Error::Refused(why))) => {
-            Err(fail(StatusCode::BAD_REQUEST, "Send failed", &why, &t.0))
-        }
-        Some(Err(e)) => Err(fail(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Send failed",
-            &e.to_string(),
-            &t.0,
-        )),
-        None => Err(fail(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Send failed",
-            "the database didn't answer",
             &t.0,
         )),
     }

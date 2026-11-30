@@ -48,7 +48,7 @@ async fn save(
     let body = match proposed {
         Proposed::Agent(mut p) => {
             refuse_saved(&t, p.saved)?;
-            let _ = crate::agents::change_as(&s, &t, &p.agent, p.change(), None).await?;
+            let _ = crate::agents::change_as(&s, &t, &p.agent, p.change()).await?;
             p.saved = true;
             p.body()
         }
