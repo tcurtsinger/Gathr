@@ -1,6 +1,7 @@
 //! Another agent's message to this one, `@Name` in its words (0081): it wakes the agent at most once.
 //! Into the turn the agent runs in the chat, read as the person's message sent into a turn is;
-//! else into its turn queued there that hasn't started; else one turn of its own, answering the
+//! else into its turn queued there that hasn't started, unless the team's check opened that one; else one turn of
+//! its own, answering the
 //! sender's, which a pause holds as it holds every turn Gathr queues.
 
 use gathr::event::Event;
@@ -36,11 +37,13 @@ impl Task {
             self.publish(&ids.chat, json!({ "type": "message", "message": message }));
             return "in_turn";
         }
+        let checks = self.checks(&chat).await;
         let compactions = &self.compactions;
-        let waiting = self
-            .queue
-            .iter_mut()
-            .find(|q| q.ids.chat == chat && !compactions.contains(&q.ids.turn));
+        let waiting = self.queue.iter_mut().find(|q| {
+            q.ids.chat == chat
+                && !compactions.contains(&q.ids.turn)
+                && !checks.contains(&q.ids.turn)
+        });
         if let Some(queued) = waiting {
             queued.text = format!("{}\n\n{ask}", queued.text);
             let ids = queued.ids.clone();
@@ -94,6 +97,33 @@ impl Task {
         };
         self.given(start).await;
         held
+    }
+
+    /// The turns queued in `chat` that the team's check opened: a message never joins one, as its last words are
+    /// its verdict. All of them when that can't be read.
+    async fn checks(&self, chat: &str) -> Vec<String> {
+        let queued: Vec<String> = self
+            .queue
+            .iter()
+            .filter(|q| q.ids.chat == chat)
+            .map(|q| q.ids.turn.clone())
+            .collect();
+        let ids = serde_json::to_string(&queued).unwrap_or_default();
+        let read = self
+            .chats
+            .writer
+            .call(move |conn| {
+                let sql = "SELECT t.id FROM json_each(?1) j JOIN turns t ON t.id = j.value
+                           WHERE t.opened_by IN ('check', 'last_word')";
+                let mut stmt = conn.prepare_cached(sql)?;
+                let rows = stmt.query_map([ids], |r| r.get(0))?;
+                rows.collect::<rusqlite::Result<Vec<String>>>()
+            })
+            .await;
+        match read {
+            Some(Ok(checks)) => checks,
+            _ => queued,
+        }
     }
 
     /// Marks what the agent is told as a copy of the sender's message, saved and as sent live, so

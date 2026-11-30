@@ -504,7 +504,8 @@ pub fn add_turn(
 }
 
 /// Moves a turn on; an ending status also stamps when it ended. A turn leaving the wait takes
-/// the chat's next place (0028).
+/// the chat's next place (0028), even one stopped there; one that runs is sent, when its opening
+/// didn't say so already (`room::sent`).
 /// A turn that has ended never goes back to waiting: a start under way when its chat was archived
 /// would otherwise put back a turn archiving stopped (F1).
 pub fn set_turn(
@@ -513,18 +514,20 @@ pub fn set_turn(
     status: &str,
     why: Option<&str>,
 ) -> Result<bool, Error> {
-    let ended = matches!(status, "done" | "stopped" | "failed").then(now_us);
+    let now = now_us();
+    let ended = matches!(status, "done" | "stopped" | "failed").then_some(now);
     let placed = !matches!(status, "queued" | "waiting_sign_in");
     conn.prepare_cached(
         "UPDATE turns SET status = ?2, why = ?3, ended_ts = ?4,
              held = CASE WHEN ?2 = 'queued' THEN held END,
+             sent_ts = CASE WHEN ?2 = 'running' THEN coalesce(sent_ts, ?6) ELSE sent_ts END,
              position = CASE WHEN ?5 AND position IS NULL
                  THEN (SELECT COALESCE(max(p.position), 0) + 1 FROM turns p WHERE p.chat_id = turns.chat_id)
                  ELSE position END
          WHERE id = ?1
            AND NOT (?2 IN ('queued', 'waiting_sign_in') AND status IN ('done', 'stopped', 'failed'))",
     )?
-    .execute(params![id, status, why, ended, placed])
+    .execute(params![id, status, why, ended, placed, now])
     .map(|n| n > 0)
     .map_err(Error::from)
 }
