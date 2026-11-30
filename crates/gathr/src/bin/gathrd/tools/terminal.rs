@@ -172,6 +172,10 @@ impl Tools {
         let said = match folder {
             Err(why) => Err(why),
             Ok(_) if ask.command.trim().is_empty() => Err("Give a command".into()),
+            // The card shows a line break as a space, while the shell runs what comes before it at once.
+            Ok(_) if ask.command.trim().contains(['\r', '\n']) => {
+                Err("Give the command on one line: join commands with ;".into())
+            }
             Ok(folder) => {
                 let input = json!({ "command": ask.command.trim(), "folder": folder });
                 let taken = tokio::select! {
