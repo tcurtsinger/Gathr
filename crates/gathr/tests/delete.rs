@@ -232,6 +232,26 @@ fn deleting_a_lead_makes_the_next_agent_lead_in_the_project_and_in_each_chat() {
 }
 
 #[test]
+fn a_deleted_agents_open_question_is_closed_unanswered() {
+    let data = TempDir::new();
+    let service = TestService::start(&data.0);
+    let account = service.add_account("Work");
+    let (mira, bo) = (
+        agent(&service, &account, "Mira"),
+        agent(&service, &account, "Bo"),
+    );
+    let pair = json!({ "members": [member(&mira, "supervisor"), member(&bo, "member")] });
+    let chat = new_chat(&service, pair);
+    let conn = rusqlite::Connection::open(data.0.join("gathr.db")).unwrap();
+    let sql = "INSERT INTO questions (chat_id, agent, question, asked_ts) VALUES (?1, ?2, 'Which page?', 0)";
+    conn.execute(sql, [&chat, &mira]).unwrap();
+
+    delete(&service, &format!("/api/agents/{mira}"));
+    let sql = "SELECT closed_ts IS NOT NULL AND answered_ts IS NULL AS closed FROM questions";
+    assert_eq!(common::rows(&data.0, sql)[0]["closed"], 1);
+}
+
+#[test]
 fn deleting_the_only_agent_of_a_project_or_a_chat_deletes_it_with_its_chats() {
     let data = TempDir::new();
     let service = TestService::start(&data.0);

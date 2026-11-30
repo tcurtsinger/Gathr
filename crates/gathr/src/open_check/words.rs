@@ -33,14 +33,21 @@ pub(super) fn check(
             })?,
         )
     };
-    // The person's role, but an AI app outside Gathr sent it: asked by the app, never by the person.
-    let (by_person, app): (bool, Option<String>) = conn.query_row(
-        "SELECT m.role = 'user', f.app FROM messages m LEFT JOIN from_app f ON f.message_id = m.id WHERE m.id = ?1",
+    // The person's role, but an AI app outside Gathr sent it, or it is a scheduled run: asked by the app or the
+    // schedule, never by the person.
+    let (by_person, app, scheduled, name): (bool, Option<String>, bool, Option<String>) = conn.query_row(
+        "SELECT m.role = 'user', f.app, r.message_id IS NOT NULL, a.name FROM messages m
+         LEFT JOIN from_app f ON f.message_id = m.id LEFT JOIN schedule_runs r ON r.message_id = m.id
+         LEFT JOIN turns t ON t.id = m.turn_id LEFT JOIN agents a ON a.id = t.agent_id WHERE m.id = ?1",
         [asked],
-        |r| Ok((r.get(0)?, r.get(1)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     )?;
     let asked = match (by_person, app) {
         (true, Some(app)) => format!("{} asked: {}", crate::from_app::speaker(&app), body(asked)?),
+        (true, None) if scheduled => {
+            let by = crate::schedules::speaker(name.as_deref());
+            format!("{by} asked: {}", body(asked)?)
+        }
         (true, None) => format!("The person asked: {}", body(asked)?),
         (false, _) => body(asked)?,
     };
@@ -78,4 +85,20 @@ pub(super) fn last_word(conn: &Connection, objected: &[(String, String)]) -> Res
             .to_string(),
     ];
     Ok(lines.join("\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::room::tests::{chat, say, scheduled, turn};
+
+    #[test]
+    fn a_checker_reads_a_scheduled_run_as_its_agents_schedule() {
+        let conn = chat();
+        turn(&conn, "run", "lo", 10, Some(10));
+        scheduled(&conn);
+        say(&conn, "answer", "run", 20, "assistant", "CI is green.");
+        let text = super::check(&conn, ("words", "answer"), "lo").unwrap();
+        let asked = "Lo's schedule (Lo's own words, not a new message from the person) asked: Check CI on #40.";
+        assert!(text.contains(asked), "{text}");
+    }
 }

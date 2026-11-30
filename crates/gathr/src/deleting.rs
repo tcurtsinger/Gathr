@@ -169,9 +169,12 @@ pub struct Removed {
     pub projects: Vec<String>,
     /// Its line in the assistant's chat, when it was there: that chat and the line.
     pub left: Option<(String, serde_json::Value)>,
+    /// Each chat where its open questions were closed, with the chat's questions now.
+    pub questions: Vec<(String, serde_json::Value)>,
 }
 
-/// Removes `agent` in one transaction (0069): its queued turns stopped and its schedules deleted; it
+/// Removes `agent` in one transaction (0069): its queued turns stopped, its open questions closed unanswered
+/// as archiving closes them, and its schedules deleted; it
 /// leaves every team it isn't the only agent of, the next agent leading where it led; its row stays,
 /// marked removed. What it was the only agent of stays for the service to delete, so a second call
 /// finds it again.
@@ -214,6 +217,20 @@ pub fn remove_agent(conn: &mut Connection, agent: &str) -> Result<Removed, Error
          WHERE agent_id = ?1 AND status IN ('queued', 'waiting_sign_in')",
         params![agent, WHY, now],
     )?;
+    let closed: Vec<String> = {
+        let mut stmt = tx.prepare(
+            "UPDATE questions SET closed_ts = ?2 WHERE agent = ?1 AND answered_ts IS NULL AND closed_ts IS NULL
+             RETURNING chat_id",
+        )?;
+        let rows = stmt.query_map(params![agent, now], |r| r.get(0))?;
+        rows.collect::<Result<_, _>>()?
+    };
+    for chat in closed {
+        if !removed.questions.iter().any(|(c, _)| *c == chat) {
+            let questions = crate::questions::of_chat(&tx, &chat)?;
+            removed.questions.push((chat, questions));
+        }
+    }
     tx.execute("DELETE FROM schedules WHERE agent_id = ?1", [agent])?;
     crate::agents::mark_removed(&tx, agent)?;
     crate::added_by::forget(&tx, "agent", agent)?;
