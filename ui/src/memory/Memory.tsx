@@ -10,7 +10,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { api, type Failure } from '../api';
 import { Confirm } from '../components/Confirm';
-import { useCard } from '../components/Corner';
+import { useCard, useLoads } from '../components/Corner';
 import { Face } from '../components/Face';
 import { IconButton } from '../components/IconButton';
 import { ago } from '../components/marks';
@@ -39,7 +39,8 @@ export function Memory({ at, onAt }: Props) {
   useCard(failure);
   const [removing, setRemoving] = useState<{ note: MemoryNote; opener: HTMLElement | null } | null>(null);
 
-  const loadPlaces = useCallback(() => api.memory().then((m) => setPlaces(m.places), setFailure), []);
+  const loaded = useLoads(setFailure);
+  const loadPlaces = useCallback(() => loaded('places', api.memory(), (m) => setPlaces(m.places)), [loaded]);
   useEffect(() => {
     loadPlaces();
     return listen((e) => {
@@ -48,11 +49,17 @@ export function Memory({ at, onAt }: Props) {
   }, [loadPlaces]);
   useEffect(() => {
     let open = true;
-    const load = () =>
-      api.memoryPlace(at).then(
-        (s) => open && setShown(s),
-        (f: Failure) => open && setFailure(f),
+    // A place removed elsewhere is refused: it isn't a failure, as the page moves on to About you.
+    const gone = (f: Failure) =>
+      api.memory().then(
+        (m) => {
+          if (open && m.places.some((p) => p.id === at)) throw f;
+        },
+        () => {
+          if (open) throw f;
+        },
       );
+    const load = () => loaded('place', api.memoryPlace(at).catch(gone), (s) => open && s && setShown(s));
     load();
     const stop = listen((e) => {
       // A tool renamed keeps its notes: its page takes its new name.
@@ -62,7 +69,7 @@ export function Memory({ at, onAt }: Props) {
       open = false;
       stop();
     };
-  }, [at]);
+  }, [at, loaded]);
   // A project, agent or tool removed while its page is open: back to About you.
   useEffect(() => {
     if (places && !places.some((p) => p.id === at)) onAt('you');
@@ -209,7 +216,7 @@ function NoteRow({ note, onSave, onRemove }: RowProps) {
       </div>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <IconButton ref={trigger} aria-label="More" className="memory-more">
+          <IconButton ref={trigger} aria-label={`More for ${firstWords(note.text)}`} className="memory-more">
             <MoreHorizontal />
           </IconButton>
         </DropdownMenuTrigger>
@@ -227,6 +234,12 @@ function NoteRow({ note, onSave, onRemove }: RowProps) {
       </DropdownMenu>
     </li>
   );
+}
+
+/** A note's first five words, so each More reads apart from the next: a note can be 200 characters. */
+function firstWords(text: string) {
+  const words = text.split(/\s+/);
+  return words.length > 5 ? `${words.slice(0, 5).join(' ')}…` : text;
 }
 
 /** Under the notes: a box and Add; Enter adds too. */

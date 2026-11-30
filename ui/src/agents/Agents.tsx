@@ -2,7 +2,7 @@ import { Plus } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { type Account, type Agent, api, type Failure } from '../api';
-import { useCard } from '../components/Corner';
+import { useCard, useLoads } from '../components/Corner';
 import { Face } from '../components/Face';
 import { WORD } from '../components/marks';
 import { StateMark } from '../components/StateMark';
@@ -42,11 +42,12 @@ export function Agents({ at, onAssistant }: Props) {
   );
   const newest = useNewestWins();
 
+  const loaded = useLoads(setFailure);
   const load = useCallback(() => {
-    api.agents().then((a) => setAgents(a.agents), setFailure);
-    api.accounts().then(setAccounts, setFailure);
-    api.settings().then((s) => setAssistant(s.assistant ?? null), setFailure);
-  }, []);
+    loaded('agents', api.agents(), (a) => setAgents(a.agents));
+    loaded('accounts', api.accounts(), setAccounts);
+    loaded('settings', api.settings(), (s) => setAssistant(s.assistant ?? null));
+  }, [loaded]);
   useEffect(() => {
     load();
     return listen((event) => {

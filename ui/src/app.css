@@ -69,7 +69,8 @@ body:has(.app) {
 .app.nav-closed:has(> .workspace) {
   --nav: 0px;
 }
-.app.nav-closed > .sidebar {
+.app.nav-closed > .sidebar,
+.app > .sidebar[hidden] {
   display: none;
 }
 .app.nav-closed > .chat {

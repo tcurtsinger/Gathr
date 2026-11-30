@@ -69,6 +69,18 @@
 :is(button, a, summary, [role="option"], [role="menuitem"], [role="tab"]):focus-visible {
   background-image: linear-gradient(var(--hover-tint), var(--hover-tint));
 }
+/* Reduced motion removes movement (DESIGN.md): what tw-animate-css brings in, the menus first, only fades. Its own
+   keyframes come last in the sheet, so the distances they read are what is zeroed here. */
+@media (prefers-reduced-motion: reduce) {
+  * {
+    --tw-enter-translate-x: 0 !important;
+    --tw-enter-translate-y: 0 !important;
+    --tw-enter-scale: 1 !important;
+    --tw-exit-translate-x: 0 !important;
+    --tw-exit-translate-y: 0 !important;
+    --tw-exit-scale: 1 !important;
+  }
+}
 :root {
   --hover-tint: color-mix(in oklab, var(--foreground) 7%, transparent);
   /* The one inset for what sits in an agent's card (the owner's pick, 2026-11-23): a code block, a table, a chart, a

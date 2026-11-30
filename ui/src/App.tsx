@@ -349,14 +349,17 @@ export function App() {
     setLeft(left);
     reloadLists().catch(quiet);
   };
-  // While its confirm is open, a project's chats are going: none of them is a neighbour to move to.
-  const projectChats = (project: string) => [...chats, ...archived].filter((c) => c.project === project);
+  // While its confirm is open, here or in Settings, a project's chats are going: none of them is a neighbour to move to.
+  const goes = (project: string, yes = true) => {
+    for (const c of [...chats, ...archived])
+      if (c.project === project) going.current[yes ? 'add' : 'delete'](c.id);
+  };
   const askDelete = (project: Project, opener: HTMLElement | null) => {
-    for (const c of projectChats(project.id)) going.current.add(c.id);
+    goes(project.id);
     setDeleting({ project, opener });
   };
   const cancelDelete = (project: string) => {
-    for (const c of projectChats(project)) going.current.delete(c.id);
+    goes(project, false);
     setDeleting(null);
   };
   const name = (agent: string | null) =>
@@ -470,46 +473,49 @@ export function App() {
           }}
         />
       )}
-      {opened === 'home' && (
-        <Sidebar
-          chats={chats}
-          archived={archived}
-          projects={projects}
-          onRename={(c, opener) => setRenaming({ chat: c, opener })}
-          onArchive={(c, opener) => setAsking({ verb: 'Archive', chat: c, opener })}
-          onDelete={(c, opener) => setAsking({ verb: 'Delete', chat: c, opener })}
-          onRestore={restore}
-          selected={selected}
-          onSelect={choose}
-          onNew={newChat}
-          assistant={
-            mine && {
-              agent: mine,
-              open: ownChat ? ownChat.id === selected : !!fresh?.assistant,
-              mark: ownChat?.mark ?? (signedOut(mine.id) ? 'cant_run' : null),
-              onOpen: openAssistant,
-            }
+      {/* Kept while another screen shows, hidden: Search and its Ctrl K stay, with the words typed last. */}
+      <Sidebar
+        hidden={opened !== 'home'}
+        chats={chats}
+        archived={archived}
+        projects={projects}
+        onRename={(c, opener) => setRenaming({ chat: c, opener })}
+        onArchive={(c, opener) => setAsking({ verb: 'Archive', chat: c, opener })}
+        onDelete={(c, opener) => setAsking({ verb: 'Delete', chat: c, opener })}
+        onRestore={restore}
+        selected={selected}
+        onSelect={choose}
+        onNew={newChat}
+        assistant={
+          mine && {
+            agent: mine,
+            open: ownChat ? ownChat.id === selected : !!fresh?.assistant,
+            mark: ownChat?.mark ?? (signedOut(mine.id) ? 'cant_run' : null),
+            onOpen: openAssistant,
           }
-          onDeleteProject={askDelete}
-          onProjectSettings={(project, opener) =>
-            setSettings({
-              page: 'projects',
-              project,
-              opener: opener ?? (document.activeElement as HTMLElement),
-            })
-          }
-          actions={
-            <SearchFlyout
-              name={name}
-              onShortcut={() => showNav(true)}
-              onOpen={(hit) => {
-                setFound('message' in hit ? { chat: hit.chat, message: hit.message } : undefined);
-                openChat(hit.chat);
-              }}
-            />
-          }
-        />
-      )}
+        }
+        onDeleteProject={askDelete}
+        onProjectSettings={(project, opener) =>
+          setSettings({
+            page: 'projects',
+            project,
+            opener: opener ?? (document.activeElement as HTMLElement),
+          })
+        }
+        actions={
+          <SearchFlyout
+            name={name}
+            onShortcut={() => {
+              showNav(true);
+              setOpened('home');
+            }}
+            onOpen={(hit) => {
+              setFound('message' in hit ? { chat: hit.chat, message: hit.message } : undefined);
+              openChat(hit.chat);
+            }}
+          />
+        }
+      />
       {opened !== 'home' ? null : screen ? (
         <OpenMemory.Provider value={openMemory}>
           <OpenPlugin.Provider value={openPlugin}>
@@ -601,6 +607,7 @@ export function App() {
           loadYou();
         }}
         onNewProject={() => setNewProject(true)}
+        onProjectGoes={goes}
       />
       <Corner onReference={openReference} />
     </div>
