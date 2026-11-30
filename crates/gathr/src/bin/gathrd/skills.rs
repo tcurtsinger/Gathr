@@ -108,17 +108,27 @@ async fn add(
     Query(q): Query<FromFile>,
     body: Bytes,
 ) -> Answer {
-    on_skills(&s, &t, "Add failed", true, move |c, dir| {
-        let name = match (q.file, q.zip) {
-            (Some(file), _) => skills::add_single(dir, &file, &body)?,
-            (None, Some(zip)) => skills::add_zip(dir, &zip, &body)?,
+    let data = s.data.path().to_path_buf();
+    let dir = s.writer.call(move |c| skills::folder(c, &data)).await;
+    let dir = dir.unwrap_or_else(|| Err(Error::Other("the database didn't answer".into())));
+    // Unpacking a zip is no work for the writer's thread: the skill is written off it, then shown.
+    let written = tokio::task::spawn_blocking(move || {
+        let dir = dir?;
+        Ok::<_, Error>(match (q.file, q.zip) {
+            (Some(file), _) => skills::add_single(&dir, &file, &body)?,
+            (None, Some(zip)) => skills::add_zip(&dir, &zip, &body)?,
             (None, None) => {
                 let new: New = serde_json::from_slice(&body)?;
-                skills::create(dir, &new.name, &new.description, &new.text)?;
+                skills::create(&dir, &new.name, &new.description, &new.text)?;
                 new.name
             }
-        };
-        shown(c, dir, &name)
+        })
+    });
+    let written = written
+        .await
+        .unwrap_or_else(|e| Err(Error::Other(e.to_string())));
+    on_skills(&s, &t, "Add failed", true, move |c, dir| {
+        shown(c, dir, &written?)
     })
     .await
 }

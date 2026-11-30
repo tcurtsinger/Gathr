@@ -12,6 +12,8 @@ use crate::files::{Unshown, inside};
 pub const PDF: u64 = 50 * 1024 * 1024;
 /// The largest workbook the window shows: calamine holds a whole sheet in memory as it reads it.
 pub const WORKBOOK: u64 = 10 * 1024 * 1024;
+/// The most a zipped workbook may unpack to: a small file of repeated cells can hold a sheet of gigabytes.
+const UNPACKED: u64 = 200 * 1024 * 1024;
 /// The most rows sent of a sheet: its heading row and the 2,000 the window's table draws.
 pub const ROWS: usize = 2001;
 
@@ -54,6 +56,14 @@ pub fn sheets(roots: &[PathBuf], path: &str) -> Result<Vec<Sheet>, Unshown> {
 }
 
 fn read(path: &Path) -> Option<Vec<Sheet>> {
+    let ending = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    if ["xlsx", "xlsm", "ods"]
+        .iter()
+        .any(|e| e.eq_ignore_ascii_case(ending))
+        && !fits(path)
+    {
+        return None;
+    }
     let mut book = calamine::open_workbook_auto(path).ok()?;
     let names: Vec<String> = book
         .sheets_metadata()
@@ -73,6 +83,25 @@ fn read(path: &Path) -> Option<Vec<Sheet>> {
         sheets.push(Sheet { name, rows, total });
     }
     Some(sheets)
+}
+
+/// Whether the zipped workbook at `path` unpacks to at most `UNPACKED`, by the sizes its zip's directory declares:
+/// zip, calamine's reader too, reads no more of a file than it declares.
+fn fits(path: &Path) -> bool {
+    let zip = std::fs::File::open(path)
+        .ok()
+        .and_then(|f| zip::ZipArchive::new(f).ok());
+    let Some(mut zip) = zip else {
+        return false;
+    };
+    let mut total: u64 = 0;
+    for i in 0..zip.len() {
+        let Ok(file) = zip.by_index_raw(i) else {
+            return false;
+        };
+        total = total.saturating_add(file.size());
+    }
+    total <= UNPACKED
 }
 
 /// A cell as the person reads it: a whole number without ".0", a date as `2026-05-02`, a time as
@@ -273,6 +302,33 @@ mod tests {
             Unshown::Gone,
             "a workbook elsewhere"
         );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A workbook whose zip says a sheet unpacks to 4 GB is not read: it shows as one that can't be read.
+    #[test]
+    fn a_workbook_that_unpacks_too_large_is_not_read() {
+        let base = std::env::temp_dir().join(format!("gathr-unpacks-{}", crate::ids::span_id()));
+        std::fs::create_dir_all(&base).unwrap();
+        let path = base.join("large.xlsx");
+        workbook(&path);
+        let roots = [folders::real(&base)];
+        let at = path.to_string_lossy().into_owned();
+        assert!(fits(&path) && sheets(&roots, &at).is_ok());
+
+        // The sheet's entry in the zip's directory: its unpacked size is 24 bytes in, its name 46 bytes in.
+        let mut bytes = std::fs::read(&path).unwrap();
+        let name = b"xl/worksheets/sheet1.xml";
+        let entry = (0..bytes.len() - 46)
+            .find(|&i| bytes[i..i + 4] == *b"PK\x01\x02" && bytes[i + 46..].starts_with(name))
+            .unwrap();
+        bytes[entry + 24..entry + 28].copy_from_slice(&0xF000_0000u32.to_le_bytes());
+        std::fs::write(&path, bytes).unwrap();
+        assert!(
+            !fits(&path),
+            "calamine would fail on it too, so the cap is checked itself"
+        );
+        assert_eq!(sheets(&roots, &at).unwrap_err(), Unshown::NotText);
         let _ = std::fs::remove_dir_all(&base);
     }
 }

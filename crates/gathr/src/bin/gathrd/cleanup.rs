@@ -3,6 +3,7 @@
 //! branches, which stay), and all of its folders once it's deleted. Never a folder a running engine
 //! uses, nor, while the chat is only archived, a worktree with changes not committed: each is
 //! skipped, recorded once with a reference, and tried again at the next sweep, every two minutes.
+//! Each sweep also removes engine frames older than 30 days: a turn's messages, steps and events stay.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -17,6 +18,10 @@ use crate::chats::Chats;
 
 /// How often the sweep runs, unless `GATHR_WAIT_EVERY_MS` says (dev and tests only).
 const EVERY: Duration = Duration::from_secs(120);
+/// How long engine frames are kept: the owner's pick.
+const FRAMES_KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// The most frames one sweep removes, so the writer is never held long: a backlog goes over many sweeps.
+const FRAMES_AT_ONCE: i64 = 2_000;
 
 /// Sweeps now, then every two minutes, for as long as the service runs.
 pub async fn every(chats: Arc<Chats>) {
@@ -28,7 +33,24 @@ pub async fn every(chats: Arc<Chats>) {
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tick.tick().await;
+        prune_frames(&chats).await;
         sweep(&chats, None).await;
+    }
+}
+
+/// Removes engine frames older than `FRAMES_KEPT`, `FRAMES_AT_ONCE` at most.
+async fn prune_frames(chats: &Chats) {
+    let before = gathr::ids::now_us() - FRAMES_KEPT.as_micros() as i64;
+    let pruned = chats
+        .writer
+        .call(move |conn| gathr::store::prune_raw(conn, before, FRAMES_AT_ONCE));
+    let event = Event::point("gathr.cleanup.frames");
+    match pruned.await {
+        Some(Ok(0)) | None => {}
+        Some(Ok(count)) => chats.writer.record(event.ok().attr("count", count)),
+        Some(Err(e)) => chats
+            .writer
+            .record(event.error("sqlite").attr("why", e.to_string())),
     }
 }
 

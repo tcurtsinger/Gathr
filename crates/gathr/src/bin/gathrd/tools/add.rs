@@ -340,11 +340,12 @@ pub(super) async fn skill(
     replace: bool,
 ) -> Result<(String, String), String> {
     let data: PathBuf = s.data.path().to_path_buf();
-    let copied = db(s, move |c| {
-        let dir = gathr::skills::folder(c, &data)?;
-        gathr::skills::add_folder(&dir, &real, replace)
-    });
-    let (name, replaced) = copied.await?;
+    let dir = db(s, move |c| gathr::skills::folder(c, &data)).await?;
+    // Copying the folder is no work for the writer's thread.
+    let copied =
+        tokio::task::spawn_blocking(move || gathr::skills::add_folder(&dir, &real, replace));
+    let copied = copied.await.map_err(|e| e.to_string())?;
+    let (name, replaced) = copied.map_err(|e| e.to_string())?;
     let _ = s.chats.live.send(json!({ "type": "skills" }));
     let did = if replaced {
         "Changed the skill:"

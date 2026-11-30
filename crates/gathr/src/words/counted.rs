@@ -16,7 +16,6 @@ pub struct Counted {
     pub no_tool: i64,
 }
 
-// `messages` has no index on `turn_id`, so its tool rows are read in one pass, not per turn.
 const SQL: &str = r#"
 WITH tooled AS (
     SELECT DISTINCT turn_id FROM messages WHERE kind = 'tool' AND ts >= ?1

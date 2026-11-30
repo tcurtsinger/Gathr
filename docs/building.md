@@ -39,6 +39,6 @@ The facts about building, checking, releasing and diagnosing Gathr. The rules ar
   - `diag query "<sql>"`: read-only SQL, up to 1,000 rows. Use the `event_log` view: it shows `attrs` as JSON, a readable `time` and each row's `ref`.
   - `diag words --since 7d`: turns by the words that opened them, and each kind's no-tool turns.
   - `diag friction --since 30d`: the friction agents reported before their friction tool was removed, newest first.
-  - `diag turn <ref> --raw`: the turns behind a reference, with every engine frame in and out of each, redacted.
+  - `diag turn <ref> --raw`: the turns behind a reference, with every engine frame in and out of each, redacted. Frames are kept 30 days: an older turn shows none.
   - `diag bundle`: health, a day's failures, recent events and engine frames (no bodies) in one file under `<data>/bundles`.
   - `diag health` also shows each account's sign-in state, the messages held on the chats' account, and each chat that works or needs the person.

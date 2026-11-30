@@ -116,20 +116,29 @@ pub enum Access {
     SignIn(Arc<SignIn>),
 }
 
-/// The tool's sign-in, or its key unsealed, or nothing. `writer` is where a renewed sign-in is saved.
-pub fn access(conn: &Connection, id: &str, writer: &Writer) -> Result<Access, Error> {
-    type Sealed = Option<Vec<u8>>;
-    let sealed: Option<(Sealed, Sealed)> = conn
+/// A tool's key and sign-in, as its row keeps them sealed.
+pub type Sealed = (Option<Vec<u8>>, Option<Vec<u8>>);
+
+/// The tool's key and sign-in, sealed, for `access`.
+pub fn sealed(conn: &Connection, id: &str) -> Result<Sealed, Error> {
+    let sealed = conn
         .query_row("SELECT key, sign_in FROM tools WHERE id = ?1", [id], |r| {
             Ok((r.get(0)?, r.get(1)?))
         })
         .optional()?;
-    match sealed {
-        None => Err(Error::Refused(format!("There's no tool {id}"))),
-        Some((_, Some(sign_in))) => tool_sign_in::kept(id, writer, &sign_in).map(Access::SignIn),
-        Some((Some(key), None)) => seal::unseal(id, &key).map(Access::Key),
-        Some((None, None)) => Ok(Access::Open),
-    }
+    sealed.ok_or_else(|| Error::Refused(format!("There's no tool {id}")))
+}
+
+/// The tool's sign-in, or its key unsealed, or nothing, from what `sealed` read. Unsealing may start a program:
+/// never on the writer's thread. `writer` is where a renewed sign-in is saved.
+pub async fn access(id: &str, sealed: Sealed, writer: &Writer) -> Result<Access, Error> {
+    let (id, writer) = (id.to_string(), writer.clone());
+    let unsealed = tokio::task::spawn_blocking(move || match sealed {
+        (_, Some(sign_in)) => tool_sign_in::kept(&id, &writer, &sign_in).map(Access::SignIn),
+        (Some(key), None) => seal::unseal(&id, &key).map(Access::Key),
+        (None, None) => Ok(Access::Open),
+    });
+    unsealed.await.map_err(|e| Error::Other(e.to_string()))?
 }
 
 /// Saves a tool that answered, its key sealed.
@@ -189,9 +198,17 @@ pub fn set_client_id(conn: &Connection, id: &str, client_id: Option<&str>) -> Re
     Ok(())
 }
 
-pub fn set_key(conn: &Connection, id: &str, key: &str) -> Result<(), Error> {
+/// `key` sealed for the tool `id`, for `set_key`. Sealing may start a program: never on the writer's thread.
+pub async fn seal_key(id: &str, key: &str) -> Result<Vec<u8>, Error> {
+    let (id, key) = (id.to_string(), key.to_string());
+    tokio::task::spawn_blocking(move || seal::seal(&id, &key))
+        .await
+        .map_err(|e| Error::Other(e.to_string()))?
+}
+
+/// Keeps a new key, sealed by `seal_key`.
+pub fn set_key(conn: &Connection, id: &str, sealed: &[u8]) -> Result<(), Error> {
     get(conn, id)?;
-    let sealed = seal::seal(id, key)?;
     conn.execute(
         "UPDATE tools SET key = ?2 WHERE id = ?1",
         params![id, sealed],

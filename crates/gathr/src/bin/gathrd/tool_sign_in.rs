@@ -87,17 +87,21 @@ async fn start(
     });
     let (link, called) = match &asked.tool {
         Some(id) => {
-            let (id, writer) = (id.clone(), s.writer.clone());
+            let find = id.clone();
             let read = s.writer.call(move |conn| {
-                let tool = web_tools::get(conn, &id)?;
-                let secret = match web_tools::access(conn, &id, &writer) {
-                    Ok(web_tools::Access::SignIn(sign_in)) => sign_in.client_secret(),
-                    _ => None,
-                };
-                Ok::<_, gathr::Error>((tool, secret))
+                let tool = web_tools::get(conn, &find)?;
+                Ok::<_, gathr::Error>((tool, web_tools::sealed(conn, &find)))
             });
             match read.await {
-                Some(Ok((tool, secret))) => {
+                Some(Ok((tool, sealed))) => {
+                    let access = match sealed {
+                        Ok(sealed) => web_tools::access(id, sealed, &s.writer).await,
+                        Err(e) => Err(e),
+                    };
+                    let secret = match access {
+                        Ok(web_tools::Access::SignIn(sign_in)) => sign_in.client_secret(),
+                        _ => None,
+                    };
                     if client.is_none() {
                         client = tool.client_id.map(|id| tool_sign_in::Client { id, secret });
                     }
