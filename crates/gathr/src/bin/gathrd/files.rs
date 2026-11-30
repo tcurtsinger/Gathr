@@ -110,13 +110,7 @@ async fn picture(
     Path(chat): Path<String>,
     Query(q): Query<Shown>,
 ) -> Result<Response, Fail> {
-    known(&s, &t, &chat).await?;
-    let (id, data) = (chat.clone(), s.data.path().to_path_buf());
-    let Json(roots) = db(&s, &t, "Picture failed", move |conn| {
-        Ok(json!(files::roots(conn, &data, &id)?))
-    })
-    .await?;
-    let roots: Vec<std::path::PathBuf> = serde_json::from_value(roots).unwrap_or_default();
+    let roots = shown_from(&s, &t, &chat, "Picture failed").await?;
     let read = tokio::task::spawn_blocking(move || {
         let (path, kind) = files::picture(&roots, &q.path)?;
         Some((std::fs::read(path).ok()?, kind))
@@ -165,6 +159,25 @@ pub async fn tree_of(
     })
 }
 
+/// The folders a file of the chat is shown from, by its full path: the chat's tree, and anywhere in its project's
+/// folders (`files::roots`). So a file an agent links from its own folder, outside its folder for this chat, opens,
+/// text as a picture does.
+pub async fn shown_from(
+    s: &State,
+    t: &Trace,
+    chat: &str,
+    error: &'static str,
+) -> Result<Vec<std::path::PathBuf>, Fail> {
+    let mut roots = tree_of(s, t, chat, error).await?.roots();
+    let (id, data) = (chat.to_string(), s.data.path().to_path_buf());
+    let Json(more) = db(s, t, error, move |conn| {
+        Ok(json!(files::roots(conn, &data, &id)?))
+    })
+    .await?;
+    roots.extend(serde_json::from_value::<Vec<std::path::PathBuf>>(more).unwrap_or_default());
+    Ok(roots)
+}
+
 #[derive(Deserialize)]
 struct Folder {
     path: Option<String>,
@@ -202,8 +215,8 @@ async fn text(
     Path(chat): Path<String>,
     Query(q): Query<Shown>,
 ) -> Result<Response, Fail> {
-    let tree = tree_of(&s, &t, &chat, "File failed").await?;
-    let read = tokio::task::spawn_blocking(move || files::text(&tree.roots(), &q.path)).await;
+    let roots = shown_from(&s, &t, &chat, "File failed").await?;
+    let read = tokio::task::spawn_blocking(move || files::text(&roots, &q.path)).await;
     let (status, why) = match read {
         Ok(Ok(words)) => return Ok((safe("text/plain; charset=utf-8"), words).into_response()),
         Ok(Err(files::Unshown::Gone)) | Err(_) => (

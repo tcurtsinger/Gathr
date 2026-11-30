@@ -182,12 +182,11 @@ export function RoomView(props: Props) {
       ),
     [],
   );
-  // A file the chat names opens in its panel, which opens for it.
+  // A file the chat names opens in its panel, which opens for it once the file's tab is there: a panel opened with
+  // no tab shuts again at once.
   const openFile = useCallback(
-    (path: string, agent?: string) => {
-      latest.current.onSidebar(true);
-      attempt(() => openTab(id, path, agent));
-    },
+    (path: string, agent?: string) =>
+      attempt(() => openTab(id, path, agent).then(() => latest.current.onSidebar(true))),
     [id, attempt],
   );
   const thisChat: PauseScope = { scope: 'chat', target: chat.id };
