@@ -348,6 +348,37 @@ pub fn mentions<'a>(team: &'a [Member], text: &str) -> Vec<(usize, usize, &'a Me
     found
 }
 
+/// The members whose line `text` quotes as `> Name: their words`, ignoring case and emphasis (`> **Bo:**`),
+/// in the order first quoted.
+pub fn quoted<'a>(team: &'a [Member], text: &str) -> Vec<&'a Member> {
+    let lowered = |s: &str| {
+        s.chars()
+            .flat_map(char::to_lowercase)
+            .collect::<Vec<char>>()
+    };
+    let mut found: Vec<&Member> = Vec::new();
+    for line in text.lines() {
+        let Some(rest) = line.trim_start().strip_prefix('>') else {
+            continue;
+        };
+        let rest =
+            lowered(rest.trim_start_matches(|c: char| {
+                c == '>' || c == '*' || c == '_' || c.is_whitespace()
+            }));
+        let quotes = team.iter().find(|m| {
+            let name = lowered(&m.name);
+            let mut after = rest.get(name.len()..).unwrap_or_default().iter();
+            !name.is_empty()
+                && rest.starts_with(&name)
+                && after.find(|c| !matches!(c, '*' | '_')) == Some(&':')
+        });
+        if let Some(member) = quotes.filter(|q| !found.iter().any(|m| m.agent == q.agent)) {
+            found.push(member);
+        }
+    }
+    found
+}
+
 /// The member called `name`, ignoring case, matched as the person's `@Name` is.
 pub fn named<'a>(team: &'a [Member], name: &str) -> Option<&'a Member> {
     first_named(team, &format!("@{}", name.trim().trim_start_matches('@')))
@@ -412,5 +443,34 @@ mod tests {
         let crew = team(&["Ann", "Al"]);
         assert!(named(&crew, "@Annette, @Alex and bob@ann.com").is_empty());
         assert_eq!(named(&crew, "(@ann) and @Al: done"), ["Ann", "Al"]);
+    }
+
+    #[test]
+    fn a_quoted_line_quotes_its_author() {
+        let crew = team(&["Bo", "Bobby Tables", "Made-up"]);
+        let quoted = |text: &str| -> Vec<String> {
+            quoted(&crew, text).iter().map(|m| m.name.clone()).collect()
+        };
+        for text in [
+            "> Bo: words",
+            ">Bo: words",
+            "> **Bo:** words",
+            "  > **Bo**: words",
+            "> bo: words",
+            ">> _Bo_: w",
+        ] {
+            assert_eq!(quoted(text), ["Bo"], "{text}");
+        }
+        let text = "> bobby tables: x\nNo.\n> Made-up: y\n> Bo: z\n> Bobby Tables: again";
+        assert_eq!(quoted(text), ["Bobby Tables", "Made-up", "Bo"]);
+        for text in [
+            "> Bobby: x",
+            "> Someone else: x",
+            "> a line with no name",
+            "Bo: words",
+            "> Bo said: x",
+        ] {
+            assert!(quoted(text).is_empty(), "{text}");
+        }
     }
 }

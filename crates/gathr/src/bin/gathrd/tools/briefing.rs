@@ -239,7 +239,7 @@ fn skills(dir: &std::path::Path, listed: &[(String, String)]) -> String {
 
 /// How a room chat works, for an agent with teammates there.
 const ROOM_TEAM: &str = "How this room works:
-- You get a turn when the person writes to you, or when a teammate names you with @Name. Write @Name to wake \
+- You get a turn when the person writes to you, or when a teammate names you with @Name or quotes you. Write @Name to wake \
 a teammate: they get your words when your turn ends. Name only who needs to act.
 - When your words answer a teammate's message and not the person, start them with REPLY on a line of its own. \
 Never start your answer to the person with REPLY.";
@@ -274,7 +274,7 @@ in your steps. So @Name, REPLY and anything a teammate must read go in your last
 AGREE: your thumbs-up goes on that message and nothing is posted. Never write a message to say that you agree. \
 If you disagree or have something to add, say it in words.
 - When you answer a point someone made, quote that line first as a markdown blockquote with their name \
-(> Name: their words), then answer under it. Quote only the line you answer, never a whole message.
+(> Name: their words), then answer under it: the one you quote is woken to read it. Quote only the line you answer, never a whole message.
 - A thumbs-up wakes nobody. When a teammate is waiting on your answer or your result, write it to them with @Name.
 - Keep your line on the board current with set_board_line: what you work on, and its state.
 - You only work during a turn: when it ends you stop until someone wakes you. So never end on what you will do \

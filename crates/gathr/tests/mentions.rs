@@ -2,7 +2,8 @@
 //! on Claude Code's replay stand-in whose words are made up for each test: once, with the sender's
 //! words, in the thread of the message that named it; into the member's running turn, or joined to
 //! its queued one; counted as a hand-off, with the pause at the limit; naming nobody, itself or a
-//! stranger wakes nobody; and a wake that fails is found from its reference.
+//! stranger wakes nobody; quoting a member's line wakes it too; and a wake that fails is found from its
+//! reference.
 
 mod common;
 
@@ -221,6 +222,34 @@ fn a_mention_counts_as_a_hand_off_and_past_the_limit_pauses_the_chat_and_wakes_n
         ok && found.contains("gathr.handoff.limit") && found.contains("gathr.message.mention"),
         "{trace}"
     );
+}
+
+/// Quoting a member's line wakes that member as `@Name` does, once, counted as a hand-off.
+#[test]
+fn quoting_a_members_line_wakes_that_member() {
+    let data = TempDir::new();
+    // Written into JSON inside the recording's JSON, so its line break is escaped twice.
+    let room = room(
+        &data.0,
+        "> Ann: the map is done\\\\nNo, because the north edge is missing.",
+        2,
+        false,
+    );
+    let chat = room.chat.clone();
+    room.say_in(&chat, &room.lead, "Plan the walk");
+    room.mentions_once(1);
+    let history = room.quiet();
+
+    let woken = room.mentions();
+    assert_eq!(woken.len(), 1, "{woken:?}");
+    assert_eq!(
+        (&woken[0]["from"], &woken[0]["to"]),
+        (&json!(room.lead), &json!(room.ann)),
+        "{woken:?}"
+    );
+    assert_eq!(room.turns_of(&room.ann).len(), 1, "{history}");
+    let handed = rows(&data.0, "SELECT count(*) AS n FROM handoffs");
+    assert_eq!(handed[0]["n"], 1, "{handed:?}");
 }
 
 /// A forced failure: the hand-off can't be counted, so nobody is woken, and the reference the
