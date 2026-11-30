@@ -24,7 +24,7 @@ type Page = {
 };
 
 /** One tick of the watch's timer. */
-export function frameWatch(page: Page): () => void {
+function frameWatch(page: Page): () => void {
   let asked: number | undefined;
   let since = 0;
   let ticked = page.now();

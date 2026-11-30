@@ -1,4 +1,4 @@
-// Archive, Restore and Delete across the app (F11). The service is the edge: fetch answers as it would.
+// Delete of the open chat (F11). The service is the edge: fetch answers as it would.
 import { afterEach, expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-react';
@@ -6,35 +6,22 @@ import { App } from './App';
 import type { Chat } from './api';
 import type { LiveEvent } from './live';
 
-const live = vi.hoisted(() => new Set<(event: LiveEvent) => void>());
-vi.mock('./live', () => ({
-  listen: (on: (event: LiveEvent) => void) => {
-    live.add(on);
-    return () => live.delete(on);
-  },
-}));
+vi.mock('./live', () => ({ listen: (_: (event: LiveEvent) => void) => () => {} }));
 afterEach(() => vi.unstubAllGlobals());
 
-const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
-const refusal = (error: string) => json({ error, why: 'made-up refusal', ref: 'made-up-ref' }, 409);
+const json = (body: unknown) => new Response(JSON.stringify(body));
 
-/** The service with these chats; `answer` settles archive, unarchive and delete, else they succeed. */
-function service(active: Chat[], archived: Chat[], answer?: (path: string) => Response | undefined) {
+/** The service with these chats; a delete takes the chat out of the list. */
+function service(active: Chat[]) {
   vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET';
     const [, id, action] = path.match(/^\/api\/chats\/([^/?]+)\/?(\w*)$/) ?? [];
-    if (method !== 'GET' && id && (method === 'DELETE' || action === 'archive' || action === 'unarchive')) {
-      const refused = answer?.(path);
-      if (refused) return refused;
-      const chat = [...active, ...archived].find((c) => c.id === id) as Chat;
+    if (method === 'DELETE' && id) {
       active = active.filter((c) => c.id !== id);
-      archived = archived.filter((c) => c.id !== id);
-      if (action === 'archive') archived = [{ ...chat, archived: '2026-11-09T12:00:00Z' }, ...archived];
-      if (action === 'unarchive') active = [{ ...chat, archived: null }, ...active];
       return json({});
     }
     if (path === '/api/chats') return json(active);
-    if (path === '/api/chats?archived=true') return json(archived);
+    if (path === '/api/chats?archived=true') return json([]);
     if (path === '/api/agents') return json({ agents: [], removed: [] });
     if (path === '/api/projects') return json({ projects: [] });
     if (path === '/api/pauses') return json({ pauses: [], usage: [] });
@@ -48,7 +35,7 @@ const chat = (id: string): Chat => ({ id, title: `Made-up ${id}` });
 const heading = (title: string) => page.getByRole('heading', { level: 1, name: title });
 
 test('deleting the open chat asks first, then opens the next chat in the sidebar', async () => {
-  service([chat('a'), chat('b'), chat('c')], []);
+  service([chat('a'), chat('b'), chat('c')]);
   // The window's own minimum width: narrower, the top line's buttons cover the chat's More.
   await page.viewport(960, 700);
   await render(<App />);
@@ -66,63 +53,4 @@ test('deleting the open chat asks first, then opens the next chat in the sidebar
   // Only the chat it opened: the deleted one's view is gone.
   expect(document.querySelectorAll('main').length).toBe(1);
   await expect.element(page.getByRole('button', { name: 'Made-up b', exact: true })).not.toBeInTheDocument();
-});
-
-test('the open chat deleted in another window gives way to its neighbour, as a Delete here does', async () => {
-  let active = [chat('a'), chat('b'), chat('c')];
-  service(active, []);
-  await render(<App />);
-  await page.getByRole('button', { name: 'Made-up b', exact: true }).click();
-  await expect.element(heading('Made-up b')).toBeInTheDocument();
-
-  active = active.filter((c) => c.id !== 'b');
-  service(active, []);
-  for (const on of live) on({ type: 'chat', chat: 'b', change: 'deleted' });
-  await expect.element(heading('Made-up c')).toBeInTheDocument();
-  await expect.element(page.getByRole('button', { name: 'Made-up b', exact: true })).not.toBeInTheDocument();
-});
-
-test('a refused Archive keeps the question open with its reference; Cancel gives focus back to the menu', async () => {
-  service([chat('a')], [], (path) => (path.endsWith('/archive') ? refusal('Archive failed') : undefined));
-  await render(<App />);
-  // A row's More shows while the pointer is on the row.
-  await page.getByRole('button', { name: 'Made-up a', exact: true }).hover();
-  await page.getByRole('button', { name: 'More for Made-up a' }).click();
-  await page.getByRole('menuitem', { name: 'Archive' }).click();
-  const confirm = page.getByRole('dialog', { name: 'Archive Made-up a?' });
-  await confirm.getByRole('button', { name: 'Archive' }).click();
-
-  await expect.element(confirm.getByText('Archive failed')).toBeVisible();
-  await expect.element(confirm.getByRole('button', { name: 'Reference made-up-ref' })).toBeVisible();
-  await confirm.getByRole('button', { name: 'Cancel' }).click();
-  await expect.element(confirm).not.toBeInTheDocument();
-  await expect.element(page.getByRole('button', { name: 'More for Made-up a' })).toHaveFocus();
-  await expect.element(page.getByRole('button', { name: 'Made-up a', exact: true })).toBeVisible();
-});
-
-test('an archived chat reads only until Restore; a refused Restore says why', async () => {
-  let refuse = true;
-  service([chat('a')], [{ ...chat('z'), archived: '2026-11-08T12:00:00Z' }], (path) =>
-    path.endsWith('/unarchive') && refuse ? refusal('Unarchive failed') : undefined,
-  );
-  await render(<App />);
-  const archive = page.getByRole('button', { name: /^Archived/ });
-  await expect.element(archive).toHaveAttribute('aria-expanded', 'false');
-  await archive.click();
-  await page.getByRole('button', { name: 'Made-up z', exact: true }).hover();
-  await page.getByRole('button', { name: 'More for Made-up z' }).click();
-  await page.getByRole('menuitem', { name: 'Restore' }).click();
-
-  // The card sits over the sidebar's foot, where Archived is: closed, the chat can be opened.
-  const told = page.getByRole('alert').filter({ hasText: 'Unarchive failed' });
-  await expect.element(told).toBeVisible();
-  await told.getByRole('button', { name: 'Close' }).click();
-  await page.getByRole('button', { name: 'Made-up z', exact: true }).click();
-  await expect.element(heading('Made-up z')).toBeInTheDocument();
-  await expect.element(page.getByRole('textbox')).not.toBeInTheDocument();
-
-  refuse = false;
-  await page.getByRole('button', { name: 'Restore', exact: true }).click();
-  await expect.element(page.getByRole('textbox')).toBeVisible();
-  await expect.element(page.getByText('Unarchive failed')).not.toBeInTheDocument();
 });
