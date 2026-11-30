@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import type { Failure } from '../api';
 import { useCard } from '../components/Corner';
+import { useDraft } from '../drafts';
 
 interface Props {
   onBack: () => void;
@@ -12,16 +13,18 @@ interface Props {
 
 /** New skill: its name, what it's for, and its instructions, written as its folder and SKILL.md. */
 export function NewSkill({ onBack, onSave }: Props) {
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
-  const [text, setText] = useState('');
+  const [{ name, description, text }, change, forget] = useDraft('new-skill', () => ({
+    name: '',
+    description: '',
+    text: '',
+  }));
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
   useCard(failure);
   const save = () => {
     setBusy(true);
     setFailure(null);
-    onSave({ name: name.trim(), description: description.trim(), text }).catch((f: Failure) => {
+    onSave({ name: name.trim(), description: description.trim(), text }).then(forget, (f: Failure) => {
       setBusy(false);
       setFailure(f);
     });
@@ -43,21 +46,29 @@ export function NewSkill({ onBack, onSave }: Props) {
         Name
         <input
           value={name}
-          onChange={(e) => setName(e.target.value)}
+          onChange={(e) => change({ name: e.target.value })}
           spellCheck={false}
           placeholder="waiver-claims"
         />
       </label>
       <label className="agent-field">
         Description
-        <input value={description} onChange={(e) => setDescription(e.target.value)} />
+        <input value={description} onChange={(e) => change({ description: e.target.value })} />
       </label>
       <label className="agent-field">
         Instructions
-        <textarea value={text} onChange={(e) => setText(e.target.value)} rows={14} />
+        <textarea value={text} onChange={(e) => change({ text: e.target.value })} rows={14} />
       </label>
       <footer className="agent-actions">
-        <Button type="button" size="sm" variant="outline" onClick={onBack}>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            forget();
+            onBack();
+          }}
+        >
           Cancel
         </Button>
         <Button type="submit" size="sm" disabled={busy || !name.trim() || !description.trim()}>

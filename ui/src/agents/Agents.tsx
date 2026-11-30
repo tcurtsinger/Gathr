@@ -6,6 +6,7 @@ import { useCard, useLoads } from '../components/Corner';
 import { Face } from '../components/Face';
 import { WORD } from '../components/marks';
 import { StateMark } from '../components/StateMark';
+import { dropDrafts } from '../drafts';
 import { listen } from '../live';
 import { useNewestWins } from '../newest';
 import type { AgentsAt, ProposingAgent } from '../room/Proposal';
@@ -58,9 +59,10 @@ export function Agents({ at, onAssistant }: Props) {
   // Nothing picked: the assistant's page, else the first agent's. The list is the sidebar, never a page of its own.
   const current = open ?? assistant ?? agents?.[0]?.id ?? null;
   const agent = agents?.find((a) => a.id === current);
-  // An agent deleted elsewhere while its page is open: back to the first.
+  // An agent deleted elsewhere while its page is open: back to the first. A deleted agent's draft goes.
   useEffect(() => {
     if (open && open !== NEW && agents && !agents.some((a) => a.id === open)) setOpen(null);
+    if (agents) dropDrafts('agent:', agents);
   }, [open, agents]);
   const show = (id: string | null) => {
     setOpen(id);

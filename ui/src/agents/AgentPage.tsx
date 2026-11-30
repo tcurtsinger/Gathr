@@ -7,6 +7,7 @@ import { useCard } from '../components/Corner';
 import { Dropdown } from '../components/Dropdown';
 import { shuffled } from '../components/pictures';
 import { DeleteConfirm } from '../DeleteConfirm';
+import { useDraft } from '../drafts';
 import { report, timeToPaint } from '../report';
 import type { ProposingAgent } from '../room/Proposal';
 import { engineName } from '../settings/Accounts';
@@ -57,10 +58,6 @@ const modes: [Approvals, string, string][] = [
  */
 export function AgentPage(props: Props) {
   const { agent, accounts, assistant, saved, proposal, onBack, onAssistant, onSaved, onDeleted } = props;
-  // Only the fields edited here, over the agent as saved, so a save from elsewhere shows in
-  // every field not edited here and Save never writes an untouched field back.
-  const [edits, setEdits] = useState<Partial<Fields>>({});
-  const edit = (fields: Partial<Fields>) => setEdits((e) => ({ ...e, ...fields }));
   // A new agent starts with three choices picked as Shuffle picks them, saved with it: its picture shows before it is.
   // A proposed one starts as proposed, with the face its card showed.
   const [blank] = useState<Fields>(() => ({
@@ -72,6 +69,12 @@ export function AgentPage(props: Props) {
     ...shuffled(),
     ...proposal?.agent,
   }));
+  // Only the fields edited here, over the agent as saved, so a save from elsewhere shows in
+  // every field not edited here and Save never writes an untouched field back.
+  const [edits, edit, forget] = useDraft<Partial<Fields>>(
+    agent ? `agent:${agent.id}` : `add-agent:${proposal?.message ?? ''}`,
+    () => (agent ? {} : blank),
+  );
   const { name, description, account, model, effort, approvals, shape, eyes, colour }: Fields = {
     ...(agent ?? blank),
     ...edits,
@@ -97,8 +100,8 @@ export function AgentPage(props: Props) {
     const loaded = models.list;
     // With no exact model listed, none is chosen and Save stays off: never the engine's default.
     const first = loaded && firstChoice(loaded);
-    if (model === undefined && first) setEdits((e) => ({ ...e, model: first }));
-  }, [model, models.list]);
+    if (model === undefined && first) edit({ model: first });
+  }, [model, models.list, edit]);
 
   // A picture field goes with the save only when it changed, so Save never writes an untouched one back.
   const face = {
@@ -136,8 +139,8 @@ export function AgentPage(props: Props) {
   const pickModel = (id: string) =>
     edit(effort && !efforts(list, id).includes(effort) ? { model: id, effort: null } : { model: id });
   const reset = () => {
-    if (!agent) return onBack();
-    setEdits({});
+    forget();
+    if (!agent) onBack();
   };
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -151,7 +154,7 @@ export function AgentPage(props: Props) {
     call.then(
       (done) => {
         setBusy(false);
-        setEdits({});
+        forget();
         onSaved(done);
       },
       (f: Failure) => {
