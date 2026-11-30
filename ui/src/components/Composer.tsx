@@ -146,7 +146,8 @@ export function Composer(props: Props) {
   const moved = (e: SyntheticEvent<HTMLTextAreaElement>) =>
     setRead({ text: e.currentTarget.value, caret: e.currentTarget.selectionStart });
   const keyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.nativeEvent.isComposing) return;
+    // WebKit fires the Enter that confirms a conversion after it ends, with only keyCode 229 to say so.
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
     if (open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
       e.preventDefault();
       const n = matches.length;

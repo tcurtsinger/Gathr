@@ -394,6 +394,7 @@ function Preview() {
             approvals={state.approvals}
             turns={state.turns}
             people={everyone}
+            onGo={() => undefined}
           />
           <PanelShortcuts chat="preview" open={sidebar} onOpen={() => setSidebar(true)} />
           <WorkspaceToggle open={sidebar} onToggle={toggleSidebar} />

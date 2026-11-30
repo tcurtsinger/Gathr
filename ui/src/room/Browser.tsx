@@ -301,7 +301,8 @@ function Screen({
     else say(out);
   };
   const key = (event: string, e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.nativeEvent.isComposing || stopped) return;
+    // WebKit fires the Enter that confirms a conversion after it ends, with only keyCode 229 to say so.
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 || stopped) return;
     // Copy and paste stay the window's own, so the copy and paste events below run.
     const command = e.ctrlKey || e.metaKey;
     if (command && ['c', 'v'].includes(e.key.toLowerCase())) return;
