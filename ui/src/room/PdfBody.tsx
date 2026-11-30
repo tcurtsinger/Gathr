@@ -1,6 +1,7 @@
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist';
 import { useEffect, useRef, useState } from 'react';
 import { api, Failure, type Unshown } from '../api';
+import { zoom } from '../zoom';
 import './documents.css';
 
 interface Props {
@@ -91,7 +92,7 @@ function Page({ pdf, n, width, ratio }: { pdf: PDFDocumentProxy; n: number; widt
         if (!live) return;
         const base = p.getViewport({ scale: 1 });
         setOwn(base.height / base.width);
-        const view = p.getViewport({ scale: (width / base.width) * (window.devicePixelRatio || 1) });
+        const view = p.getViewport({ scale: (width / base.width) * (window.devicePixelRatio || 1) * zoom() });
         drawn.width = Math.floor(view.width);
         drawn.height = Math.floor(view.height);
         task = p.render({ canvas: drawn, viewport: view });

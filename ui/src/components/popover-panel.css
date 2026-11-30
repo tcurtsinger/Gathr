@@ -2,7 +2,7 @@
 .popover-panel {
   z-index: 40;
   width: 360px;
-  max-width: calc(100vw - 32px);
+  max-width: calc(var(--vw) - 32px);
   max-height: min(560px, var(--radix-popover-content-available-height));
   overflow: auto;
   padding: 8px;

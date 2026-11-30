@@ -7,7 +7,7 @@
   display: block;
   width: 100%;
   min-height: 44px;
-  max-height: 33dvh;
+  max-height: calc(var(--vh) * 0.33);
   field-sizing: content;
   padding: 6px 12px;
   resize: none;
@@ -24,7 +24,7 @@
 /* Each agent on two lines, its name then its whole description on up to two more; never wider than the box. */
 .mention-list {
   width: min(400px, 100%);
-  max-height: min(19rem, 45dvh);
+  max-height: min(19rem, calc(var(--vh) * 0.45));
   overflow-y: auto;
   box-shadow: 0 8px 24px #00000033;
 }

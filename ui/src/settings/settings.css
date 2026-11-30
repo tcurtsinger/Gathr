@@ -9,8 +9,8 @@
   --current: color-mix(in oklab, var(--foreground) 8%, transparent);
 }
 .settings-panel {
-  width: min(1024px, calc(100vw - 64px));
-  height: min(760px, calc(100dvh - 96px));
+  width: min(1024px, calc(var(--vw) - 64px));
+  height: min(760px, calc(var(--vh) - 96px));
   border: 0;
   box-shadow:
     0 0 0 1px var(--border),
