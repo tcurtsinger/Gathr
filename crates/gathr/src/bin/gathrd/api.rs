@@ -61,7 +61,6 @@ pub fn router(state: Arc<State>) -> Router {
         .merge(crate::routes::routes())
         .merge(crate::likes::routes())
         .merge(crate::background::routes())
-        .merge(crate::reads::routes())
         .merge(crate::board::routes())
         .merge(crate::questions::routes())
         .merge(crate::files::routes())

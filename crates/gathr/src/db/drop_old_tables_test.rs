@@ -15,7 +15,6 @@ const KEPT: &[(&str, &str)] = &[
         "rowid, id, chat_id, turn_id, ts, role, kind, body, to_agent, copy_of, picks, reply_to",
     ),
     ("background", "rowid, id, turn_id, description, started_ts"),
-    ("reads", "chat_id, topic, seen_ts, folded"),
     (
         "projects",
         "rowid, id, name, name_key, folder, created_ts, folder_name",
@@ -91,7 +90,6 @@ fn the_old_tables_go_and_every_kept_row_stays() {
              ('m3', 'd', NULL, 4, 'user', 'text', 'Another road', NULL, NULL, NULL);
          DELETE FROM messages WHERE id = 'gone';
          INSERT INTO reactions VALUES ('m2', 'ann', 'c', 7);
-         INSERT INTO reads VALUES ('c', '', 3, NULL), ('c', 't:7', 3, 1);
          INSERT INTO agent_context (chat_id, agent_id, used, updated_ts, told) VALUES ('c', 'mira', 9, 8, 1);
          INSERT INTO questions (chat_id, agent, question, choices, asked_ts) VALUES
              ('c', 'mira', 'Which name?', '[{\"label\":\"Ridge\"}]', 9);

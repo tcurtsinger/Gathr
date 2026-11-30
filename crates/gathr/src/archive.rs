@@ -115,7 +115,6 @@ pub fn delete(conn: &mut Connection, chat: &str, trace: &str) -> Result<(), Erro
         "DELETE FROM handoffs WHERE chat_id = ?1".into(),
         "DELETE FROM agent_context WHERE chat_id = ?1".into(),
         "DELETE FROM reactions WHERE chat_id = ?1".into(),
-        "DELETE FROM reads WHERE chat_id = ?1".into(),
         "DELETE FROM board_lines WHERE chat_id = ?1".into(),
         "DELETE FROM questions WHERE chat_id = ?1".into(),
         "DELETE FROM schedule_runs WHERE chat_id = ?1".into(),

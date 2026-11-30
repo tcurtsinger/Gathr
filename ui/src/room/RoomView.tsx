@@ -13,7 +13,6 @@ import {
   type Pauses,
   type PickedName,
   type Project,
-  type ReplyTarget,
   type Settings,
 } from '../api';
 import { AgentPick } from '../components/AgentPick';
@@ -50,7 +49,6 @@ export interface Unsent {
   text: string;
   agent?: string;
   picks?: PickedName[];
-  reply?: ReplyTarget;
   files?: readonly File[];
   failure: Failure;
 }
@@ -155,7 +153,7 @@ export function RoomView(props: Props) {
       return props.onStart(text, agent, named, files);
     }
     const first = state.messages.length === 0;
-    api.send(chat.id, text, agent, named, undefined, files).then(
+    api.send(chat.id, text, agent, named, files).then(
       () => {
         if (again) onUnsent((list) => list.filter((f) => f.id !== again.id));
         if (first) props.onNamed();

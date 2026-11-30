@@ -93,12 +93,6 @@ export interface Background {
   output: boolean;
 }
 
-/** What a reply in a thread answers (0076): a message, or a task. */
-export interface ReplyTarget {
-  reply_to?: string;
-  reply_task?: number;
-}
-
 /** A name picked from the "@" list in the text: where its `@Name` starts and how long it is, in UTF-16 units. */
 export interface PickedName {
   at: number;
@@ -761,7 +755,6 @@ export const api = {
     text: string,
     agent?: string,
     picks?: PickedName[],
-    reply?: ReplyTarget,
     files: readonly File[] = [],
   ) => {
     const saved = await upload(chat, files);
@@ -770,7 +763,6 @@ export const api = {
       agent,
       picks: picks?.length ? picks : undefined,
       files: saved.length ? saved : undefined,
-      ...reply,
     });
   },
   /** Compacts the agent's conversation in the chat, once its turn and background commands are done. */
