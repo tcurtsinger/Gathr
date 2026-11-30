@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { Button } from '@/components/ui/button';
 import { api, type Failure } from '../api';
 import { Confirm, danger } from '../components/Confirm';
-import { useCard } from '../components/Corner';
+import { useCard, useLoads } from '../components/Corner';
 import { Face, KnownFaces } from '../components/Face';
 import { ScheduledMark } from '../components/ScheduledMark';
 import { Switch } from '../components/Switch';
@@ -35,7 +35,8 @@ export function Scheduled({ at, onAt, onChat }: Props) {
   const [list, setList] = useState<Schedule[]>();
   const [failure, setFailure] = useState<Failure | null>(null);
   useCard(failure);
-  const load = useCallback(() => api.schedules().then(setList, setFailure), []);
+  const loaded = useLoads(setFailure);
+  const load = useCallback(() => loaded('schedules', api.schedules(), setList), [loaded]);
   useEffect(() => {
     load();
     return listen((e) => {

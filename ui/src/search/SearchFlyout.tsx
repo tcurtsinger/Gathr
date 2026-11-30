@@ -11,7 +11,7 @@ interface Props {
   name: (agent: string | null) => string;
   /** Opens the hit's chat, at the message for a message hit; `at` is when the person picked it. */
   onOpen: (hit: ChatHit | MessageHit, at: number) => void;
-  /** Ctrl K: opens the sidebar too, if it was closed. */
+  /** Ctrl K, from any screen: brings Home, and opens the sidebar too if it was closed. */
   onShortcut?: () => void;
 }
 

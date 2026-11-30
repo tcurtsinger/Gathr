@@ -53,6 +53,8 @@ function Reference({ reference }: { reference: string }) {
 
 function Turns({ chat: open, turn }: Omit<Props, 'reference'>) {
   const [chats, setChats] = useState<Chat[]>([]);
+  // Archived chats, for the one Settings opened over: the Chat field names it too.
+  const [archived, setArchived] = useState<Chat[]>([]);
   // The chat Settings opened over, or another picked here.
   const [chat, setChat] = useState(open);
   const [agents, setAgents] = useState<Named[]>([]);
@@ -68,6 +70,7 @@ function Turns({ chat: open, turn }: Omit<Props, 'reference'>) {
       setChats(c);
       setChat((now) => now ?? c[0]?.id);
     }, setFailure);
+    api.archivedChats().then(setArchived, setFailure);
     api.agents().then((a) => setAgents([...a.agents, ...a.removed]), setFailure);
   }, []);
 
@@ -119,7 +122,10 @@ function Turns({ chat: open, turn }: Omit<Props, 'reference'>) {
             setChat(c);
             setPicked(undefined);
           }}
-          choices={chats.map((c) => ({ value: c.id, label: c.title }))}
+          choices={[...chats, ...archived.filter((c) => c.id === chat)].map((c) => ({
+            value: c.id,
+            label: c.title,
+          }))}
         />
         <label htmlFor="diagnostics-filter">Show</label>
         <Dropdown

@@ -255,6 +255,11 @@
   height: 14px;
   animation: rail-spin 0.9s linear infinite;
 }
+@media (prefers-reduced-motion: reduce) {
+  .tool-spinner {
+    animation: none;
+  }
+}
 .change-key .tool-form {
   width: 24rem;
   padding: 16px;
