@@ -38,6 +38,8 @@ pub struct Times {
     pub idle_close: Duration,
     /// A turn with no progress this long (twice that during a tool) is flagged, never stopped.
     pub stall: Duration,
+    /// How long an engine has to end a turn after the person's Stop before it's closed.
+    pub stop_wait: Duration,
 }
 
 impl Times {
@@ -52,6 +54,7 @@ impl Times {
             hold_after: ms("GATHR_HOLD_AFTER_MS", HOLD_AFTER),
             idle_close: ms("GATHR_IDLE_CLOSE_MS", IDLE_CLOSE),
             stall: ms("GATHR_STALL_AFTER_MS", Duration::from_secs(600)),
+            stop_wait: ms("GATHR_STOP_WAIT_MS", super::stopping::STOP_WAIT),
         }
     }
 }
@@ -486,20 +489,23 @@ impl Task {
         self.publish(chat, event);
     }
 
-    /// At shutdown: every engine closes the gentle way, killed only after the grace period.
-    pub(super) async fn shut_down(&mut self, why: &str) {
+    /// At shutdown: every engine closes the gentle way, killed only after `grace` (`CLOSE_GRACE`).
+    pub(super) async fn shut_down(&mut self, why: &str, grace: Duration) {
         self.close(why).await;
         let Some(closing) = self.closing.take() else {
             return;
         };
         let (chat, pid) = (closing.chat.clone(), closing.engine.pid);
-        let event = match closing.engine.close(CLOSE_GRACE).await {
+        let event = match closing.engine.close(grace).await {
             Closed::Exited(code) => Event::point("gathr.engine.close")
                 .ok()
                 .attr("process.exit.code", code),
             Closed::Killed => Event::point("gathr.engine.close").error("killed").attr(
                 "killed_because",
-                "it hadn't exited 10 s after its input closed, at shutdown",
+                format!(
+                    "it hadn't exited {} s after its input closed",
+                    grace.as_secs()
+                ),
             ),
         };
         let event = event
