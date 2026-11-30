@@ -47,9 +47,9 @@ function service(made: Made) {
       }
       made.projects = made.projects.filter((p) => p.id !== id);
       tell({ type: 'project', project: id, change: 'deleted' });
-      return json({ chats: 2, tasks: 0, projects: 1, leads: [], deleted: true, left: [] });
+      return json({ chats: 2, projects: 1, leads: [], deleted: true, left: [] });
     }
-    if (more === 'delete') return json({ chats: 2, tasks: 0, projects: 1, leads: [] });
+    if (more === 'delete') return json({ chats: 2, projects: 1, leads: [] });
     if (path === '/api/chats') return json(made.chats);
     if (path === '/api/chats?archived=true') return json([]);
     if (path === '/api/agents') return json({ agents: [], removed: [] });

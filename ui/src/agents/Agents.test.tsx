@@ -62,8 +62,8 @@ function service(agents: Agent[], models: (account: string) => Response | Promis
     if (method !== 'GET' && path !== '/api/ui/events')
       sent.push({ method, path, body: init?.body === undefined ? undefined : JSON.parse(String(init.body)) });
     if (path === '/api/agents' && method === 'GET') return answer({ agents, removed: [] });
-    // Mira leads where Ann sits, with a task open.
-    const counts = { chats: 0, tasks: 1, projects: 0, leads: ['Ann'] };
+    // Mira leads where Ann sits.
+    const counts = { chats: 0, projects: 0, leads: ['Ann'] };
     if (path.endsWith('/delete')) return answer(counts);
     if (method === 'DELETE') return answer({ ...counts, deleted: true, left: [] });
     if (path === '/api/agents') {
@@ -247,7 +247,7 @@ test('Delete asks with what the service counts, then deletes the agent', async (
   const screen = await show('Mira');
   await screen.getByRole('button', { name: 'Delete' }).click();
   const confirm = screen.getByRole('dialog', { name: 'Delete Mira?' });
-  await expect.element(confirm.getByText('1 task will be cancelled. Ann becomes lead.')).toBeVisible();
+  await expect.element(confirm.getByText('Ann becomes lead.')).toBeVisible();
   await confirm.getByRole('button', { name: 'Delete' }).click();
 
   await expect.element(confirm).not.toBeInTheDocument();
