@@ -146,9 +146,11 @@ fn needs_renewal(file: &Path) -> bool {
 /// and renews it; the rest wait until the file holds a fresh expiry, or 30 s pass. With none
 /// (the macOS Keychain, 0016), the expiry can't be seen, so every start goes one at a time:
 /// the next waits until the one ahead gets its first reply from the provider, fails, or 30 s pass.
+/// A Codex account's never holds a start: Codex renews its own tokens and guards its file itself.
 #[derive(Clone)]
 pub struct Gate {
-    file: PathBuf,
+    /// The login file; none for a Codex account.
+    file: Option<PathBuf>,
     held: Arc<tokio::sync::Mutex<()>>,
 }
 
@@ -165,17 +167,21 @@ impl Hold {
 }
 
 impl Gate {
-    pub fn new(folder: &Path) -> Gate {
+    /// The gate of the account in `folder`, run by `engine` (`claude` or `codex`).
+    pub fn new(folder: &Path, engine: &str) -> Gate {
         Gate {
-            file: credentials(folder),
+            file: (engine != "codex").then(|| credentials(folder)),
             held: Arc::default(),
         }
     }
 
     /// Waits for this start's turn.
     pub async fn pass(&self) -> Hold {
+        let Some(file) = &self.file else {
+            return Hold::default();
+        };
         let guard = self.held.clone().lock_owned().await;
-        if !self.file.exists() {
+        if !file.exists() {
             let (hold, released) = tokio::sync::oneshot::channel();
             tokio::spawn(async move {
                 let _ = tokio::time::timeout(RENEW_WAIT, released).await;
@@ -183,10 +189,10 @@ impl Gate {
             });
             return Hold(Some(hold));
         }
-        if !needs_renewal(&self.file) {
+        if !needs_renewal(file) {
             return Hold::default();
         }
-        let file = self.file.clone();
+        let file = file.clone();
         tokio::spawn(async move {
             let until = tokio::time::Instant::now() + RENEW_WAIT;
             while tokio::time::Instant::now() < until && needs_renewal(&file) {
@@ -248,7 +254,7 @@ mod tests {
         let dir = folder("gate");
         let now = crate::ids::now_us() / 1000;
         write(&dir, "a", "r", now + 60_000);
-        let gate = Gate::new(&dir);
+        let gate = Gate::new(&dir, "claude");
         gate.pass().await;
         let second = tokio::spawn({
             let gate = gate.clone();
@@ -268,7 +274,7 @@ mod tests {
 
     #[tokio::test]
     async fn with_no_login_file_each_start_waits_for_the_first_reply_ahead() {
-        let gate = Gate::new(&folder("keychain"));
+        let gate = Gate::new(&folder("keychain"), "claude");
         let next = |gate: &Gate| {
             let gate = gate.clone();
             tokio::spawn(async move { gate.pass().await })
@@ -302,11 +308,20 @@ mod tests {
     async fn a_current_login_never_waits() {
         let dir = folder("current");
         write(&dir, "a", "r", crate::ids::now_us() / 1000 + 3_600_000);
-        let gate = Gate::new(&dir);
+        let gate = Gate::new(&dir, "claude");
         for _ in 0..3 {
             tokio::time::timeout(Duration::from_millis(200), gate.pass())
                 .await
                 .expect("a start waited on a current login");
         }
+    }
+
+    #[tokio::test]
+    async fn a_codex_account_never_waits() {
+        let gate = Gate::new(&folder("codex"), "codex");
+        let _first = gate.pass().await;
+        tokio::time::timeout(Duration::from_millis(200), gate.pass())
+            .await
+            .expect("a Codex start waited on the one ahead");
     }
 }

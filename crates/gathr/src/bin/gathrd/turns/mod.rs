@@ -11,10 +11,10 @@ use gathr::agents;
 use gathr::claude::engine::{Engine, Line};
 use gathr::claude::login::{self, Login};
 use gathr::event::Event;
-use gathr::ids::{now_us, span_id, ulid};
+use gathr::ids::{now_us, ulid};
 use gathr::store;
 use serde_json::{Value, json};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::chats::{Chats, Cmd};
 
@@ -37,6 +37,7 @@ mod records;
 mod send;
 mod session;
 mod state;
+mod stopping;
 mod thinking;
 mod workspace;
 
@@ -145,6 +146,8 @@ struct Running {
     /// The person allowed a command that pushes, and it hasn't ended: its push asks no twice.
     push_allowed: bool,
     stopping: bool,
+    /// When the person's Stop was sent: an engine that hasn't ended the turn `stop_wait` later is closed.
+    stopped_at: Option<Instant>,
     /// A message of it the database refused: the turn fails with this (audit 2.2.6).
     save_failed: Option<String>,
     signed_out: bool,
@@ -230,16 +233,20 @@ struct Task {
     session: session::Session,
     /// The folder the engine runs in: a changed file's path is shown from it.
     cwd: Option<PathBuf>,
+    /// Set while a turn starts: the task reads no command until it's done (`Chats::ask_all`).
+    starting: watch::Sender<bool>,
 }
 
 pub async fn run(
     chats: Arc<Chats>,
     agent: Option<String>,
     mut commands: mpsc::UnboundedReceiver<Cmd>,
+    starting: watch::Sender<bool>,
 ) {
     let mut task = Task {
         chats,
         agent,
+        starting,
         engine: None,
         driver: Default::default(),
         pass: None,
@@ -291,16 +298,18 @@ pub async fn run(
         let hold_after = task.times.hold_after;
         let usage_at = task.usage_wait.map(tokio::time::Instant::from_std);
         let thought_at = task.thought_due_at();
+        let stop_at = task.turn.as_ref().and_then(|t| t.stopped_at);
+        let stop_at = stop_at.map(|at| tokio::time::Instant::from_std(at + task.times.stop_wait));
         tokio::select! {
             command = commands.recv() => match command {
                 Some(Cmd::Close { done }) => {
-                    task.shut_down("the service is stopping").await;
+                    task.shut_down("the service is stopping", CLOSE_GRACE).await;
                     task.queue.clear();
                     let _ = done.send(());
                     return;
                 }
                 None => {
-                    task.shut_down("the agent's task ended").await;
+                    task.shut_down("the agent's task ended", CLOSE_GRACE).await;
                     task.queue.clear();
                     return;
                 }
@@ -323,6 +332,9 @@ pub async fn run(
             }
             _ = tokio::time::sleep_until(thought_at.unwrap_or_else(tokio::time::Instant::now)), if thought_at.is_some() => {
                 task.thought_due().await;
+            }
+            _ = tokio::time::sleep_until(stop_at.unwrap_or_else(tokio::time::Instant::now)), if stop_at.is_some() => {
+                task.stop_unanswered().await;
             }
             _ = stall_look.tick(), if task.turn.is_some() => task.check_stall(),
         }
@@ -509,18 +521,30 @@ impl Task {
     /// another session's engine closes; `waiting_sign_in`; `dropped` when its task may no longer
     /// start (0010's gate); or why it couldn't. A turn that doesn't run stays first in the queue.
     async fn start(&mut self, next: &Queued) -> Result<&'static str, String> {
+        // A start can wait long (the login's renewal, a worktree's fetch): nobody asking about
+        // another chat or an approval waits on it, as this task has neither yet.
+        self.starting.send_replace(true);
+        let started = self.send_turn(next).await;
+        self.starting.send_replace(false);
+        started
+    }
+
+    async fn send_turn(&mut self, next: &Queued) -> Result<&'static str, String> {
         if let Some(why) = self.gate(&next.ids).await {
             return Ok(self.dropped(&next.ids, &why).await);
         }
         if self.closing.is_some() || self.awaiting_read() {
             return Ok(self.hold_back(next, "queued").await);
         }
-        if let Some(version) = self.copy_moved() {
+        // Never under its background commands: their end and the turn it starts would go with it.
+        // Until they end, it runs on the copy it started on.
+        if self.background == 0
+            && let Some(version) = self.copy_moved()
+        {
             let why = format!("Gathr's engine copy is now {version}");
             self.close(&why).await;
             return Ok(self.hold_back(next, "queued").await);
         }
-        // Never under its background commands: their end and the turn it starts would go with it.
         if self.model_moved && self.engine.is_some() && self.background == 0 {
             self.close("its model changed, so its compaction point no longer holds")
                 .await;
@@ -878,50 +902,6 @@ impl Task {
             self.refused = None;
         }
         self.chats.login_status(folder).await.0
-    }
-
-    /// Stops the chat's queued turns, and its running one if it's this task's: their ids.
-    async fn stop(&mut self, chat: &str) -> Vec<String> {
-        let (theirs, others): (VecDeque<Queued>, _) = std::mem::take(&mut self.queue)
-            .into_iter()
-            .partition(|q| q.ids.chat == chat);
-        self.queue = others;
-        let mut stopped = Vec::new();
-        for queued in theirs {
-            self.set_turn(&queued.ids, "stopped", None).await;
-            stopped.push(queued.ids.turn);
-        }
-        stopped.extend(self.interrupt(chat).await);
-        stopped
-    }
-
-    /// Interrupts the chat's turn if it's this task's running one: its id.
-    async fn interrupt(&mut self, chat: &str) -> Option<String> {
-        let running = self
-            .turn
-            .as_mut()
-            .filter(|t| !t.stopping && t.ids.chat == chat)?;
-        running.stopping = true;
-        let ids = running.ids.clone();
-        let end = gathr::ends::word("stopped", None);
-        // Shown at once; the turn's row and end event follow when the engine says it ended.
-        let update = json!({ "type": "turn", "turn": ids.turn, "status": "stopped",
-            "agent": ids.agent, "end": end });
-        self.publish_turn(&ids, update).await;
-        let event = Event::point("gathr.turn.stop").trace(&ids.trace);
-        self.record(event.chat(&ids.chat).ok());
-        let request = self.driver.interrupt(&format!("stop-{}", span_id()));
-        if let Some(request) = request
-            && let Err(e) = self.write(&request, Some(&ids.turn)).await
-        {
-            let event = Event::point("gathr.turn.stop")
-                .trace(&ids.trace)
-                .chat(&ids.chat)
-                .error("engine_write")
-                .attr("why", e.to_string());
-            self.record(event);
-        }
-        Some(ids.turn)
     }
 
     /// The chat's reply still streaming: the text since its last whole block, which isn't saved yet,
