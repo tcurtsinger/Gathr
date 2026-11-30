@@ -73,8 +73,8 @@ const ID: &str = "; its id is ";
 const FOR: &str = ", for terminal_read.";
 
 impl Ended {
-    /// Gathr's words to the agent its end wakes: how it ended, where it ran and its id, then its last lines. `woke`
-    /// reads the first of them back for the window.
+    /// Gathr's words to the agent its end wakes: how it ended, where it ran and its id, then its last lines, keys and
+    /// secrets hidden as `terminal_read` hides them. `woke` reads the first of them back for the window.
     pub fn words(&self) -> String {
         let info = &self.info;
         let name: String = info
@@ -91,7 +91,7 @@ impl Ended {
         };
         let last = match self.last.is_empty() {
             true => "It printed nothing.".to_string(),
-            false => format!("Its last lines:\n{}", self.last),
+            false => format!("Its last lines:\n{}", crate::redact::redact(&self.last)),
         };
         let folder = info.folder.display();
         format!(
@@ -125,8 +125,8 @@ struct Term {
     /// `printed` as its latest run began: what that run printed comes after.
     began: u64,
     size: (u16, u16),
-    /// While it runs.
-    writer: Option<Box<dyn Write + Send>>,
+    /// While it runs: what is typed, in order, to its own thread, as a write blocks while the program doesn't read.
+    writer: Option<std::sync::mpsc::Sender<Vec<u8>>>,
     master: Option<Box<dyn MasterPty + Send>>,
     killer: Option<Box<dyn ChildKiller + Send + Sync>>,
     /// Stop, or a Ctrl+C typed to it, ended it: how it ended says nothing, and its agent isn't told.
@@ -332,14 +332,26 @@ impl Terminals {
             .master
             .try_clone_reader()
             .map_err(|e| failed(e.into()))?;
-        let writer = pair.master.take_writer().map_err(|e| failed(e.into()))?;
+        let mut writer = pair.master.take_writer().map_err(|e| failed(e.into()))?;
+        let (typed, keys) = std::sync::mpsc::channel::<Vec<u8>>();
+        std::thread::spawn(move || {
+            for bytes in keys {
+                if writer
+                    .write_all(&bytes)
+                    .and_then(|()| writer.flush())
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
         {
             let mut terms = self.terms.lock().unwrap();
             let t = terms
                 .get_mut(id)
                 .ok_or_else(|| Error::Other("No such terminal".into()))?;
             t.killer = Some(child.clone_killer());
-            t.writer = Some(writer);
+            t.writer = Some(typed);
             t.master = Some(pair.master);
             t.info.running = true;
             t.info.code = None;
@@ -452,17 +464,17 @@ impl Terminals {
         Some(t.info.clone())
     }
 
-    /// Keys the person, or an agent, typed. A Ctrl+C among them stops it, as Stop does.
+    /// Keys the person, or an agent, typed, handed to its writing thread without waiting. A Ctrl+C among them stops it,
+    /// as Stop does.
     pub fn input(&self, id: &str, bytes: &[u8]) -> Result<(), Error> {
         let mut terms = self.terms.lock().unwrap();
         let ended = || Error::Refused("That terminal has ended".into());
         let Term {
             writer, stopped, ..
         } = terms.get_mut(id).ok_or_else(ended)?;
-        let writer = writer.as_mut().ok_or_else(ended)?;
+        let writer = writer.as_ref().ok_or_else(ended)?;
         *stopped |= bytes.contains(&0x03);
-        writer.write_all(bytes)?;
-        Ok(writer.flush()?)
+        writer.send(bytes.to_vec()).map_err(|_| ended())
     }
 
     /// The size the window shows it at. The last window to say wins.
@@ -646,6 +658,24 @@ mod tests {
         assert!(info.ended_us.is_some(), "it ended as the service stopped");
         assert_eq!(terminals.kept(id), b"ready\r\n");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_secret_in_an_ended_commands_last_lines_is_hidden() {
+        let info = serde_json::json!({
+            "id": "t", "chat": "chat", "name": "npm run dev", "folder": "/tmp", "agent": "ann",
+            "command": "npm run dev", "running": false, "code": 0, "created_us": 0,
+        });
+        let last = "ready\nkey sk-ant-api03-abcdefghijklmnopqrst".to_string();
+        let words = Ended {
+            info: serde_json::from_value(info).unwrap(),
+            last,
+        }
+        .words();
+        assert!(
+            !words.contains("sk-ant-api03") && words.contains("ready"),
+            "{words}"
+        );
     }
 
     /// The person's command ending by itself tells no end; an agent's does, each run once, with its own last lines.
