@@ -1,5 +1,6 @@
 //! The one writer: a thread that owns the only write connection and takes work in order (0003).
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -32,12 +33,14 @@ impl Writer {
         std::thread::Builder::new()
             .name("gathr-writer".into())
             .spawn(move || {
+                // A job that panics fails its own call, as a stopped thread would, and the next runs: the panic
+                // hook has logged it, and a transaction it left open rolled back as it unwound.
                 for job in queue {
-                    job(&mut conn);
+                    let _ = catch_unwind(AssertUnwindSafe(|| job(&mut conn)));
                     if closing.load(Ordering::Relaxed) {
                         return;
                     }
-                    after(&mut conn);
+                    let _ = catch_unwind(AssertUnwindSafe(|| after(&mut conn)));
                 }
             })
             .expect("the writer thread didn't start");
@@ -94,5 +97,33 @@ impl Writer {
         });
         self.jobs.send(job).ok()?;
         result.await.ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A job that panics inside a transaction fails its own call and leaves nothing written or open; the next
+    /// call on the same writer runs.
+    #[tokio::test]
+    async fn a_job_that_panics_fails_only_its_own_call() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE t (n INTEGER)").unwrap();
+        let log = std::env::temp_dir().join(format!("gathr-writer-{}.log", crate::ids::uuid()));
+        let writer = Writer::start(conn, CrashLog::new(log), |_| {});
+        let panicked = writer.call(|conn| {
+            let tx = conn.transaction().unwrap();
+            tx.execute("INSERT INTO t VALUES (1)", []).unwrap();
+            panic!("a made-up failure");
+        });
+        assert_eq!(panicked.await, None::<()>);
+        let after = writer.call(|conn| {
+            let n: i64 = conn
+                .query_row("SELECT count(*) FROM t", [], |r| r.get(0))
+                .unwrap();
+            (n, conn.is_autocommit())
+        });
+        assert_eq!(after.await, Some((0, true)));
     }
 }

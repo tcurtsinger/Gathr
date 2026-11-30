@@ -52,21 +52,30 @@ fn unread(tool: &Tool) -> Problem {
 /// Every tool with its key or sign-in, read for connecting; they stay in this process. One that
 /// can't be read never fails the others.
 async fn saved(s: &State, t: &Trace) -> Result<Vec<(Tool, Key)>, crate::routes::Fail> {
-    let writer = s.writer.clone();
     let read = s.writer.call(move |conn| {
         let tools = web_tools::list(conn)?;
         Ok::<_, gathr::Error>(
             tools
                 .into_iter()
                 .map(|tool| {
-                    let key = web_tools::access(conn, &tool.id, &writer).map_err(|_| ());
-                    (tool, key)
+                    let sealed = web_tools::sealed(conn, &tool.id);
+                    (tool, sealed)
                 })
                 .collect::<Vec<_>>(),
         )
     });
     match read.await {
-        Some(Ok(tools)) => Ok(tools),
+        Some(Ok(tools)) => {
+            let mut saved = Vec::new();
+            for (tool, sealed) in tools {
+                let key = match sealed {
+                    Ok(sealed) => web_tools::access(&tool.id, sealed, &s.writer).await,
+                    Err(e) => Err(e),
+                };
+                saved.push((tool, key.map_err(|_| ())));
+            }
+            Ok(saved)
+        }
         Some(Err(e)) => Err(fail(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Tools failed",
@@ -259,10 +268,14 @@ async fn change(
             return Err(fail(StatusCode::CONFLICT, "Save failed", why, &t.0));
         }
     }
+    let sealed = match key.filter(|k| !k.is_empty()) {
+        Some(key) => Some(web_tools::seal_key(&id, &key).await),
+        None => None,
+    };
     let (on, starting) = (change.enabled, id.clone());
     let answer = db(&s, &t, "Save failed", move |conn| {
-        if let Some(key) = key.filter(|k| !k.is_empty()) {
-            web_tools::set_key(conn, &id, &key)?;
+        if let Some(sealed) = sealed {
+            web_tools::set_key(conn, &id, &sealed?)?;
         }
         if let Some(on) = change.enabled {
             web_tools::set_enabled(conn, &id, on)?;

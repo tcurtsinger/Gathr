@@ -69,18 +69,22 @@ impl Relay {
         if let Some(remote) = known {
             return Ok(remote);
         }
-        let (find, writer) = (id.clone(), self.0.writer.clone());
+        let find = id.clone();
         let saved = self
             .0
             .writer
             .call(move |conn| {
                 let tool = web_tools::get(conn, &find)?;
-                Ok::<_, gathr::Error>((tool, web_tools::access(conn, &find, &writer)))
+                Ok::<_, gathr::Error>((tool, web_tools::sealed(conn, &find)))
             })
             .await;
-        let (tool, access) = match saved {
+        let (tool, sealed) = match saved {
             Some(Ok(saved)) => saved,
             _ => return Err(ErrorData::invalid_request("There's no such tool", None)),
+        };
+        let access = match sealed {
+            Ok(sealed) => web_tools::access(&id, sealed, &self.0.writer).await,
+            Err(e) => Err(e),
         };
         if !tool.enabled {
             return Err(ErrorData::invalid_request("This tool is disabled", None));

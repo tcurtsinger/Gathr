@@ -651,8 +651,7 @@ fn cut(conn: &Connection, turn: &str) -> Result<(), Error> {
 /// At a start: every turn still running was cut off by the stop (`cut`), and the steps it left
 /// running are stopped.
 pub fn cut_running(conn: &Connection) -> Result<(), Error> {
-    // By chat first: `messages` has no index on its turn. A thought's time isn't known, so it
-    // gets none. `json_valid` first: a body that isn't JSON would fail the statement, and with
+    // A thought's time isn't known, so it gets none. `json_valid` first: a body that isn't JSON would fail the statement, and with
     // it every turn's recovery.
     conn.execute(
         "UPDATE messages SET body = json_set(body, '$.status', 'stopped')
@@ -793,6 +792,21 @@ pub fn add_raw(conn: &Connection, frame: &RawFrame<'_>) -> Result<(), Error> {
     Ok(())
 }
 
+/// Removes at most `most` engine frames from before `before_us`, oldest first: how many went. Ids rise with time,
+/// so the oldest frame says whether any is old, and a database with none old reads one row.
+pub fn prune_raw(conn: &Connection, before_us: i64, most: i64) -> Result<usize, Error> {
+    let oldest: Option<i64> = conn
+        .query_row("SELECT ts FROM engine_raw ORDER BY id LIMIT 1", [], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    if oldest.is_none_or(|ts| ts >= before_us) {
+        return Ok(0);
+    }
+    let sql = "DELETE FROM engine_raw WHERE id IN (SELECT id FROM engine_raw ORDER BY id LIMIT ?2) AND ts < ?1";
+    Ok(conn.execute(sql, params![before_us, most])?)
+}
+
 #[cfg(test)]
 mod tests {
     use rusqlite::{StatementStatus, params};
@@ -851,5 +865,61 @@ mod tests {
             large < small * 3,
             "{small} steps for 1,000 messages, {large} for 2,000"
         );
+    }
+
+    /// Frames older than the cut go, a few at a time and oldest first, those of no chat too; newer ones stay, and
+    /// a turn whose frames went still reads, with none.
+    #[test]
+    fn old_frames_go_a_few_at_a_time_and_their_turn_still_reads() {
+        let path = std::env::temp_dir().join(format!("gathr-prune-{}.db", crate::ids::uuid()));
+        let conn = crate::db::open(&path).unwrap();
+        let trace = "0123456789abcdef0123456789abcdef";
+        conn.execute_batch(&format!(
+            "INSERT INTO chats (id, title, created_ts) VALUES ('c', 'C', 0);
+             INSERT INTO turns (id, chat_id, trace_id, status, created_ts) VALUES ('old', 'c', '{trace}', 'done', 0);
+             INSERT INTO events (id, ts, name, phase, trace_id) VALUES ('e', 0, 'gathr.turn', 'point', '{trace}');"
+        ))
+        .unwrap();
+        let frame = "INSERT INTO engine_raw (ts, chat_id, turn_id, direction, frame_type, size) VALUES (?1, ?2, ?3, 'out', 'x', 1)";
+        for ts in 1..=5 {
+            let chat = if ts == 1 { "" } else { "c" };
+            let turn = (ts > 1).then_some("old");
+            conn.execute(frame, params![ts, chat, turn]).unwrap();
+        }
+        conn.execute(frame, params![100, "c", "new"]).unwrap();
+        let left = |conn: &rusqlite::Connection| -> Vec<i64> {
+            let mut stmt = conn
+                .prepare("SELECT ts FROM engine_raw ORDER BY id")
+                .unwrap();
+            stmt.query_map([], |r| r.get(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+
+        assert_eq!(super::prune_raw(&conn, 50, 2).unwrap(), 2);
+        assert_eq!(
+            left(&conn),
+            [3, 4, 5, 100],
+            "the oldest two, the one of no chat first"
+        );
+        assert_eq!(super::prune_raw(&conn, 50, 2).unwrap(), 2);
+        assert_eq!(super::prune_raw(&conn, 50, 2).unwrap(), 1);
+        assert_eq!(left(&conn), [100]);
+        assert_eq!(super::prune_raw(&conn, 50, 2).unwrap(), 0);
+        assert_eq!(
+            super::prune_raw(&conn, 100, 2).unwrap(),
+            0,
+            "nothing older than the cut"
+        );
+
+        let schema = crate::db::schema_version(&conn).unwrap();
+        let read = crate::diag::turn(&conn, &trace[..8], true, schema).unwrap();
+        assert_eq!(read["turns"][0]["id"], "old");
+        assert_eq!(read["turns"][0]["frames"], serde_json::json!([]));
+        drop(conn);
+        for end in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{end}", path.display()));
+        }
     }
 }
