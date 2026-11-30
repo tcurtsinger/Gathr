@@ -345,6 +345,8 @@ export function NeedsYou(props: {
   approvals: Approval[];
   turns: Record<string, Turn>;
   people: People;
+  /** Draws the item a row goes to, when it is above "Show earlier": a question's, or the card of an approval's turn. */
+  onGo: (item: string) => void;
 }) {
   const { people } = props;
   const [open, setOpen] = useState(false);
@@ -354,6 +356,7 @@ export function NeedsYou(props: {
       key: `q${q.id}`,
       agent: q.agent,
       card: `[data-asked="${q.id}"]`,
+      item: `q${q.id}`,
       time: clock(q.asked),
       what: q.parts ? `${q.parts.length} questions` : null,
       code: false,
@@ -363,21 +366,26 @@ export function NeedsYou(props: {
       key: `a${a.request}`,
       agent: props.turns[a.turn]?.agent ?? '',
       card: `[data-approval="${a.request}"]`,
+      item: a.turn,
       time: null,
       what: titleOf(a.tool),
       code: true,
       text: asked(a).command ?? '',
     })),
   ];
-  const go = (card: string) => {
+  const go = (card: string, item: string) => {
     setOpen(false);
-    const el = document.querySelector<HTMLElement>(card);
-    if (!el) return;
-    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    // The card's short tint, as a search hit's: set again so it plays again.
-    el.removeAttribute('data-flash');
-    requestAnimationFrame(() => el.setAttribute('data-flash', ''));
-    setTimeout(() => el.removeAttribute('data-flash'), 1700);
+    props.onGo(item);
+    // Once it is drawn.
+    requestAnimationFrame(() => {
+      const el = document.querySelector<HTMLElement>(card);
+      if (!el) return;
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      // The card's short tint, as a search hit's: set again so it plays again.
+      el.removeAttribute('data-flash');
+      requestAnimationFrame(() => el.setAttribute('data-flash', ''));
+      setTimeout(() => el.removeAttribute('data-flash'), 1700);
+    });
   };
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
@@ -412,7 +420,7 @@ export function NeedsYou(props: {
           <h3>Needs you {rows.length > 0 && <span className="needs-count">{rows.length}</span>}</h3>
           {rows.length === 0 && <p className="needs-none">Nothing</p>}
           {rows.map((r) => (
-            <button key={r.key} type="button" className="needs-row" onClick={() => go(r.card)}>
+            <button key={r.key} type="button" className="needs-row" onClick={() => go(r.card, r.item)}>
               <span className="needs-face">
                 <Face agent={people.face(r.agent)} size={24} />
               </span>

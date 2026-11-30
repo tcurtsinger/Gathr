@@ -7,7 +7,7 @@ import { Face } from '../components/Face';
 import { pictureUrl } from '../components/FileTile';
 import { isPicture, OpenFile } from '../components/files';
 import { IconButton } from '../components/IconButton';
-import { optionsOf, useDesigns } from './Design';
+import { optionsOf, useDesigns, useLook } from './Design';
 import { FileBody, hasLook } from './FileBody';
 import { isPage, PageFrame } from './PageFrame';
 import { PdfBody } from './PdfBody';
@@ -201,8 +201,18 @@ const DOCUMENTS: Record<string, typeof PdfBody> = {
 };
 
 /** A file's tab: its path with Source and Copy, and its words as they look, its picture, a PDF's pages or a
- * workbook's sheets. Viewing only. */
-export function FileTab({ chat, file }: { chat: string; file: Opened }) {
+ * workbook's sheets. Viewing only. Its words are read again on each look while it is `open`. */
+export function FileTab({
+  chat,
+  file,
+  room,
+  open: showing,
+}: {
+  chat: string;
+  file: Opened;
+  room: RoomState;
+  open: boolean;
+}) {
   const picture = isPicture(file.path);
   const name = file.crumbs.at(-1) ?? file.path;
   const ending = name.split('.').pop()?.toLowerCase() ?? '';
@@ -212,9 +222,22 @@ export function FileTab({ chat, file }: { chat: string; file: Opened }) {
   const [source, setSource] = useState(false);
   const [failure, setFailure] = useState<Failure>();
   useCard(failure);
+  const look = useLook(room, showing);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each look reads the words again
   useEffect(() => {
-    if (!picture && !Document) api.words(chat, file.path).then(setShown, setFailure);
-  }, [chat, file.path, picture, Document]);
+    let live = true;
+    if (!picture && !Document)
+      api.words(chat, file.path).then(
+        // The same words keep what is drawn, and the reading place in it.
+        (read) =>
+          live &&
+          setShown((was) => (was && 'text' in was && 'text' in read && was.text === read.text ? was : read)),
+        (f: Failure) => live && setFailure(f),
+      );
+    return () => {
+      live = false;
+    };
+  }, [chat, file.path, picture, Document, look]);
   const unshow = useCallback((unshown: Unshown) => setShown({ unshown }), []);
   const text = shown && 'text' in shown ? shown.text : undefined;
   const page = isPage(name);
@@ -267,7 +290,7 @@ export function FileTab({ chat, file }: { chat: string; file: Opened }) {
       ) : Document ? (
         <Document chat={chat} path={file.path} onUnshown={unshow} onFailure={setFailure} />
       ) : page && shown && !source ? (
-        <PageFrame chat={chat} path={file.path} name={name} />
+        <PageFrame chat={chat} path={file.path} name={name} redraw={text} />
       ) : picture ? (
         <div className="filetab-picture">
           <img src={pictureUrl(chat, file.path)} alt={name} onError={() => setBroken(true)} />

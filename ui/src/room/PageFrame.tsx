@@ -53,10 +53,10 @@ function clicked(data: unknown): { part: Part; rect: number[] } | undefined {
 /**
  * The page at `path` as it looks, its own scripts running, sealed: the frame has no origin, so it can't reach the
  * window, Gathr's API or anything of this PC's but its own folder, which the service's view of it serves. Each new
- * `redraw` loads it again in place. Without a chat, the page is one in Designs, for the Designs screen. With `notes`
- * (a design's tab in a chat), the service serves the page with its notes script, which can only post to this window:
- * the window hears only this frame, and only a part clicked while Comment is on. With `onFail`, a page that can't be
- * shown is told there and shows no card.
+ * `redraw` (a count, or the page's words as last read) loads it again in place. Without a chat, the page is one in
+ * Designs, for the Designs screen. With `notes` (a design's tab in a chat), the service serves the page with its notes
+ * script, which can only post to this window: the window hears only this frame, and only a part clicked while Comment
+ * is on. With `onFail`, a page that can't be shown is told there and shows no card.
  */
 export function PageFrame({
   chat,
@@ -69,7 +69,7 @@ export function PageFrame({
   chat?: string;
   path: string;
   name: string;
-  redraw?: number;
+  redraw?: unknown;
   notes?: Notes;
   onFail?: () => void;
 }) {

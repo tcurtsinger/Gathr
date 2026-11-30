@@ -3,7 +3,9 @@ import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { api, type Changes, type Failure } from '../api';
 import { useCard } from '../components/Corner';
 import { Face } from '../components/Face';
+import { useChanges } from './Changes';
 import type { Opened } from './Files';
+import type { RoomState } from './useRoom';
 
 // The service is asked once typing stops for this long.
 const WAIT = 150;
@@ -14,15 +16,15 @@ interface Props {
   icon: ReactNode;
   label: string;
   onOpen: (file: Opened) => void;
-  /** The project folder's name and what each agent changed, to show each file once. */
+  /** The project folder's name, and the room whose agents' changes, read while the box holds words, show each file once. */
   project?: string;
-  changes?: Changes;
+  room: RoomState;
   /** What the box sits above, put aside while it holds words and kept as it was. */
   children: ReactNode;
 }
 
 /** A box that finds the chat's files by name: the Files view's "Find file". */
-export function Find({ chat, icon, label, onOpen, project, changes, children }: Props) {
+export function Find({ chat, icon, label, onOpen, project, room, children }: Props) {
   const [q, setQ] = useState('');
   const [found, setFound] = useState<Opened[]>();
   const [cursor, setCursor] = useState(0);
@@ -31,6 +33,7 @@ export function Find({ chat, icon, label, onOpen, project, changes, children }: 
   const asked = useRef(0);
   const id = useId();
   const words = q.trim();
+  const changes = useChanges(chat, room, !!words);
 
   useEffect(() => {
     const n = ++asked.current;
