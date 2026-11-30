@@ -96,7 +96,7 @@ impl Cover {
             return false;
         }
         match self {
-            Cover::Checkout(top) => inside(path, top),
+            Cover::Checkout(top) => inside(path, top) && !in_git(&top.join(path)),
             Cover::Files(folder) => directly_in(path, folder),
         }
     }
@@ -122,6 +122,24 @@ fn directly_in(path: &Path, folder: &Path) -> bool {
         p.as_ref()
             .is_some_and(|p| fold(p).parent() == Some(base.as_path()))
     })
+}
+
+/// Whether `path` is in a `.git` folder, as written or as the disk resolves it: git runs what its
+/// config and hooks name, so an Allow of the checkout never covers it. Windows reads `.GIT`, `.git.`
+/// and `.git::$INDEX_ALLOCATION` as `.git`.
+fn in_git(path: &Path) -> bool {
+    let named = |p: &PathBuf| {
+        p.components().any(|c| {
+            let name = c.as_os_str().to_string_lossy().to_lowercase();
+            let name = name.split(':').next().unwrap_or_default();
+            name.trim_end_matches(['.', ' ']) == ".git"
+        })
+    };
+    let lexical = lexical(path);
+    [real(path), real(&lexical), Some(lexical)]
+        .iter()
+        .flatten()
+        .any(named)
 }
 
 /// Whether the call is a shell command that reads as a push. The worktree's `pre-push` hook is
@@ -540,6 +558,28 @@ mod tests {
         let holds = Cover::Checkout(root.clone());
         assert!(!covers(&holds, data.join("gathr.db")), "the data folder");
         assert!(covers(&holds, root.join("x.md")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_allow_of_a_checkout_never_covers_its_git_folder() {
+        let root = std::env::temp_dir().join(format!("gathr-cover-git-{}", crate::ids::span_id()));
+        let (repo, data) = (root.join("notes"), root.join("data"));
+        std::fs::create_dir_all(repo.join(".git").join("hooks")).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        link(&repo.join(".git"), &repo.join("g"));
+        let checkout = cover(&repo.join("a.md")).unwrap();
+        assert!(checkout.covers(&repo.join("b.md"), &data));
+        for path in [
+            repo.join(".git").join("config"),
+            repo.join(".git").join("hooks").join("pre-commit"),
+            repo.join(".GIT").join("config"),
+            repo.join("src").join("..").join(".git").join("config"),
+            repo.join("g").join("config"),
+            repo.join("sub").join(".git"),
+        ] {
+            assert!(!checkout.covers(&path, &data), "{}", path.display());
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 

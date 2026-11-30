@@ -109,7 +109,7 @@ The service owns worktrees, engine-lifetime temp folders and cleanup, preserving
 It supplies allowed folders to the engines and file-write guard; the limits in 0029 still apply.
 Gathr asks the person before a risky push (to the default branch, rewriting or deleting a branch, or to anywhere
 but the worktree's origin) and before a write outside the agent's folders; one Allow of such a write covers
-its folder for that agent in that chat (`approvals.rs`).
+its folder for that agent in that chat, never a `.git` folder in it (`approvals.rs`).
 [0034](archive/decisions/0034-agent-folder.md).
 Deleting a project removes its chats and every folder Gathr made for it but Shared and its Designs; deleting an agent
 passes its lead on and keeps its row as removed, so its old messages keep its name
