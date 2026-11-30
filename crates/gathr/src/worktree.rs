@@ -221,14 +221,9 @@ fn remove_dir(folder: &Path) -> Result<(), String> {
 
 /// Whether the worktree at `folder` has changes not committed: an archive keeps those (0034).
 pub async fn changed(folder: &Path, env: &Vars) -> Result<bool, String> {
-    // Only reads: without `--no-optional-locks` status refreshes the agent's index, taking its lock.
-    let status = [
-        "--no-optional-locks",
-        "status",
-        "--porcelain",
-        "--untracked-files=normal",
-    ];
-    Ok(!git(env, folder, &status, LOCAL_LIMIT)
+    let env = crate::files::git_env(folder, env.clone()).await?;
+    let status = ["status", "--porcelain", "--untracked-files=normal"];
+    Ok(!git(&env, folder, &status, LOCAL_LIMIT)
         .await?
         .trim()
         .is_empty())

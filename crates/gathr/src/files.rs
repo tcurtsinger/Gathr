@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Error;
 use crate::folders::{self, Made};
+use crate::platform::env::Vars;
 
 /// What starts the line naming a file in a message's words: `Attached: <full path>`.
 pub const ATTACHED: &str = "Attached: ";
@@ -325,7 +326,7 @@ async fn git_files(root: &Path) -> Option<Vec<String>> {
     if !root.join(".git").exists() {
         return None;
     }
-    let env = git_env();
+    let env = git_env(root, std::env::vars_os().collect()).await.ok()?;
     let args = [
         "ls-files",
         "-z",
@@ -333,8 +334,7 @@ async fn git_files(root: &Path) -> Option<Vec<String>> {
         "--others",
         "--exclude-standard",
     ];
-    let limit = std::time::Duration::from_secs(30);
-    let ran = crate::run::run(Path::new("git"), &args, root, &env, limit).await;
+    let ran = crate::run::run(Path::new("git"), &args, root, &env, GIT_LIMIT).await;
     let ran = ran.ok().filter(|r| r.code == Some(0))?;
     let mut listed: Vec<String> = ran
         .out
@@ -347,17 +347,57 @@ async fn git_files(root: &Path) -> Option<Vec<String>> {
     Some(listed)
 }
 
-/// The service's environment without what would point git at another repository, for git that
-/// only reads.
-pub(crate) fn git_env() -> crate::platform::env::Vars {
-    std::env::vars_os()
+const GIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The environment `vars` for git that only reads in `dir`: without what would point git at
+/// another repository, and with every command the repository's own config names turned off.
+/// Agents write these repositories without asking, and git would start their `core.fsmonitor` as
+/// it reads the index and their filters as it hashes a changed file: as the person, in no sandbox
+/// (audit D1). Config given this way wins over the repository's; the person's own filters, in
+/// their global or system config (git-lfs), still run where the repository doesn't redefine them.
+pub(crate) async fn git_env(dir: &Path, vars: Vars) -> Result<Vars, String> {
+    let mut env: Vars = vars
+        .into_iter()
         .filter(|(k, _)| {
             let k = k.to_string_lossy();
             !crate::platform::env::LOCAL_GIT_VARS
                 .iter()
                 .any(|v| v.eq_ignore_ascii_case(&k))
         })
-        .collect()
+        .collect();
+    // Reading config starts nothing. Exit code 1: no filter is set.
+    let read = [
+        "config",
+        "-z",
+        "--show-scope",
+        "--name-only",
+        "--get-regexp",
+        r"^filter\.",
+    ];
+    let ran = crate::run::run(Path::new("git"), &read, dir, &env, GIT_LIMIT).await?;
+    if !matches!(ran.code, Some(0 | 1)) {
+        return Err(format!("git config failed: {}", ran.reason()));
+    }
+    let mut set = vec![("core.fsmonitor".to_string(), "false")];
+    let mut words = ran.out.split('\0');
+    while let (Some(scope), Some(key)) = (words.next(), words.next()) {
+        let name = key.strip_prefix("filter.").and_then(|k| k.rsplit_once('.'));
+        let Some((name, _)) = name.filter(|_| !matches!(scope, "global" | "system")) else {
+            continue;
+        };
+        let off = ["clean", "smudge", "process"].map(|k| (format!("filter.{name}.{k}"), ""));
+        set.extend(
+            off.into_iter()
+                .chain([(format!("filter.{name}.required"), "false")]),
+        );
+    }
+    for (i, (key, value)) in set.iter().enumerate() {
+        env.push((format!("GIT_CONFIG_KEY_{i}").into(), key.into()));
+        env.push((format!("GIT_CONFIG_VALUE_{i}").into(), value.into()));
+    }
+    env.push(("GIT_CONFIG_COUNT".into(), set.len().to_string().into()));
+    env.push(("GIT_OPTIONAL_LOCKS".into(), "0".into()));
+    Ok(env)
 }
 
 /// The files under `root`, each as its path from it with `/` between steps, never inside `.git` or
@@ -586,6 +626,79 @@ mod tests {
         );
         assert!(found[0].path.is_file());
         assert!(find(&tree, "  ").await.is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn gathrs_git_reads_never_run_what_the_repo_names() {
+        let base = std::env::temp_dir().join(format!("gathr-reads-{}", crate::ids::span_id()));
+        let repo = base.join("Shared");
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = |args: &[&str]| {
+            let mut command = std::process::Command::new("git");
+            for var in crate::platform::env::LOCAL_GIT_VARS {
+                command.env_remove(var);
+            }
+            let ran = command
+                .args(["-c", "user.name=T", "-c", "user.email=t@example.invalid"])
+                .args(args)
+                .current_dir(&repo)
+                .output()
+                .unwrap();
+            assert!(ran.status.success(), "git {args:?}: {ran:?}");
+        };
+        git(&["init", "--quiet"]);
+        std::fs::write(repo.join("a.txt"), "one\ntwo\n").unwrap();
+        std::fs::write(repo.join("b.txt"), "one\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "--quiet", "-m", "start"]);
+        // What an agent may write: its fsmonitor, filters, and a filter from an included file.
+        let marker = base.join("ran.txt");
+        let ran = format!(
+            "echo ran >> '{}'",
+            marker.to_string_lossy().replace('\\', "/")
+        );
+        git(&["config", "core.fsmonitor", &ran]);
+        git(&["config", "filter.x.clean", &ran]);
+        git(&["config", "filter.x.process", &ran]);
+        std::fs::write(
+            base.join("more.cfg"),
+            format!("[filter \"y\"]\n\tclean = {ran}\n"),
+        )
+        .unwrap();
+        git(&[
+            "config",
+            "include.path",
+            &base.join("more.cfg").to_string_lossy(),
+        ]);
+        let attributes = repo.join(".git").join("info").join("attributes");
+        std::fs::write(attributes, "a.txt filter=x\nb.txt filter=y\n").unwrap();
+        std::fs::write(repo.join("a.txt"), "one\n2\n").unwrap();
+        std::fs::write(repo.join("b.txt"), "1\n").unwrap();
+        std::fs::write(repo.join("n.txt"), "new\n").unwrap();
+
+        let mut found = git_files(&repo).await.unwrap();
+        found.sort();
+        assert_eq!(found, ["a.txt", "b.txt", "n.txt"]);
+        let change = crate::changes::list(&repo, &repo, 10).await.unwrap();
+        let files: Vec<_> = change
+            .files
+            .iter()
+            .map(|f| (f.path.as_str(), f.added, f.removed))
+            .collect();
+        assert_eq!(files, [("a.txt", 1, 1), ("b.txt", 1, 1), ("n.txt", 1, 0)]);
+        let lines = crate::changes::file(&repo, &repo, "a.txt", None)
+            .await
+            .unwrap();
+        assert_eq!(lines.hunks.len(), 1);
+        let uncommitted = crate::changes::uncommitted(&repo, &[], 10).await.unwrap();
+        assert_eq!(uncommitted.files.len(), 3);
+        crate::changes::uncommitted_file(&repo, "b.txt")
+            .await
+            .unwrap();
+        let vars = std::env::vars_os().collect();
+        assert!(crate::worktree::changed(&repo, &vars).await.unwrap());
+        assert!(!marker.exists(), "git ran what the repo names");
         let _ = std::fs::remove_dir_all(&base);
     }
 }

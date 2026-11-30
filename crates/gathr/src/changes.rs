@@ -18,6 +18,7 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use crate::Error;
+use crate::platform::env::Vars;
 use crate::worktree::{git, git_printed};
 
 /// The most files a chat's change lists.
@@ -28,17 +29,15 @@ const LIMIT: Duration = Duration::from_secs(30);
 /// How far git looks for a NUL byte to call a file binary.
 const SNIFF: usize = 8000;
 /// git's own options that must hold whatever the person's config says. A path is never a pattern.
-const DIFF: [&str; 6] = [
+const DIFF: [&str; 5] = [
     "--literal-pathspecs",
-    "--no-optional-locks",
     "diff-index",
     "--no-ext-diff",
     "--no-textconv",
     "-M",
 ];
-const OTHERS: [&str; 6] = [
+const OTHERS: [&str; 5] = [
     "--literal-pathspecs",
-    "--no-optional-locks",
     "ls-files",
     "-z",
     "--others",
@@ -113,25 +112,34 @@ pub enum LineKind {
 
 /// The commit the worktree's change is counted from: the merge-base of its HEAD with the project's
 /// `origin/HEAD` when it has one, else with the project's own HEAD.
-async fn base(project: &Path, worktree: &Path) -> Result<String, String> {
-    let env = crate::files::git_env();
+async fn base(project: &Path, worktree: &Path, env: &Vars) -> Result<String, String> {
     let remote = ["merge-base", "HEAD", "refs/remotes/origin/HEAD"];
-    if let Ok(base) = git(&env, worktree, &remote, LIMIT).await {
+    if let Ok(base) = git(env, worktree, &remote, LIMIT).await {
         return Ok(base);
     }
     let head = ["rev-parse", "--verify", "HEAD^{commit}"];
-    let start = git(&env, project, &head, LIMIT).await?;
-    git(&env, worktree, &["merge-base", "HEAD", &start], LIMIT).await
+    let start = git(env, project, &head, LIMIT).await?;
+    git(env, worktree, &["merge-base", "HEAD", &start], LIMIT).await
+}
+
+/// `crate::files::git_env` for `dir`.
+async fn env(dir: &Path) -> Result<Vars, Error> {
+    crate::files::git_env(dir, std::env::vars_os().collect())
+        .await
+        .map_err(Error::Other)
 }
 
 /// The change in `worktree`, a worktree of `project`: at most `room` files. Blocks on the disk for
 /// new files.
 pub async fn list(project: &Path, worktree: &Path, room: usize) -> Result<Change, Error> {
-    let env = crate::files::git_env();
+    let env = env(worktree).await?;
     let branch = ["rev-parse", "--abbrev-ref", "HEAD"];
-    let (base, branch) = tokio::join!(base(project, worktree), git(&env, worktree, &branch, LIMIT));
+    let (base, branch) = tokio::join!(
+        base(project, worktree, &env),
+        git(&env, worktree, &branch, LIMIT)
+    );
     let base = base.map_err(Error::Other)?;
-    let (files, more) = listed(worktree, &base, &[], room).await?;
+    let (files, more) = listed(worktree, &base, &[], room, &env).await?;
     Ok(Change {
         branch: branch.unwrap_or_default(),
         files,
@@ -142,7 +150,7 @@ pub async fn list(project: &Path, worktree: &Path, room: usize) -> Result<Change
 /// What isn't committed in the checkout at `top` of the files at `paths` there: at most `room`.
 /// Blocks on the disk for new files.
 pub async fn uncommitted(top: &Path, paths: &[String], room: usize) -> Result<Change, Error> {
-    let (files, more) = listed(top, "HEAD", paths, room).await?;
+    let (files, more) = listed(top, "HEAD", paths, room, &env(top).await?).await?;
     Ok(Change {
         branch: String::new(),
         files,
@@ -382,8 +390,8 @@ async fn listed(
     base: &str,
     paths: &[String],
     room: usize,
+    env: &Vars,
 ) -> Result<(Vec<File>, bool), Error> {
-    let env = crate::files::git_env();
     let mut named: Vec<&str> = Vec::new();
     let mut length = 0;
     for path in paths {
@@ -405,9 +413,9 @@ async fn listed(
     let (counts, kinds) = (diff("--numstat"), diff("--name-status"));
     let others: Vec<&str> = OTHERS.iter().copied().chain(tail.iter().copied()).collect();
     let (counts, kinds, others) = tokio::join!(
-        git(&env, dir, &counts, LIMIT),
-        git(&env, dir, &kinds, LIMIT),
-        git(&env, dir, &others, LIMIT)
+        git(env, dir, &counts, LIMIT),
+        git(env, dir, &kinds, LIMIT),
+        git(env, dir, &others, LIMIT)
     );
     let (counts, kinds) = (counts.map_err(Error::Other)?, kinds.map_err(Error::Other)?);
     let mut files = tracked(&counts, &kinds);
@@ -542,30 +550,36 @@ pub async fn file(
     from: Option<&str>,
 ) -> Result<Lines, Error> {
     let (path, from) = (plain(path)?, from.map(plain).transpose()?);
-    let base = base(project, worktree).await.map_err(Error::Other)?;
-    lines(worktree, &base, path, from).await
+    let env = env(worktree).await?;
+    let base = base(project, worktree, &env).await.map_err(Error::Other)?;
+    lines(worktree, &base, path, from, &env).await
 }
 
 /// The change of the file at `path` in the checkout at `top` since its last commit.
 pub async fn uncommitted_file(top: &Path, path: &str) -> Result<Lines, Error> {
-    lines(top, "HEAD", plain(path)?, None).await
+    lines(top, "HEAD", plain(path)?, None, &env(top).await?).await
 }
 
 /// The change of the file at the plain `path` in `dir` since `base`.
-async fn lines(dir: &Path, base: &str, path: &str, from: Option<&str>) -> Result<Lines, Error> {
-    let env = crate::files::git_env();
+async fn lines(
+    dir: &Path,
+    base: &str,
+    path: &str,
+    from: Option<&str>,
+    env: &Vars,
+) -> Result<Lines, Error> {
     let mut args: Vec<&str> = DIFF.to_vec();
     args.extend(["-p", "--no-color", "-U3", base, "--", path]);
     args.extend(from);
     // As git printed it: trimmed, a last line that is a blank context line would be lost.
-    let diff = git_printed(&env, dir, &args, LIMIT)
+    let diff = git_printed(env, dir, &args, LIMIT)
         .await
         .map_err(Error::Other)?;
     if !diff.is_empty() {
         return Ok(parse(&diff));
     }
     let others: Vec<&str> = OTHERS.iter().copied().chain(["--", path]).collect();
-    let others = git(&env, dir, &others, LIMIT).await.map_err(Error::Other)?;
+    let others = git(env, dir, &others, LIMIT).await.map_err(Error::Other)?;
     if !others.split('\0').any(|p| p == path) {
         return Ok(Lines::default());
     }

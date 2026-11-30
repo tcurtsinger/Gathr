@@ -31,6 +31,7 @@ fn start(data: &Path) -> TestService {
             ("GATHR_REPLAY_ARGS", &data.join("args.jsonl")),
             ("GATHR_WAIT_EVERY_MS", Path::new("100")),
             ("GATHR_IDLE_CLOSE_MS", Path::new("300")),
+            ("XDG_CONFIG_HOME", &data.join("xdg")),
         ],
     )
 }
@@ -302,30 +303,35 @@ fn a_chats_own_folder_outside_a_project_stays_until_the_chat_is_deleted() {
     assert!(!cwd.exists(), "a delete removes it");
 }
 
-/// `git status` in `worktree` waits, once it has started, until `release` exists: a slow
-/// `core.fsmonitor` hook. Answers the file that says it started.
+/// `git status` in `worktree` waits, once it has started, until `release` exists: a slow clean
+/// filter on a file it must read again, from the person's own config (`XDG_CONFIG_HOME`), as
+/// Gathr turns off what the repository's config names. Answers the file that says it started.
 fn slow_status(worktree: &Path, release: &Path) -> PathBuf {
     let dir = release.parent().unwrap();
-    let (entered, hook) = (dir.join("status-entered"), dir.join("fsmonitor.sh"));
+    let (entered, script) = (dir.join("status-entered"), dir.join("slow.sh"));
     let posix = |p: &Path| p.display().to_string().replace('\\', "/");
-    let script = format!(
-        "#!/bin/sh\nprintf entered > '{}'\nwhile [ ! -f '{}' ]; do sleep 0.05; done\n{}\n",
+    let wait = format!(
+        "printf entered > '{}'\nwhile [ ! -f '{}' ]; do sleep 0.05; done\ncat\n",
         posix(&entered),
         posix(release),
-        r"printf 'token\000/\000'"
     );
-    std::fs::write(&hook, script).unwrap();
-    // git runs the hook itself: on macOS one that can't be run is skipped, and status is quick.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let run = std::fs::Permissions::from_mode(0o755);
-        std::fs::set_permissions(&hook, run).unwrap();
-    }
-    let hook = posix(&hook);
-    git(worktree, &["config", "--worktree", "core.fsmonitor", &hook]);
-    let version = ["config", "--worktree", "core.fsmonitorHookVersion", "2"];
-    git(worktree, &version);
+    std::fs::write(&script, wait).unwrap();
+    let config = dir.join("xdg").join("git");
+    std::fs::create_dir_all(&config).unwrap();
+    let filter = format!("[filter \"slow\"]\n\tclean = sh '{}'\n", posix(&script));
+    std::fs::write(config.join("config"), filter).unwrap();
+    let common = git(
+        worktree,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    );
+    let info = PathBuf::from(common).join("info");
+    std::fs::create_dir_all(&info).unwrap();
+    std::fs::write(info.join("attributes"), "README.md filter=slow\n").unwrap();
+    let readme = std::fs::File::options()
+        .write(true)
+        .open(worktree.join("README.md"));
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    readme.unwrap().set_modified(later).unwrap();
     entered
 }
 
