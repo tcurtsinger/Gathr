@@ -385,7 +385,9 @@ mod tests {
             " . ",
         ];
         for name in names {
-            let tool = crate::web_tools::add(&conn, name, "https://seeds.test/mcp", None).unwrap();
+            let id = crate::ids::ulid(crate::ids::now_us());
+            let tool =
+                crate::web_tools::add(&conn, &id, name, "https://seeds.test/mcp", None).unwrap();
             let path = file(&conn, &dir, &Place::Tool(tool.id)).unwrap();
             assert_eq!(path.parent(), Some(tools.as_path()), "{name}");
             add(&path, &format!("A note for {name}"), "Ann").unwrap();

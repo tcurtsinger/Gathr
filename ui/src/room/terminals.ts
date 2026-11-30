@@ -180,5 +180,12 @@ export function openTerminal(chat: string, folder?: string, typed?: string, run?
   asked.add(chat);
   if (typed && !run) waiting.add(chat);
   else waiting.delete(chat);
-  return tell(chat, { type: 'open', folder, typed, run });
+  return tell(chat, { type: 'open', folder, typed, run }).then((sent) => {
+    // Dropped: no terminal is coming, so the next one opened isn't taken for this one.
+    if (!sent) {
+      asked.delete(chat);
+      waiting.delete(chat);
+    }
+    return sent;
+  });
 }

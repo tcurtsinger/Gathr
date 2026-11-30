@@ -22,7 +22,7 @@ use rmcp::{ErrorData, ServiceExt};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
-use crate::ids::{now_us, ulid};
+use crate::ids::now_us;
 use crate::tool_sign_in::{self, SignIn};
 use crate::writer::Writer;
 use crate::{Error, fetch, seal};
@@ -141,11 +141,15 @@ pub async fn access(id: &str, sealed: Sealed, writer: &Writer) -> Result<Access,
     unsealed.await.map_err(|e| Error::Other(e.to_string()))?
 }
 
-/// Saves a tool that answered, its key sealed.
-pub fn add(conn: &Connection, name: &str, link: &str, key: Option<&str>) -> Result<Tool, Error> {
-    let id = ulid(now_us());
-    let sealed = key.map(|k| seal::seal(&id, k)).transpose()?;
-    insert(conn, &id, name, link, sealed, None, None)
+/// Saves a tool that answered as `id`, with its key sealed by `seal_key`, if it has one.
+pub fn add(
+    conn: &Connection,
+    id: &str,
+    name: &str,
+    link: &str,
+    key: Option<&[u8]>,
+) -> Result<Tool, Error> {
+    insert(conn, id, name, link, key, None, None)
 }
 
 /// Saves a tool that signed in, as `id`, with its sign-in sealed by `tool_sign_in::sealed` and the
@@ -166,7 +170,7 @@ fn insert(
     id: &str,
     name: &str,
     link: &str,
-    key: Option<Vec<u8>>,
+    key: Option<&[u8]>,
     sign_in: Option<&[u8]>,
     client_id: Option<&str>,
 ) -> Result<Tool, Error> {

@@ -252,7 +252,8 @@ fn first_line(text: &str) -> &str {
 }
 
 const SELECT: &str = "SELECT q.id, q.chat_id, q.agent, COALESCE(a.name, 'An agent'), q.question,
-    q.choices, q.pick, q.words, q.asked_ts, q.answered_ts, q.closed_ts, q.parts, q.answers FROM questions q LEFT JOIN agents a ON a.id = q.agent";
+    q.choices, q.pick, q.words, q.asked_ts, q.answered_ts, q.closed_ts, q.parts, q.answers, a.removed_ts IS NOT NULL
+    FROM questions q LEFT JOIN agents a ON a.id = q.agent";
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     let choices: Option<String> = r.get(5)?;
@@ -271,6 +272,8 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
         "closed": r.get::<_, Option<i64>>(10)?.map(utc),
         "parts": json_of(r.get(11)?),
         "answers": json_of(r.get(12)?),
+        // Deleting an agent closes its open questions, as archiving a chat does: this tells the two apart.
+        "agent_deleted": r.get::<_, bool>(13)?,
     }))
 }
 

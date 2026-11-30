@@ -76,8 +76,12 @@ pub enum Cover {
 
 /// What an Allow of a write to `path` covers: the top of the git checkout it's in (the nearest
 /// folder at or above its own that holds a `.git`), or in none, the files in its own folder. The
-/// folder as the disk names it, links followed.
+/// folder as the disk names it, links followed. None for a write in a `.git` folder, which no Allow
+/// covers, so its card never says one does.
 pub fn cover(path: &Path) -> Option<Cover> {
+    if in_git(path) {
+        return None;
+    }
     let file = crate::folders::real(&lexical(path));
     let folder = file.parent()?;
     let git = |dir: &&Path| std::fs::symlink_metadata(dir.join(".git")).is_ok();

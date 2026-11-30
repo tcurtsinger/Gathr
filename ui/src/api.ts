@@ -59,10 +59,8 @@ export interface Message {
   picks?: PickedName[] | null;
   /** A line Gathr said in no turn: the main message it sits under (0075). */
   topic?: string | null;
-  /** The person's reply in a thread (0076): the message it answers. */
+  /** An agent's words that start with REPLY: the teammate's message they answer, not the person. */
   reply_to?: string | null;
-  /** The person's reply about a task: a task's message has no message of its own. */
-  reply_task?: number | null;
   /** Gathr's quiet line a compaction left ("Compacted Ann · 468K to 52K"); a wake's command, exit code and terminal. */
   compacted?: boolean;
   terminal?: { name: string; code: number | null; id: string };
