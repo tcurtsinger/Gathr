@@ -1,5 +1,5 @@
 //! Messages between agents, counted (0010's hand-off counter): `@Name` in an agent's words when its
-//! turn ends (0081). Each is a record, never memory: its depth is the sender's chain plus one, and a
+//! turn ends (0081), or a quote of a member's line (`> Name: …`). Each is a record, never memory: its depth is the sender's chain plus one, and a
 //! chain starts over after the person writes in the chat. Past the limit the chat pauses.
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -108,9 +108,9 @@ pub struct Mentions {
     pub stays: Vec<Value>,
 }
 
-/// The members `turn`'s words name with `@Name` (0081), but its own agent and, for a check, the lead
-/// it checks, each recorded as a hand-off from the turn's agent. Its words are its last words
-/// (`room::last_words`), never its working notes. Past the limit the chat pauses, the line saying
+/// The members `turn`'s words name with `@Name` (0081), then those of the chat whose line they quote
+/// (`> Name: …`), but its own agent and, for a check, the lead it checks, each once and recorded as a
+/// hand-off from the turn's agent. Its words are its last words (`room::last_words`), never its working notes. Past the limit the chat pauses, the line saying
 /// so goes in the turn, and nobody from that member on is named. In a chat with no project, an agent
 /// of the person's from outside it joins it when named, while the chat has room. None in an archived
 /// chat.
@@ -155,7 +155,14 @@ pub fn mentions(conn: &Connection, turn: &str, trace: &str) -> Result<Mentions, 
         .optional()?
         .flatten();
     let outside = &team[inside..];
-    for member in crate::team::mentioned(&team, &words) {
+    let mut woken = crate::team::mentioned(&team, &words);
+    // A quote wakes only the chat's own: it never brings an agent in.
+    for member in crate::team::quoted(&team[..inside], &words) {
+        if !woken.iter().any(|m| m.agent == member.agent) {
+            woken.push(member);
+        }
+    }
+    for member in woken {
         if member.agent == from || lead.as_deref() == Some(member.agent.as_str()) {
             continue;
         }
