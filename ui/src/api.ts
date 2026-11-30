@@ -1,6 +1,7 @@
 // The service's API (AGENTS.md "The API"). The page is served from the same origin as /api:
 // by the Vite proxy in dev, which adds the token.
 import type { Block } from './block';
+import { call, pdf, sheets, upload, words } from './call';
 import type { Added } from './components/AddedBy';
 import type { Deletable, DeleteCounts } from './deleting';
 import type { MemoryPlace, MemoryShown } from './memory/places';
@@ -9,6 +10,7 @@ import type { Schedule, ScheduleShown } from './scheduled/schedule';
 import type { Connect } from './settings/Connect';
 
 export type { Block, Cell } from './block';
+export { Failure, type Sheet, type Unshown } from './call';
 
 export type TurnStatus = 'queued' | 'waiting_sign_in' | 'running' | 'done' | 'stopped' | 'failed';
 
@@ -306,9 +308,6 @@ export interface FileChange {
   cut: boolean;
   hunks: { old: [number, number]; new: [number, number]; lines: ChangeLine[] }[];
 }
-/** Why a file isn't shown as text: it's gone, too large, or not text. */
-export type Unshown = 'gone' | 'large' | 'cant';
-const UNSHOWN: Record<number, Unshown> = { 404: 'gone', 413: 'large', 415: 'cant' };
 
 /** A chat whose title holds the query (0035). `time` is its last activity. */
 export interface ChatHit {
@@ -418,7 +417,7 @@ export interface History {
 
 /**
  * An agent's question to the person in a room chat: open until `answered`, then with their pick, words or both, or
- * until `closed` unanswered when the chat was archived.
+ * until `closed` unanswered when the chat was archived or the agent deleted.
  */
 export interface Question {
   id: number;
@@ -432,6 +431,8 @@ export interface Question {
   asked: string;
   answered: string | null;
   closed: string | null;
+  /** Closed because its agent was deleted, not because the chat was archived. */
+  agent_deleted: boolean;
   /** Several questions asked together, answered whole: each with a word or two naming it. Null when asked alone. */
   parts: { topic: string; question: string; choices: { label: string; detail: string | null }[] }[] | null;
   /** Once answered, the answer to each of `parts`, in order. */
@@ -571,137 +572,50 @@ export interface ToolAction {
   description: string | null;
 }
 
-export class Failure extends Error {
-  constructor(
-    readonly error: string,
-    readonly why: string | null,
-    readonly ref: string | null,
-    /**
-     * The service didn't answer at all: it's starting, or handing over to an update. What only loads says
-     * nothing then: the live socket's return reloads it, so there's nothing to tell the person or to dismiss.
-     */
-    readonly away = false,
-  ) {
-    super(why ? `${error}: ${why}` : error);
-  }
-}
-
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  let response: Response;
-  try {
-    // A file goes as it is; anything else as JSON.
-    const raw = body instanceof Blob;
-    response = await fetch(path, {
-      method,
-      headers: body === undefined || raw ? {} : { 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
-    });
-  } catch {
-    throw new Failure('Connection failed', 'No response. Try again.', null, true);
-  }
-  const answer = await response.json().catch(() => null);
-  if (!response.ok || answer === null) throw refusal(path, response, answer);
-  return answer as T;
-}
-
-function refusal(
-  path: string,
-  response: Response,
-  answer: { error?: string; why?: string; ref?: string } | null,
-) {
-  const why = answer?.why ?? (answer === null ? `${path}: invalid JSON (HTTP ${response.status})` : null);
-  return new Failure(answer?.error ?? 'Request failed', why, answer?.ref ?? null);
-}
-
-/** The service's answer for a file's tab, at `/api/chats/<chat>/<what>`, or why the file isn't shown. */
-async function shown(chat: string, what: string, file: string): Promise<Response | { unshown: Unshown }> {
-  const path = `/api/chats/${chat}/${what}?path=${encodeURIComponent(file)}`;
-  let response: Response;
-  try {
-    response = await fetch(path);
-  } catch {
-    throw new Failure('Connection failed', 'No response. Try again.', null, true);
-  }
-  if (response.ok) return response;
-  const unshown = UNSHOWN[response.status];
-  if (unshown) return { unshown };
-  throw refusal(path, response, await response.json().catch(() => null));
-}
-
-/** A file's words, or why they aren't shown. */
-async function words(chat: string, file: string): Promise<{ text: string } | { unshown: Unshown }> {
-  const got = await shown(chat, 'file', file);
-  return got instanceof Response ? { text: await got.text() } : got;
-}
-
-/** A PDF's bytes, or why they aren't shown. */
-async function pdf(chat: string, file: string): Promise<{ bytes: ArrayBuffer } | { unshown: Unshown }> {
-  const got = await shown(chat, 'pdf', file);
-  return got instanceof Response ? { bytes: await got.arrayBuffer() } : got;
-}
-
-/** A workbook's sheet: its first rows (the heading row and the 2,000 a table draws) and how many it has in all. */
-export interface Sheet {
-  name: string;
-  rows: string[][];
-  total: number;
-}
-
-/** A workbook's visible sheets, or why they aren't shown. */
-async function sheets(chat: string, file: string): Promise<{ sheets: Sheet[] } | { unshown: Unshown }> {
-  const got = await shown(chat, 'sheets', file);
-  return got instanceof Response ? ((await got.json()) as { sheets: Sheet[] }) : got;
-}
-
-/** Saves each file in the chat's folder, in order: their saved names. */
-async function upload(chat: string, files: readonly File[]) {
-  const saved: string[] = [];
-  for (const file of files) {
-    const path = `/api/chats/${chat}/files?name=${encodeURIComponent(file.name)}`;
-    saved.push((await call<{ name: string }>('POST', path, file)).name);
-  }
-  return saved;
-}
-
 export const api = {
-  chats: () => call<Chat[]>('GET', '/api/chats'),
-  archivedChats: () => call<Chat[]>('GET', '/api/chats?archived=true'),
+  chats: () => call<Chat[]>('Chats', 'GET', '/api/chats'),
+  archivedChats: () => call<Chat[]>('Chats', 'GET', '/api/chats?archived=true'),
   /** Ends the chat's work in one step; Restore (unarchive) never starts it again. */
-  archive: (chat: string) => call<unknown>('POST', `/api/chats/${chat}/archive`),
-  unarchive: (chat: string) => call<unknown>('POST', `/api/chats/${chat}/unarchive`),
-  deleteChat: (chat: string) => call<unknown>('DELETE', `/api/chats/${chat}`),
+  archive: (chat: string) => call<unknown>('Archive', 'POST', `/api/chats/${chat}/archive`),
+  unarchive: (chat: string) => call<unknown>('Unarchive', 'POST', `/api/chats/${chat}/unarchive`),
+  deleteChat: (chat: string) => call<unknown>('Delete', 'DELETE', `/api/chats/${chat}`),
   /** With `assistant`, the assistant's own chat: the one there is, if there is. */
   createChat: (project?: string, assistant?: boolean) =>
-    call<Chat>('POST', '/api/chats', assistant ? { assistant } : project ? { project } : {}),
-  projects: () => call<{ projects: Project[] }>('GET', '/api/projects').then((p) => p.projects),
+    call<Chat>('New chat', 'POST', '/api/chats', assistant ? { assistant } : project ? { project } : {}),
+  projects: () => call<{ projects: Project[] }>('Projects', 'GET', '/api/projects').then((p) => p.projects),
   addProject: (project: {
     name: string;
     folder: string;
     members: { agent: string; role: Role }[];
     init?: boolean;
-  }) => call<Project>('POST', '/api/projects', project),
+  }) => call<Project>('New project', 'POST', '/api/projects', project),
   /** Whether a folder is there and in a git repository: New project's Folder row. */
   checkFolder: (folder: string) =>
-    call<{ folder: boolean; repo: boolean }>('POST', '/api/projects/check', { folder }),
+    call<{ folder: boolean; repo: boolean }>('Check', 'POST', '/api/projects/check', { folder }),
   /** Make project, from the card of a project the assistant proposed: as proposed, or as the New project form says. */
   makeProject: (message: string, change?: ProjectChange) =>
     call<{ project: string; chat: string; turn: string; message: Message }>(
+      'Make project',
       'POST',
       `/api/proposals/${message}/make`,
       change ?? {},
     ),
-  saveProject: (id: string, change: ProjectChange) => call<Project>('PATCH', `/api/projects/${id}`, change),
-  history: (chat: string) => call<History>('GET', `/api/chats/${chat}`),
-  board: (chat: string) => call<{ lines: BoardLine[]; agents: number }>('GET', `/api/chats/${chat}/board`),
+  saveProject: (id: string, change: ProjectChange) =>
+    call<Project>('Save', 'PATCH', `/api/projects/${id}`, change),
+  history: (chat: string) => call<History>('Chat', 'GET', `/api/chats/${chat}`),
+  board: (chat: string) =>
+    call<{ lines: BoardLine[]; agents: number }>('Board', 'GET', `/api/chats/${chat}/board`),
   /** The chat's tree: its top folders. */
-  tree: (chat: string) => call<FileTree>('GET', `/api/chats/${chat}/files`),
+  tree: (chat: string) => call<FileTree>('Files', 'GET', `/api/chats/${chat}/files`),
   /** One folder of the chat's tree: folders first, then files. */
   folder: (chat: string, path: string) =>
-    call<{ entries: FileEntry[] }>('GET', `/api/chats/${chat}/files?path=${encodeURIComponent(path)}`).then(
-      (f) => f.entries,
-    ),
+    call<{ entries: FileEntry[] }>(
+      'Files',
+      'GET',
+      `/api/chats/${chat}/files?path=${encodeURIComponent(path)}`,
+    ).then((f) => f.entries),
   /** What each agent changed in the chat: in its own worktree, and in other checkouts it wrote in. */
-  changes: (chat: string) => call<Changes>('GET', `/api/chats/${chat}/changes`),
+  changes: (chat: string) => call<Changes>('Changes', 'GET', `/api/chats/${chat}/changes`),
   /** One file's change in an agent's worktree, or in the checkout at `folder`, as lines. */
   change: (chat: string, agent: string, file: ChangedFile, folder?: string) => {
     const q = new URLSearchParams({
@@ -710,11 +624,12 @@ export const api = {
       ...(file.from ? { from: file.from } : {}),
       ...(folder ? { folder } : {}),
     });
-    return call<FileChange>('GET', `/api/chats/${chat}/change?${q}`);
+    return call<FileChange>('Change', 'GET', `/api/chats/${chat}/change?${q}`);
   },
   /** The chat's files whose name holds the words, best first: each with its place from the top folder down. */
   find: (chat: string, words: string) =>
     call<{ found: { path: string; crumbs: string[] }[] }>(
+      'Files',
       'GET',
       `/api/chats/${chat}/files?find=${encodeURIComponent(words)}`,
     ).then((f) => f.found),
@@ -727,26 +642,35 @@ export const api = {
    */
   view: (chat: string, path: string, notes = false) =>
     call<{ address: string }>(
+      'Page',
       'POST',
       `/api/chats/${chat}/view?path=${encodeURIComponent(path)}${notes ? '&notes=true' : ''}`,
     ).then((v) => v.address),
   /** Every design, by its part of Designs, the part with the newest design first. */
-  designs: () => call<{ parts: DesignPart[] }>('GET', '/api/designs').then((d) => d.parts),
+  designs: () => call<{ parts: DesignPart[] }>('Designs', 'GET', '/api/designs').then((d) => d.parts),
   /** A view of a page in Designs, as `view` is of a chat's: one per design while the service keeps it. */
   designView: (path: string) =>
-    call<{ address: string }>('POST', `/api/designs/view?path=${encodeURIComponent(path)}`).then(
+    call<{ address: string }>('Page', 'POST', `/api/designs/view?path=${encodeURIComponent(path)}`).then(
       (v) => v.address,
     ),
   search: (q: string) =>
-    call<{ chats: ChatHit[]; messages: MessageHit[] }>('GET', `/api/search?q=${encodeURIComponent(q)}`),
-  settings: () => call<Settings>('GET', '/api/settings'),
-  saveSettings: (change: Partial<Settings>) => call<Settings>('PATCH', '/api/settings', change),
+    call<{ chats: ChatHit[]; messages: MessageHit[] }>(
+      'Search',
+      'GET',
+      `/api/search?q=${encodeURIComponent(q)}`,
+    ),
+  settings: () => call<Settings>('Settings', 'GET', '/api/settings'),
+  saveSettings: (change: Partial<Settings>) => call<Settings>('Save', 'PATCH', '/api/settings', change),
   /** Gathr's own pick for the background model (null when no account has a small one), and every choice. */
   background: () =>
-    call<{ auto: BackgroundChoice | null; choices: BackgroundChoice[] }>('GET', '/api/settings/background'),
+    call<{ auto: BackgroundChoice | null; choices: BackgroundChoice[] }>(
+      'Models',
+      'GET',
+      '/api/settings/background',
+    ),
   /** The person's name for a chat, which the background model never replaces. */
   renameChat: (chat: string, title: string) =>
-    call<{ chat: string; title: string }>('PATCH', `/api/chats/${chat}`, { title }),
+    call<{ chat: string; title: string }>('Rename', 'PATCH', `/api/chats/${chat}`, { title }),
   /** Sends the message, with the files first saved in the chat's folder, a line each after its words. */
   send: async (
     chat: string,
@@ -755,8 +679,8 @@ export const api = {
     picks?: PickedName[],
     files: readonly File[] = [],
   ) => {
-    const saved = await upload(chat, files);
-    return call<{ turn: string; status: TurnStatus }>('POST', `/api/chats/${chat}/messages`, {
+    const saved = await upload('Send', chat, files);
+    return call<{ turn: string; status: TurnStatus }>('Send', 'POST', `/api/chats/${chat}/messages`, {
       text,
       agent,
       picks: picks?.length ? picks : undefined,
@@ -765,18 +689,33 @@ export const api = {
   },
   /** Compacts the agent's conversation in the chat, once its turn and background commands are done. */
   compact: (chat: string, agent: string) =>
-    call<{ turn: string; status: TurnStatus }>('POST', `/api/chats/${chat}/agents/${agent}/compact`, {}),
+    call<{ turn: string; status: TurnStatus }>(
+      'Compact',
+      'POST',
+      `/api/chats/${chat}/agents/${agent}/compact`,
+      {},
+    ),
   /** The end of a background command's output: null once its file is gone. */
   backgroundOutput: (chat: string, id: string) =>
-    call<{ text: string | null; cut: boolean }>('GET', `/api/chats/${chat}/background/${id}/output`),
+    call<{ text: string | null; cut: boolean }>(
+      'Output',
+      'GET',
+      `/api/chats/${chat}/background/${id}/output`,
+    ),
   /** Stop on a running background command: the engine's own stop. */
   stopBackground: (chat: string, id: string) =>
-    call<{ stopping: boolean }>('POST', `/api/chats/${chat}/background/${id}/stop`, {}),
+    call<{ stopping: boolean }>('Stop', 'POST', `/api/chats/${chat}/background/${id}/stop`, {}),
   /** Clear: the chat's ended background commands go. */
-  clearBackground: (chat: string) => call<{ cleared: boolean }>('DELETE', `/api/chats/${chat}/background`),
+  clearBackground: (chat: string) =>
+    call<{ cleared: boolean }>('Clear', 'DELETE', `/api/chats/${chat}/background`),
   /** The person's like (0057): it reaches the message's agent. */
   like: (chat: string, message: string) =>
-    call<{ reaction: Reaction; did: string }>('PUT', `/api/chats/${chat}/messages/${message}/like`, {}),
+    call<{ reaction: Reaction; did: string }>(
+      'Like',
+      'PUT',
+      `/api/chats/${chat}/messages/${message}/like`,
+      {},
+    ),
   /** Answers a room chat's question: it starts the asking agent's turn. */
   answerQuestion: async (
     question: Question,
@@ -785,91 +724,100 @@ export const api = {
     files: readonly File[] = [],
     all?: readonly Given[],
   ) => {
-    const saved = await upload(question.chat, files);
+    const saved = await upload('Answer', question.chat, files);
     const answers =
       all &&
       (await Promise.all(
         all.map(async (g) => {
-          const named = await upload(question.chat, g.files ?? []);
+          const named = await upload('Answer', question.chat, g.files ?? []);
           return { pick: g.pick, words: g.words, files: named.length ? named : undefined };
         }),
       ));
-    return call<{ question: Question; turn: string }>('POST', `/api/questions/${question.id}/answer`, {
-      pick,
-      words,
-      files: saved.length ? saved : undefined,
-      answers,
-    });
+    return call<{ question: Question; turn: string }>(
+      'Answer',
+      'POST',
+      `/api/questions/${question.id}/answer`,
+      {
+        pick,
+        words,
+        files: saved.length ? saved : undefined,
+        answers,
+      },
+    );
   },
   /** Takes the like back: the mark goes, and nothing it did is undone. */
   unlike: (chat: string, message: string) =>
-    call<{ removed: boolean }>('DELETE', `/api/chats/${chat}/messages/${message}/like`),
-  pauses: () => call<Pauses>('GET', '/api/pauses'),
+    call<{ removed: boolean }>('Like', 'DELETE', `/api/chats/${chat}/messages/${message}/like`),
+  pauses: () => call<Pauses>('Pauses', 'GET', '/api/pauses'),
   // Each answers every pause as it is then.
-  pause: (scope: PauseScope) => call<Pauses>('POST', '/api/pauses', scope),
-  resume: (scope: PauseScope) => call<Pauses>('POST', '/api/pauses/resume', scope),
+  pause: (scope: PauseScope) => call<Pauses>('Pause', 'POST', '/api/pauses', scope),
+  resume: (scope: PauseScope) => call<Pauses>('Resume', 'POST', '/api/pauses/resume', scope),
   /** Stop now: ends the scope's turns and the commands they started; carry-ons wait for Restart. */
-  stop: (scope: PauseScope) => call<Pauses>('POST', '/api/pauses/stop', scope),
+  stop: (scope: PauseScope) => call<Pauses>('Stop', 'POST', '/api/pauses/stop', scope),
   approve: (chat: string, request: string, allow: boolean) =>
-    call<unknown>('POST', `/api/chats/${chat}/approvals/${request}`, { allow }),
-  turns: (chat: string) => call<TurnTimeline[]>('GET', `/api/chats/${chat}/turns`),
+    call<unknown>('Answer', 'POST', `/api/chats/${chat}/approvals/${request}`, { allow }),
+  turns: (chat: string) => call<TurnTimeline[]>('Diagnostics', 'GET', `/api/chats/${chat}/turns`),
   /** What agents reported got in their way (0048), newest first. */
-  friction: () => call<{ friction: FrictionReport[] }>('GET', '/api/friction').then((f) => f.friction),
-  engine: (engine: string) => call<Engine>('GET', `/api/engines/${engine}`),
-  checkEngine: (engine: string) => call<unknown>('POST', `/api/engines/${engine}/update`),
-  accounts: () => call<{ accounts: Account[] }>('GET', '/api/accounts').then((a) => a.accounts),
-  addAccount: (engine: string, name: string) => call<Account>('POST', '/api/accounts', { engine, name }),
+  friction: () =>
+    call<{ friction: FrictionReport[] }>('Friction', 'GET', '/api/friction').then((f) => f.friction),
+  engine: (engine: string) => call<Engine>('Engine', 'GET', `/api/engines/${engine}`),
+  checkEngine: (engine: string) => call<unknown>('Update', 'POST', `/api/engines/${engine}/update`),
+  accounts: () => call<{ accounts: Account[] }>('Accounts', 'GET', '/api/accounts').then((a) => a.accounts),
+  addAccount: (engine: string, name: string) =>
+    call<Account>('Add', 'POST', '/api/accounts', { engine, name }),
   renameAccount: (account: string, name: string) =>
-    call<Account>('PATCH', `/api/accounts/${account}`, { name }),
-  removeAccount: (account: string) => call<unknown>('DELETE', `/api/accounts/${account}`),
-  signOut: (account: string) => call<unknown>('POST', `/api/accounts/${account}/sign-out`),
+    call<Account>('Rename', 'PATCH', `/api/accounts/${account}`, { name }),
+  removeAccount: (account: string) => call<unknown>('Remove', 'DELETE', `/api/accounts/${account}`),
+  signOut: (account: string) => call<unknown>('Sign out', 'POST', `/api/accounts/${account}/sign-out`),
   /** With `device`, a device code instead of the browser page (0033). */
   signIn: (account: string, device?: boolean) =>
-    call<unknown>('POST', `/api/accounts/${account}/sign-in`, device ? { device } : undefined),
+    call<unknown>('Sign-in', 'POST', `/api/accounts/${account}/sign-in`, device ? { device } : undefined),
   signInCode: (account: string, code: string) =>
-    call<unknown>('POST', `/api/accounts/${account}/sign-in/code`, { code }),
-  cancelSignIn: (account: string) => call<unknown>('DELETE', `/api/accounts/${account}/sign-in`),
+    call<unknown>('Sign-in', 'POST', `/api/accounts/${account}/sign-in/code`, { code }),
+  cancelSignIn: (account: string) => call<unknown>('Cancel', 'DELETE', `/api/accounts/${account}/sign-in`),
   models: (account: string) =>
-    call<{ models: Model[] }>('GET', `/api/accounts/${account}/models`).then((m) => m.models),
+    call<{ models: Model[] }>('Models', 'GET', `/api/accounts/${account}/models`).then((m) => m.models),
   /** Whether this computer opens Gathr at login, as the system says now. */
-  app: () => call<AppState>('GET', '/api/app'),
+  app: () => call<AppState>('Update', 'GET', '/api/app'),
   /** Update: installs the ready release now; what runs is stopped and carries on after. */
-  updateApp: () => call<unknown>('POST', '/api/app/update', { install: true }),
-  checkApp: () => call<unknown>('POST', '/api/app/update'),
-  startup: () => call<{ on: boolean }>('GET', '/api/startup').then((s) => s.on),
-  setStartup: (on: boolean) => call<{ on: boolean }>('PUT', '/api/startup', { on }).then((s) => s.on),
+  updateApp: () => call<unknown>('Update', 'POST', '/api/app/update', { install: true }),
+  checkApp: () => call<unknown>('Update', 'POST', '/api/app/update'),
+  startup: () => call<{ on: boolean }>('Open at login', 'GET', '/api/startup').then((s) => s.on),
+  setStartup: (on: boolean) =>
+    call<{ on: boolean }>('Change', 'PUT', '/api/startup', { on }).then((s) => s.on),
   /** The agents, and the removed ones apart, for their old messages (0069). */
-  agents: () => call<{ agents: Agent[]; removed: Named[] }>('GET', '/api/agents'),
-  addAgent: (agent: AgentDraft) => call<Agent>('POST', '/api/agents', agent),
+  agents: () => call<{ agents: Agent[]; removed: Named[] }>('Agents', 'GET', '/api/agents'),
+  addAgent: (agent: AgentDraft) => call<Agent>('Add', 'POST', '/api/agents', agent),
   /** Add agent, from the card of an agent the assistant proposed: as proposed, or as the Agents screen's form says. */
   addProposedAgent: (message: string, agent?: AgentDraft) =>
-    call<{ agent: Agent; message: Message }>('POST', `/api/proposals/${message}/add`, agent ?? {}),
+    call<{ agent: Agent; message: Message }>('Add', 'POST', `/api/proposals/${message}/add`, agent ?? {}),
   /** Save, from the card of a change the assistant proposed to an agent or a project. */
   saveProposedChange: (message: string) =>
-    call<{ message: Message }>('POST', `/api/proposals/${message}/save`),
+    call<{ message: Message }>('Save', 'POST', `/api/proposals/${message}/save`),
   saveAgent: ({ id, ...agent }: AgentDraft & { id: string }) =>
-    call<Agent>('PATCH', `/api/agents/${id}`, agent),
+    call<Agent>('Save', 'PATCH', `/api/agents/${id}`, agent),
   /** What deleting the project or agent would do, for the confirm's words. */
-  deleteCounts: (kind: Deletable, id: string) => call<DeleteCounts>('GET', `/api/${kind}s/${id}/delete`),
+  deleteCounts: (kind: Deletable, id: string) =>
+    call<DeleteCounts>('Counts', 'GET', `/api/${kind}s/${id}/delete`),
   /** What it did, and the folders it couldn't remove yet (`left`). */
   delete: (kind: Deletable, id: string) =>
-    call<DeleteCounts & { left: string[] }>('DELETE', `/api/${kind}s/${id}`),
-  skills: () => call<{ folder: string; skills: Skill[] }>('GET', '/api/skills'),
+    call<DeleteCounts & { left: string[] }>('Delete', 'DELETE', `/api/${kind}s/${id}`),
+  skills: () => call<{ folder: string; skills: Skill[] }>('Skills', 'GET', '/api/skills'),
   /** The skill with its SKILL.md's text after the front matter; none without a SKILL.md. */
   skill: (name: string) =>
-    call<Skill & { text: string | null }>('GET', `/api/skills/${encodeURIComponent(name)}`),
+    call<Skill & { text: string | null }>('Skill', 'GET', `/api/skills/${encodeURIComponent(name)}`),
   enableSkill: (name: string, enabled: boolean) =>
-    call<Skill>('PATCH', `/api/skills/${encodeURIComponent(name)}`, { enabled }),
+    call<Skill>('Save', 'PATCH', `/api/skills/${encodeURIComponent(name)}`, { enabled }),
   /** Deletes its folder. */
-  removeSkill: (name: string) => call<unknown>('DELETE', `/api/skills/${encodeURIComponent(name)}`),
+  removeSkill: (name: string) => call<unknown>('Remove', 'DELETE', `/api/skills/${encodeURIComponent(name)}`),
   newSkill: (skill: { name: string; description: string; text: string }) =>
-    call<Skill>('POST', '/api/skills', skill),
+    call<Skill>('Add', 'POST', '/api/skills', skill),
   /** One Markdown file as a skill of its own: named by its front matter, else by the file's name. */
   addSkillFile: (file: File) =>
-    call<Skill>('POST', `/api/skills?file=${encodeURIComponent(file.name)}`, file).then((s) => s.name),
+    call<Skill>('Add', 'POST', `/api/skills?file=${encodeURIComponent(file.name)}`, file).then((s) => s.name),
   /** A zipped skill folder, such as a Claude `.skill` file, unpacked as a new skill. */
   addSkillZip: (file: File) =>
-    call<Skill>('POST', `/api/skills?zip=${encodeURIComponent(file.name)}`, file).then((s) => s.name),
+    call<Skill>('Add', 'POST', `/api/skills?zip=${encodeURIComponent(file.name)}`, file).then((s) => s.name),
   /** A folder picked with its files, each sent with its path inside it: the skill's name is the folder's. */
   addSkillFolder: async (files: readonly File[]) => {
     const parts = (f: File) => f.webkitRelativePath.split('/');
@@ -880,34 +828,37 @@ export const api = {
     kept.sort((a, b) => Number(inner(b) === 'SKILL.md') - Number(inner(a) === 'SKILL.md'));
     for (const [i, file] of kept.entries()) {
       const path = `/api/skills/${encodeURIComponent(name)}/files?path=${encodeURIComponent(inner(file))}`;
-      await call<unknown>('POST', i === 0 ? `${path}&new=true` : path, file);
+      await call<unknown>('Add', 'POST', i === 0 ? `${path}&new=true` : path, file);
     }
     return name;
   },
   /** Opens its folder in the system's file manager: the desktop window only. */
-  openSkill: (name: string) => call<unknown>('POST', `/api/skills/${encodeURIComponent(name)}/open`),
+  openSkill: (name: string) => call<unknown>('Open', 'POST', `/api/skills/${encodeURIComponent(name)}/open`),
   /** Every place in Memory: About you, each project, each agent. */
-  memory: () => call<{ folder: string; places: MemoryPlace[] }>('GET', '/api/memory'),
+  memory: () => call<{ folder: string; places: MemoryPlace[] }>('Memory', 'GET', '/api/memory'),
   /** A place's notes, newest first, and its file. */
-  memoryPlace: (place: string) => call<MemoryShown>('GET', memoryPath(place)),
-  addNote: (place: string, text: string) => call<MemoryShown>('POST', memoryPath(place), { text }),
+  memoryPlace: (place: string) => call<MemoryShown>('Memory', 'GET', memoryPath(place)),
+  addNote: (place: string, text: string) => call<MemoryShown>('Add', 'POST', memoryPath(place), { text }),
   changeNote: (place: string, was: string, text: string) =>
-    call<MemoryShown>('PATCH', memoryPath(place), { was, text }),
-  removeNote: (place: string, text: string) => call<MemoryShown>('DELETE', memoryPath(place), { text }),
+    call<MemoryShown>('Save', 'PATCH', memoryPath(place), { was, text }),
+  removeNote: (place: string, text: string) =>
+    call<MemoryShown>('Remove', 'DELETE', memoryPath(place), { text }),
   /** Everything scheduled in every chat, oldest first. */
-  schedules: () => call<{ schedules: Schedule[] }>('GET', '/api/schedules').then((s) => s.schedules),
+  schedules: () =>
+    call<{ schedules: Schedule[] }>('Scheduled', 'GET', '/api/schedules').then((s) => s.schedules),
   /** One schedule with its last runs, newest first. */
-  schedule: (id: string) => call<ScheduleShown>('GET', `/api/schedules/${id}`),
+  schedule: (id: string) => call<ScheduleShown>('Scheduled', 'GET', `/api/schedules/${id}`),
   enableSchedule: (id: string, enabled: boolean) =>
-    call<Schedule>('PATCH', `/api/schedules/${id}`, { enabled }),
-  deleteSchedule: (id: string) => call<unknown>('DELETE', `/api/schedules/${id}`),
+    call<Schedule>('Change', 'PATCH', `/api/schedules/${id}`, { enabled }),
+  deleteSchedule: (id: string) => call<unknown>('Delete', 'DELETE', `/api/schedules/${id}`),
   /** A run at once: the next time stays. */
-  runSchedule: (id: string) => call<{ chat: string; turn: string }>('POST', `/api/schedules/${id}/run`),
+  runSchedule: (id: string) =>
+    call<{ chat: string; turn: string }>('Run', 'POST', `/api/schedules/${id}/run`),
   /** Computer use: whether it's on, Pause, and each agent using it. */
-  computer: () => call<Computer>('GET', '/api/computer'),
-  pauseComputer: (paused: boolean) => call<Computer>('POST', '/api/computer/pause', { paused }),
+  computer: () => call<Computer>('Computer', 'GET', '/api/computer'),
+  pauseComputer: (paused: boolean) => call<Computer>('Pause', 'POST', '/api/computer/pause', { paused }),
   /** Every tool on the web, each enabled one's state asked of it now. */
-  tools: () => call<{ tools: WebTool[] }>('GET', '/api/tools').then((t) => t.tools),
+  tools: () => call<{ tools: WebTool[] }>('Tools', 'GET', '/api/tools').then((t) => t.tools),
   /** One tool, with its actions when it's connected; with a Client ID, the address its admin gives that app. */
   tool: (id: string) =>
     call<
@@ -916,37 +867,43 @@ export const api = {
           /** A tool on this PC: its variables that have no value yet, by name. */
           empty?: string[];
         }
-    >('GET', `/api/tools/${id}`),
+    >('Tool', 'GET', `/api/tools/${id}`),
   /** What Gathr would run for text pasted from a tool's instructions. Nothing runs. */
-  readTool: (text: string) => call<PcRead>('POST', '/api/tools/read', { text }),
+  readTool: (text: string) => call<PcRead>('Read', 'POST', '/api/tools/read', { text }),
   /** Saves a tool on this PC and starts it: saved even when it doesn't start. */
-  addPcTool: (tool: { text: string; name?: string }) => call<{ tool: WebTool }>('POST', '/api/tools', tool),
+  addPcTool: (tool: { text: string; name?: string }) =>
+    call<{ tool: WebTool }>('Add', 'POST', '/api/tools', tool),
   /** What a tool on this PC runs, pasted again, and its name: it starts again. */
   changePcTool: (id: string, change: { text: string; name?: string }) =>
-    call<WebTool>('PATCH', `/api/tools/${id}`, change),
+    call<WebTool>('Save', 'PATCH', `/api/tools/${id}`, change),
   /** Starts again a tool on this PC that didn't start. */
-  startTool: (id: string) => call<{ state: WebTool['state'] }>('POST', `/api/tools/${id}/start`),
+  startTool: (id: string) => call<{ state: WebTool['state'] }>('Start', 'POST', `/api/tools/${id}/start`),
   /**
    * Gathr connects to the link: the tool saved, or what it needs first. One that signs in where Gathr can't register
    * itself says so, with the address its admin gives the app they make for Gathr.
    */
   addTool: (tool: { link: string; name?: string; key?: string }) =>
-    call<{ tool?: WebTool; needs?: 'key' | 'sign_in' } & NeedsClient>('POST', '/api/tools', tool),
+    call<{ tool?: WebTool; needs?: 'key' | 'sign_in' } & NeedsClient>('Add', 'POST', '/api/tools', tool),
   /** A new key is saved only when the tool takes it. */
   changeTool: (id: string, change: { enabled?: boolean; key?: string }) =>
-    call<WebTool>('PATCH', `/api/tools/${id}`, change),
-  removeTool: (id: string) => call<unknown>('DELETE', `/api/tools/${id}`),
+    call<WebTool>('Save', 'PATCH', `/api/tools/${id}`, change),
+  removeTool: (id: string) => call<unknown>('Remove', 'DELETE', `/api/tools/${id}`),
   /**
    * Opens the tool's sign-in page in the browser; its end comes live as `tools` with this `sign_in`. A Client ID given
    * is used, and kept once signed in; a tool signing in again without one uses its own. One that needs a Client ID
    * and has none answers so instead.
    */
   signInTool: (tool: ({ link: string; name?: string } | { tool: string }) & ClientGiven) =>
-    call<{ sign_in: string; url: string } | Required<NeedsClient>>('POST', '/api/tools/sign-in', tool),
-  cancelToolSignIn: (signIn: string) => call<unknown>('DELETE', `/api/tools/sign-in/${signIn}`),
+    call<{ sign_in: string; url: string } | Required<NeedsClient>>(
+      'Sign-in',
+      'POST',
+      '/api/tools/sign-in',
+      tool,
+    ),
+  cancelToolSignIn: (signIn: string) => call<unknown>('Cancel', 'DELETE', `/api/tools/sign-in/${signIn}`),
   /** A reference's events, as `gathr diag trace` shows them, in a turn's timeline shape. */
   trace: (ref: string) =>
-    call<{ events: TraceRow[] }>('GET', `/api/trace/${ref}`).then(({ events }) =>
+    call<{ events: TraceRow[] }>('Diagnostics', 'GET', `/api/trace/${ref}`).then(({ events }) =>
       events.map(
         (e): TurnEvent => ({
           at_ms: e.offset_ms,

@@ -8,6 +8,7 @@ import { Face } from '../components/Face';
 import { fileName, onWindows, pathKey, split } from '../components/files';
 import { IconButton } from '../components/IconButton';
 import { StateMark } from '../components/StateMark';
+import { zoom } from '../zoom';
 import type { Opened } from './Files';
 import { notesOf, noteText, type Part } from './note';
 import { isPage, PageFrame } from './PageFrame';
@@ -408,13 +409,15 @@ export function DesignTab({ chat, design, room, open, onShow, onAnswer, onNote }
     made
       .filter((m) => pathKey(m.note.page) === pathKey(page))
       .map(({ n, settled, note: { kind, words, find } }) => ({ n, settled, kind, words, find }));
-  // A part clicked: the note box opens by it, kept inside the tab.
+  // A part clicked: the note box opens by it, kept inside the tab. Boxes are in the window's pixels, the note's place in
+  // the page's (zoom.ts).
   const onPart = (i: number) => (part: Part, at: DOMRect, focus: boolean) => {
     const t = tab.current?.getBoundingClientRect();
     if (!t) return;
-    const left = Math.max(8, Math.min(at.left - t.left, t.width - NOTE - 8));
-    const below = at.bottom - t.top + 8;
-    const top = below + NOTE_HIGH < t.height ? below : Math.max(8, at.top - t.top - NOTE_HIGH - 8);
+    const z = zoom();
+    const left = Math.max(8, Math.min((at.left - t.left) / z, t.width / z - NOTE - 8));
+    const below = (at.bottom - t.top) / z + 8;
+    const top = below + NOTE_HIGH < t.height / z ? below : Math.max(8, (at.top - t.top) / z - NOTE_HIGH - 8);
     setAsking({ part, page: options[i].path, letter: letter(i), left, top, focus });
   };
   // Drawn once the folder is read, so the first load is not followed by a second.

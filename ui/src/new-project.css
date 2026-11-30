@@ -1,6 +1,6 @@
 /* New project: the one dialog (components/Dialog.tsx) holding Settings > Projects' rows and team editor. */
 .new-project {
-  width: min(560px, calc(100vw - 32px));
+  width: min(560px, calc(var(--vw) - 32px));
 }
 .new-project .settings-col {
   width: auto;

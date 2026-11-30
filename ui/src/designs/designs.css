@@ -57,7 +57,7 @@
 }
 .designs-page {
   display: flex;
-  height: max(360px, calc(100vh - 230px));
+  height: max(360px, calc(var(--vh) - 230px));
   margin-top: 18px;
   overflow: hidden;
   border: 1px solid var(--border);

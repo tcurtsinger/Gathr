@@ -9,7 +9,7 @@
   flex-direction: column;
   gap: 8px;
   width: 330px;
-  max-width: calc(100vw - 68px);
+  max-width: calc(var(--vw) - 68px);
   pointer-events: none;
 }
 .corner:empty {

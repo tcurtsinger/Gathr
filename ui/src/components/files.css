@@ -95,15 +95,15 @@ button.file-face:has(img) {
    larger than most of the window and shrinks with it, so its x stays clear of the window's own buttons; a click
    beside it closes it. */
 .dialog.file-view {
-  width: 100vw;
-  height: 100dvh;
+  width: var(--vw);
+  height: var(--vh);
   border: 0;
   border-radius: 0;
   background: transparent;
 }
 .file-stage {
-  --wide: min(86vw, 100vw - 96px);
-  --tall: min(86dvh, 100dvh - 112px);
+  --wide: min(calc(var(--vw) * 0.86), var(--vw) - 96px);
+  --tall: min(calc(var(--vh) * 0.86), var(--vh) - 112px);
   display: grid;
   flex: 1;
   min-height: 0;

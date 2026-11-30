@@ -14,7 +14,7 @@ import { clock, LeadMark, type People, Words } from './Room';
 import '../components/popover-panel.css';
 import './questions.css';
 
-/** Whether the question waits for the person's answer: not answered, nor closed when its chat was archived. */
+/** Whether the question waits for the person's answer: not answered, nor closed (its chat archived, its agent deleted). */
 export const waits = (q: Question) => !q.answered && !q.closed;
 
 /** Sends the person's answer, or with `all` an answer to each of several questions: it fails with the service's refusal. */
@@ -35,6 +35,7 @@ export function QuestionCard(props: { question: Question; people: People; onAnsw
   const { question: q, people, onAnswer } = props;
   const open = waits(q);
   const answer = split(q.words ?? '');
+  const closed = q.agent_deleted ? `${q.name} was deleted` : 'Closed when archived';
   return (
     <div className="room-item room-turn">
       <span className="room-who">
@@ -59,7 +60,7 @@ export function QuestionCard(props: { question: Question; people: People; onAnsw
             onAnswer && <Choose question={q} onAnswer={onAnswer} />
           )
         ) : q.closed ? (
-          <p className="room-closed">Closed when archived</p>
+          <p className="room-closed">{closed}</p>
         ) : q.parts ? (
           <div className="room-answer">
             <div className="room-line">
@@ -84,7 +85,7 @@ export function QuestionCard(props: { question: Question; people: People; onAnsw
             </dl>
           </div>
         ) : q.closed ? (
-          <p className="room-closed">Closed when archived</p>
+          <p className="room-closed">{closed}</p>
         ) : (
           <div className="room-answer">
             <div className="room-line">

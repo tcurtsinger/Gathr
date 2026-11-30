@@ -1,6 +1,7 @@
 import { ArrowLeft, ArrowRight, Globe, Lock, Plus, RotateCw, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { IconButton } from '../components/IconButton';
+import { zoom } from '../zoom';
 import { PageQuestion } from './PageQuestion';
 import { onCursor, onFrame, say, selected, useBrowser } from './pages';
 import './browser.css';
@@ -368,11 +369,14 @@ function Screen({
   );
 }
 
-/** Where an event is over the box, in the page's own pixels: inside its border, the box is the page's size. */
+/**
+ * Where an event is over the box, in the page's own pixels: inside its border, the box is the page's size. The event's
+ * place is in the window's pixels (zoom.ts).
+ */
 function at(el: HTMLElement, e: { clientX: number; clientY: number }) {
   const r = el.getBoundingClientRect();
   return {
-    x: Math.round(e.clientX - r.left - el.clientLeft),
-    y: Math.round(e.clientY - r.top - el.clientTop),
+    x: Math.round((e.clientX - r.left) / zoom() - el.clientLeft),
+    y: Math.round((e.clientY - r.top) / zoom() - el.clientTop),
   };
 }
