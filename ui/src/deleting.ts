@@ -5,8 +5,6 @@ export interface DeleteCounts {
   /** Chats and projects deleted; a project's own delete counts the project itself. */
   chats: number;
   projects: number;
-  /** The agent's open tasks cancelled in chats that stay. */
-  tasks: number;
   /** Who becomes lead where the agent led, by name. */
   leads: string[];
 }
@@ -18,9 +16,9 @@ const list = (names: string[]) =>
   names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 
 /**
- * The confirm's words (the owner's, 0069): what is deleted, then the tasks cancelled, then who becomes
- * lead, then "Files are kept." when anything with files is deleted. The project being deleted is named
- * in the question, so its body counts only its chats.
+ * The confirm's words (the owner's, 0069): what is deleted, then who becomes lead, then "Files are kept."
+ * when anything with files is deleted. The project being deleted is named in the question, so its body
+ * counts only its chats.
  */
 export function deleteBody(kind: Deletable, c: DeleteCounts): string {
   const projects = kind === 'project' ? 0 : c.projects;
@@ -28,7 +26,6 @@ export function deleteBody(kind: Deletable, c: DeleteCounts): string {
   const files = kind === 'project' || deleted.length > 0;
   return [
     deleted.length > 0 && `${deleted.join(' and ')} will be deleted.`,
-    c.tasks > 0 && `${count(c.tasks, 'task')} will be cancelled.`,
     c.leads.length === 1 && `${c.leads[0]} becomes lead.`,
     c.leads.length > 1 && `${list(c.leads)} become leads.`,
     files && 'Files are kept.',

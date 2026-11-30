@@ -20,7 +20,7 @@ interface Props {
   /** Settings > Projects, at this project. */
   onProjectSettings: (project: string, opener: HTMLElement | null) => void;
   onDeleteProject: (project: Project, opener: HTMLElement | null) => void;
-  /** Under New: the Tasks flyout. */
+  /** Under New: Search. */
   actions?: ReactNode;
   /** Under Search: the assistant's row, lit while its chat is open, with its chat's mark. */
   assistant?: { agent: FaceOf; open: boolean; mark?: ChatMark | null; onOpen: () => void };
