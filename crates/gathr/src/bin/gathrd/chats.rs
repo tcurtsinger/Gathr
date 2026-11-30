@@ -29,8 +29,6 @@ pub enum Cmd {
         agents: usize,
         /// The names picked from the window's `@` list, as kept (`picks::kept`).
         picks: Option<String>,
-        /// What a reply answers (0076), checked: none for a message on the main line.
-        target: gathr::replies::Target,
         /// The AI app outside Gathr that sent it for the person (`from_app`), by the name it gave.
         app: Option<String>,
         /// The request's trace: the turn's too, so one reference finds both.

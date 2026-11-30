@@ -692,7 +692,7 @@ impl Task {
     }
 
     /// The turn's ask, to send it again: a compaction has none, only its command. The person's message
-    /// goes again as its agent read it, after Gathr's line (0076, 0028).
+    /// goes again as its agent read it, after Gathr's line (0028).
     pub(super) async fn text_of(&self, turn: &str) -> String {
         if self.compactions.contains(turn) {
             return super::compact::COMMAND.to_string();

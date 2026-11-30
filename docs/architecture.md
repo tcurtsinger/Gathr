@@ -66,7 +66,7 @@ renewal gate as every start does, and past 30 s its answer is let go but it is n
 ## Chats, projects and the room
 
 A chat has one to five agents; team chats have a lead.
-The service persists messages, replies, reactions, the person's likes, where the person left off, chat names, a board,
+The service persists messages, replies, reactions, the person's likes, chat names, a board,
 questions to the person, pause/Stop, usage holds and archives.
 Agents use Gathr's MCP server at `/mcp`, each engine with a token of its own, to read the chat (`read_chat`), react,
 set a board line, ask the person, keep a note in Memory (`note`), put a table, a chart, a flow, math steps, a diagram
@@ -94,7 +94,7 @@ message would. An agent it proposes is a block of kind `agent`; Add agent adds i
 Words an AI app outside Gathr sends (`send` at `/api/mcp`) are the person's message, sent by their route, with the
 app's name kept in `from_app`; a turn they open is `opened` `app`, and the agent reads one line of Gathr's naming the
 app before them (`replies::line`); every agent hears them as the app's, another AI agent and not the person, in its
-catch-up, `read_chat`, a check and a reply's line (`from_app::speaker`). The window draws them as the app's, under its
+catch-up, `read_chat` and a check (`from_app::speaker`). The window draws them as the app's, under its
 logo and name: "Claude" or "Codex" for those apps; another keeps the name it gave, under OpenAI's logo for a ChatGPT or
 OpenAI app, else Connect's mark (`ui/src/components/EngineLogo.tsx`).
 Scheduled work (`schedules.rs`, `gathrd/scheduled.rs`, migrations 0079 and 0080): what an agent scheduled, with a short

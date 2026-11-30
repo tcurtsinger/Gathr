@@ -362,13 +362,12 @@ impl Task {
                 agent,
                 agents,
                 picks,
-                target,
                 app,
                 trace,
                 reply,
             } => {
                 let sent = self
-                    .send(chat, (text, picks, target), (agent, agents), (trace, app))
+                    .send(chat, (text, picks), (agent, agents), (trace, app))
                     .await;
                 let _ = reply.send(sent);
             }

@@ -1,11 +1,10 @@
 //! The person's message reaching the agent it is sent to: into the agent's running turn in the chat,
-//! else a turn of its own. A reply under a message (0076) keeps what it answers; sent to several agents
-//! (0028), each other one gets Gathr's copy (`liked.rs`). Each agent reads Gathr's line naming what a
-//! reply answers and who else got it before the person's words.
+//! else a turn of its own. Sent to several agents (0028), each other one gets Gathr's copy (`liked.rs`).
+//! Each agent reads Gathr's line naming who else got it before the person's words.
 
 use gathr::event::Event;
 use gathr::ids::{now_us, ulid};
-use gathr::replies::{self, Target};
+use gathr::replies;
 use gathr::store;
 use gathr::words::Opened;
 use serde_json::{Value, json};
@@ -17,26 +16,23 @@ impl Task {
     pub(super) async fn send(
         &mut self,
         chat: String,
-        (text, picks, target): (String, Option<String>, Target),
+        (text, picks): (String, Option<String>),
         (agent, agents): (Option<String>, usize),
         (trace, app): (String, Option<String>),
     ) -> Result<Value, Failed> {
         // A reply kept unsaved goes in first, before the message that follows it.
         self.save_unsaved().await;
-        // Gathr's line before the words says what a reply answers, and who else got it (0028).
-        let opened = match (target.is_reply(), agents > 1) {
-            (true, _) => Opened::Reply,
-            (false, true) => Opened::Picked,
-            (false, false) if app.is_some() => Opened::App,
+        // Gathr's line before the words says who else got it (0028).
+        let opened = match (agents > 1, app.is_some()) {
+            (true, _) => Opened::Picked,
+            (false, true) => Opened::App,
             (false, false) => Opened::Person,
         };
         if let Some(ids) = self.steerable(&chat, agent.as_deref()) {
             // G13: into the turn under way. Claude Code reads it after the step it's on and
             // says so (`Frame::Read`), as Esc-free typing does in its terminal.
             // Never sent on to the engine unsaved: its answer would answer a message nobody has.
-            let saved = self
-                .db_person_message(&ids, &text, (picks, target), app)
-                .await;
+            let saved = self.db_person_message(&ids, &text, picks, app).await;
             let (message, read) = saved.map_err(|why| self.fail_send(&ids, why))?;
             if let Err(e) = self.write_user(&read, Some(&ids.turn)).await {
                 return Err(self.fail_send(&ids, format!("Claude Code didn't take it: {e}")));
@@ -59,7 +55,6 @@ impl Task {
             person: true,
         };
         let (row, said) = (ids.clone(), text.clone());
-        let replying = target.clone();
         // The turn and the message that opens it are one write, as Gathr's own are: a check between
         // two would see the person's turn move the chat, and not that they wrote (0052).
         let saved = self.chats.writer.call(move |conn| {
@@ -67,10 +62,7 @@ impl Task {
             let of = (row.agent.as_deref(), row.answers.as_deref());
             store::add_turn(&tx, &row.chat, &row.turn, &row.trace, of, opened)?;
             let (chat, turn, picks) = (&row.chat, &row.turn, picks.as_deref());
-            let mut message = match replying.is_reply() {
-                true => store::add_reply(&tx, chat, turn, &said, picks, &replying)?,
-                false => store::add_person_message(&tx, chat, turn, &said, picks)?,
-            };
+            let mut message = store::add_person_message(&tx, chat, turn, &said, picks)?;
             if let Some(app) = &app {
                 gathr::from_app::mark(&tx, &mut message, app)?;
             }
@@ -94,7 +86,6 @@ impl Task {
                 .attr("gathr.message.id", message["id"].clone())
                 .attr("gathr.turn.id", ids.turn.clone())
                 .attr("gathr.message.chars", text.chars().count())
-                .attr("gathr.reply.to", json!(target.reply_to))
                 .attr("gathr.send.agents", agents),
         );
         let queued = Queued {

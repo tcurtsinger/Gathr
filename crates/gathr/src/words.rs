@@ -9,7 +9,6 @@ pub use counted::{Counted, counted};
 pub const CARRY_ON: i64 = 2;
 pub const CHECK: i64 = 6;
 pub const LAST_WORD: i64 = 2;
-pub const REPLY: i64 = 3;
 pub const PICKED: i64 = 1;
 pub const SCHEDULED: i64 = 1;
 pub const BRIEF: i64 = 1;
@@ -26,9 +25,6 @@ pub enum Opened {
     Check,
     /// The lead's last word on what members questioned (0080).
     LastWord,
-    /// The person replied under a message (0076): Gathr's line names what the reply answers, and who
-    /// else got it.
-    Reply,
     /// The person picked several agents (0028): Gathr's line names the others. Or the person answered a
     /// question: the line carries the answer (`questions`).
     Picked,
@@ -61,7 +57,6 @@ impl Opened {
             Opened::CarryOn => "carry_on",
             Opened::Check => "check",
             Opened::LastWord => "last_word",
-            Opened::Reply => "reply",
             Opened::Picked => "picked",
             Opened::Scheduled => "scheduled",
             Opened::Brief => "brief",
@@ -81,7 +76,6 @@ impl Opened {
             Opened::CarryOn => Some(CARRY_ON),
             Opened::Check => Some(CHECK),
             Opened::LastWord => Some(LAST_WORD),
-            Opened::Reply => Some(REPLY),
             Opened::Picked => Some(PICKED),
             Opened::Scheduled => Some(SCHEDULED),
             Opened::Brief => Some(BRIEF),

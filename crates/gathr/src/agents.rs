@@ -112,8 +112,6 @@ pub enum Refused {
     NoAccount,
     /// The account is being removed.
     Removing,
-    /// An agent moved one into or out of Full approvals, which decide which pushes ask.
-    Pushes,
     /// The account, model or effort it was checked with changed before it was saved.
     Moved,
     Picture,
@@ -131,9 +129,6 @@ impl Refused {
             Refused::Moved => "The agent changed meanwhile. Try again.",
             Refused::Picture => "Choose a shape, eyes and colour from the lists",
             Refused::Description => "One line, 80 characters at most",
-            Refused::Pushes => {
-                "Full approvals decide which pushes ask, which only the person changes"
-            }
         }
     }
 }
@@ -229,13 +224,11 @@ pub fn add(conn: &Connection, agent: &Agent, removing: &HashSet<String>) -> Save
 
 /// Applies `change` to the agent as saved now, and saves it: in one call on the writer, so nothing
 /// saved since a read is lost. `checked` is the agent the model and effort were checked as: one
-/// whose account, model or effort came out otherwise is refused, never saved unchecked. An agent
-/// (`by_agent`) never moves one into or out of Full, which decides which pushes ask (0043 C5a).
+/// whose account, model or effort came out otherwise is refused, never saved unchecked.
 pub fn change(
     conn: &Connection,
     checked: &Agent,
     change: Change,
-    by_agent: bool,
     removing: &HashSet<String>,
 ) -> Saved {
     let Some(current) = get(conn, &checked.id)? else {
@@ -245,10 +238,6 @@ pub fn change(
     let engine = |a: &Agent| (a.account.clone(), a.model.clone(), a.effort.clone());
     if engine(&next) != engine(checked) {
         return Ok(Err(Refused::Moved));
-    }
-    let full = |a: &Agent| a.approvals == Approvals::Full;
-    if by_agent && full(&next) != full(&current) {
-        return Ok(Err(Refused::Pushes));
     }
     update(conn, &next, removing)
 }
