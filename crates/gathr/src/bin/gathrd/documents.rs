@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::api::{State, Trace};
-use crate::files::{safe, tree_of};
+use crate::files::{safe, shown_from};
 use crate::routes::{Fail, fail};
 
 pub fn routes() -> Router<Arc<State>> {
@@ -48,8 +48,8 @@ async fn pdf(
     Path(chat): Path<String>,
     Query(q): Query<Shown>,
 ) -> Result<Response, Fail> {
-    let tree = tree_of(&s, &t, &chat, "PDF failed").await?;
-    let read = tokio::task::spawn_blocking(move || documents::pdf(&tree.roots(), &q.path)).await;
+    let roots = shown_from(&s, &t, &chat, "PDF failed").await?;
+    let read = tokio::task::spawn_blocking(move || documents::pdf(&roots, &q.path)).await;
     match read {
         Ok(Ok(bytes)) => Ok((safe("application/pdf"), bytes).into_response()),
         Ok(Err(why)) => Err(unshown(Some(why), "PDF failed", &t)),
@@ -65,8 +65,8 @@ async fn sheets(
     Path(chat): Path<String>,
     Query(q): Query<Shown>,
 ) -> Result<Json<serde_json::Value>, Fail> {
-    let tree = tree_of(&s, &t, &chat, "Sheets failed").await?;
-    let read = tokio::task::spawn_blocking(move || documents::sheets(&tree.roots(), &q.path)).await;
+    let roots = shown_from(&s, &t, &chat, "Sheets failed").await?;
+    let read = tokio::task::spawn_blocking(move || documents::sheets(&roots, &q.path)).await;
     match read {
         Ok(Ok(sheets)) => Ok(Json(json!({ "sheets": sheets }))),
         Ok(Err(why)) => Err(unshown(Some(why), "Sheets failed", &t)),
