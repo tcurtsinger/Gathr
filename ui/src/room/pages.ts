@@ -67,7 +67,8 @@ function connect() {
   ws.onclose = () => {
     if (socket !== ws) return;
     socket = null;
-    setTimeout(connect, retryMs);
+    // Something said meanwhile may have connected already.
+    setTimeout(() => !socket && connect(), retryMs);
     retryMs = Math.min(retryMs * 2, 5000);
   };
   socket = ws;

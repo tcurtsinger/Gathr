@@ -28,6 +28,8 @@ interface Chat {
   heard: Set<() => void>;
   shown: Map<string, Set<Write>>;
   retryMs: number;
+  /** What was said while the socket wasn't open, in order, for the next open. */
+  kept: Set<{ text: string; sent: (sent: boolean) => void }>;
   subscribe?: (heed: () => void) => () => void;
 }
 
@@ -49,7 +51,15 @@ function restart(c: Chat) {
 function chatOf(chat: string): Chat {
   let c = chats.get(chat);
   if (!c) {
-    c = { socket: null, state: NONE, printed: new Map(), heard: new Set(), shown: new Map(), retryMs: 250 };
+    c = {
+      socket: null,
+      state: NONE,
+      printed: new Map(),
+      heard: new Set(),
+      shown: new Map(),
+      retryMs: 250,
+      kept: new Set(),
+    };
     chats.set(chat, c);
   }
   return c;
@@ -60,6 +70,8 @@ const heed = (c: Chat) => {
 };
 
 function connect(chat: string) {
+  // A new chat's draft has no chat yet, and so no terminals.
+  if (!chat) return;
   const c = chatOf(chat);
   const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
   const ws = new WebSocket(`${scheme}://${location.host}/api/chats/${encodeURIComponent(chat)}/terminals`);
@@ -67,6 +79,11 @@ function connect(chat: string) {
   ws.onopen = () => {
     c.retryMs = 250;
     restart(c);
+    for (const k of c.kept) {
+      ws.send(k.text);
+      k.sent(true);
+    }
+    c.kept.clear();
   };
   ws.onmessage = (m) => {
     if (m.data instanceof ArrayBuffer) {
@@ -101,10 +118,23 @@ function connect(chat: string) {
   c.socket = ws;
 }
 
-/** Says something to the service about this chat's terminals. */
-export function tell(chat: string, said: object) {
-  const ws = chatOf(chat).socket;
-  if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(said));
+/**
+ * Says something to the service about this chat's terminals: true once sent. Said while the socket isn't open, it is
+ * kept for the next open, and dropped (false) if none comes within 5 seconds, so a click never runs long after.
+ */
+export function tell(chat: string, said: object): Promise<boolean> {
+  const c = chatOf(chat);
+  const text = JSON.stringify(said);
+  if (c.socket?.readyState === WebSocket.OPEN) {
+    c.socket.send(text);
+    return Promise.resolve(true);
+  }
+  if (!c.socket) connect(chat);
+  return new Promise((sent) => {
+    const k = { text, sent };
+    c.kept.add(k);
+    setTimeout(() => c.kept.delete(k) && sent(false), 5000);
+  });
 }
 
 /** What a terminal printed so far, then each new piece as it comes. */
@@ -150,5 +180,5 @@ export function openTerminal(chat: string, folder?: string, typed?: string, run?
   asked.add(chat);
   if (typed && !run) waiting.add(chat);
   else waiting.delete(chat);
-  tell(chat, { type: 'open', folder, typed, run });
+  return tell(chat, { type: 'open', folder, typed, run });
 }

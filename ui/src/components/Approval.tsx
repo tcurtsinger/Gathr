@@ -34,6 +34,7 @@ export function AskApproval({
   actions: Actions;
 }) {
   const card = useRef<HTMLDivElement>(null);
+  const taking = useRef(false);
   const failure = a.answer?.failure;
   const sending = a.answer && !failure;
   useCard(failure);
@@ -47,9 +48,14 @@ export function AskApproval({
   if (a.tool === RUN_THIS) {
     // A command an agent asks the person to run: Run runs it in a terminal of theirs, Open in terminal types it in.
     const folder = (a.input as { folder?: string } | null)?.folder;
+    // Allow only once the terminal was told, and one press at a time while its socket is still opening.
     const take = (run: boolean) => {
-      openTerminal(chat, folder, command, run);
-      actions.approve(a.request, true);
+      if (taking.current) return;
+      taking.current = true;
+      openTerminal(chat, folder, command, run).then((sent) => {
+        taking.current = false;
+        if (sent) actions.approve(a.request, true);
+      });
     };
     return (
       <ApprovalCard

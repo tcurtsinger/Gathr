@@ -116,7 +116,8 @@ function connect() {
     socket = null;
     missed = true;
     if (listeners.size === 0) return;
-    setTimeout(connect, retryMs);
+    // A chat opened meanwhile may have connected already.
+    setTimeout(() => !socket && listeners.size && connect(), retryMs);
     retryMs = Math.min(retryMs * 2, 5000);
   };
   socket = ws;
