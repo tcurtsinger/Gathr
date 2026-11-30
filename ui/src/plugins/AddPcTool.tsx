@@ -2,6 +2,7 @@ import { ChevronLeft, LoaderCircle } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { api, type Failure, type PcRead } from '../api';
+import { useDraft } from '../drafts';
 import { Runs } from './Runs';
 
 interface Props {
@@ -20,10 +21,14 @@ const PAUSE_MS = 400;
  * before anything runs. Run (Save) starts it; it's saved even when it doesn't start.
  */
 export function AddPcTool({ onBack, onDone, changing }: Props) {
-  const [text, setText] = useState(changing?.text ?? '');
-  const [name, setName] = useState(changing?.name ?? '');
+  const [draft, change, forget] = useDraft(changing ? `change-pc:${changing.id}` : 'add-pc', () => ({
+    text: changing?.text ?? '',
+    name: changing?.name ?? '',
+    named: !!changing,
+  }));
+  const { text, name } = draft;
   /** A name the person typed, or the tool's own on Change, isn't replaced by the one read. */
-  const named = useRef(!!changing);
+  const named = useRef(draft.named);
   const [read, setRead] = useState<PcRead | null>(null);
   const [why, setWhy] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
@@ -42,7 +47,7 @@ export function AddPcTool({ onBack, onDone, changing }: Props) {
           if (ask !== asked.current) return;
           setRead(answer);
           setWhy(null);
-          if (!named.current) setName(answer.name);
+          if (!named.current) change({ name: answer.name });
         },
         (f: Failure) => {
           if (ask !== asked.current) return;
@@ -52,7 +57,7 @@ export function AddPcTool({ onBack, onDone, changing }: Props) {
       );
     }, PAUSE_MS);
     return () => clearTimeout(timer);
-  }, [text]);
+  }, [text, change]);
 
   const run = () => {
     setStarting(true);
@@ -61,10 +66,16 @@ export function AddPcTool({ onBack, onDone, changing }: Props) {
     const saved = changing
       ? api.changePcTool(changing.id, given).then(() => changing.id)
       : api.addPcTool(given).then((answer) => answer.tool.id);
-    saved.then(onDone, (f: Failure) => {
-      setStarting(false);
-      setWhy(f.why ?? f.error);
-    });
+    saved.then(
+      (id) => {
+        forget();
+        onDone(id);
+      },
+      (f: Failure) => {
+        setStarting(false);
+        setWhy(f.why ?? f.error);
+      },
+    );
   };
   const found = !!read?.program;
   return (
@@ -87,7 +98,7 @@ export function AddPcTool({ onBack, onDone, changing }: Props) {
           className="tool-command"
           value={text}
           rows={changing ? 10 : 4}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => change({ text: e.target.value })}
           aria-invalid={!!why || undefined}
           spellCheck={false}
           // biome-ignore lint/a11y/noAutofocus: the page opens from Add, to paste the command.
@@ -104,7 +115,7 @@ export function AddPcTool({ onBack, onDone, changing }: Props) {
           value={name}
           onChange={(e) => {
             named.current = true;
-            setName(e.target.value);
+            change({ name: e.target.value, named: true });
           }}
           placeholder="Filled in from what you paste"
         />
@@ -129,7 +140,15 @@ export function AddPcTool({ onBack, onDone, changing }: Props) {
             Starting
           </span>
         )}
-        <Button type="button" size="sm" variant="outline" onClick={onBack}>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            forget();
+            onBack();
+          }}
+        >
           Cancel
         </Button>
         <Button type="submit" size="sm" disabled={!found || starting}>

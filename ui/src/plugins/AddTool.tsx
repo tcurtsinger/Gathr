@@ -2,7 +2,8 @@ import { ChevronLeft, LoaderCircle } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { api, type Failure } from '../api';
-import { ClientFields, given, noClient } from './ClientId';
+import { useDraft } from '../drafts';
+import { ClientFields, given } from './ClientId';
 import { ToolSignInWaiting, useToolSignIn } from './ToolSignIn';
 import { host } from './tool';
 
@@ -19,17 +20,26 @@ interface Props {
  * Client ID and secret they send.
  */
 export function AddTool({ onBack, onAdded }: Props) {
-  const [link, setLink] = useState('');
-  const [name, setName] = useState('');
+  // The key and the client secret are never kept.
+  const [{ link, name, clientId }, change, forget] = useDraft('add-tool', () => ({
+    link: '',
+    name: '',
+    clientId: '',
+  }));
   const [key, setKey] = useState('');
+  const [secret, setSecret] = useState('');
+  const client = { id: clientId, secret };
   const [needs, setNeeds] = useState<'key' | 'sign_in' | null>(null);
   /** The address for the admin, when the tool needs a Client ID. */
   const [redirect, setRedirect] = useState<string | null>(null);
-  const [client, setClient] = useState(noClient);
   const [checking, setChecking] = useState(false);
   /** Why, under the field it's about. */
   const [why, setWhy] = useState<{ field: 'link' | 'key'; text: string } | null>(null);
-  const signIn = useToolSignIn(onAdded, setRedirect);
+  const added = (id: string) => {
+    forget();
+    onAdded(id);
+  };
+  const signIn = useToolSignIn(added, setRedirect);
   const needsKey = needs === 'key';
   const needsClient = needs === 'sign_in' && redirect !== null;
   const add = () => {
@@ -39,7 +49,7 @@ export function AddTool({ onBack, onAdded }: Props) {
     api.addTool(tool).then(
       (answer) => {
         setChecking(false);
-        if (answer.tool) onAdded(answer.tool.id);
+        if (answer.tool) added(answer.tool.id);
         else setNeeds(answer.needs ?? 'key');
         setRedirect(answer.redirect ?? null);
       },
@@ -54,7 +64,15 @@ export function AddTool({ onBack, onAdded }: Props) {
   const footer = () => {
     if (signIn.waiting) return <ToolSignInWaiting url={signIn.waiting.url} onCancel={signIn.cancel} />;
     const cancel = (
-      <Button type="button" size="sm" variant="outline" onClick={onBack}>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        onClick={() => {
+          forget();
+          onBack();
+        }}
+      >
         Cancel
       </Button>
     );
@@ -123,7 +141,7 @@ export function AddTool({ onBack, onAdded }: Props) {
           className="tool-link"
           value={link}
           onChange={(e) => {
-            setLink(e.target.value);
+            change({ link: e.target.value });
             setNeeds(null);
             setRedirect(null);
             setWhy(null);
@@ -139,7 +157,11 @@ export function AddTool({ onBack, onAdded }: Props) {
       {under('link')}
       <label className="agent-field">
         Name
-        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Filled in from the tool" />
+        <input
+          value={name}
+          onChange={(e) => change({ name: e.target.value })}
+          placeholder="Filled in from the tool"
+        />
       </label>
       {needsKey && (
         <>
@@ -167,7 +189,14 @@ export function AddTool({ onBack, onAdded }: Props) {
             {name.trim() || host(link.trim())} needs its admin to set Gathr up. Give them this address, then
             enter the Client ID they send.
           </p>
-          <ClientFields redirect={redirect} client={client} onChange={setClient} />
+          <ClientFields
+            redirect={redirect}
+            client={client}
+            onChange={(c) => {
+              change({ clientId: c.id });
+              setSecret(c.secret);
+            }}
+          />
         </>
       )}
       <footer className="agent-actions">{footer()}</footer>
