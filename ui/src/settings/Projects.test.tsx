@@ -123,11 +123,11 @@ test('Delete asks in place with what the service counts, then deletes the projec
   vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
     if (path === '/api/projects') return answer({ projects });
     if (path === '/api/agents') return answer({ agents: [], removed: [] });
-    if (path === '/api/projects/p/delete') return answer({ chats: 4, tasks: 0, projects: 1, leads: [] });
+    if (path === '/api/projects/p/delete') return answer({ chats: 4, projects: 1, leads: [] });
     if (path === '/api/projects/p' && init?.method === 'DELETE') {
       deleted.push(path);
       projects = projects.slice(1);
-      return answer({ chats: 4, tasks: 0, projects: 1, leads: [], deleted: true, left: [] });
+      return answer({ chats: 4, projects: 1, leads: [], deleted: true, left: [] });
     }
     return answer({});
   });
