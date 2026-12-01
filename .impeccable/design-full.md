@@ -496,9 +496,15 @@ purposeful transitions, never animate a simulated service result into truth.
 
 ## Copy
 
-Gathr is an AI developer tool. Use Enable / Disable for settings actions and Enabled / Disabled for their states. Preserve technical terms users configure or troubleshoot, such as model, endpoint, tool call, and JSON. Use JetBrains’ Writing Short and Clear to remove repeated context, filler, and explanations of obvious controls. For notifications, include the affected item, what happened, and the next action. Include a workflow rule only when it changes what the user needs to do about that item. Gathr’s terminology takes precedence over examples in external guides.
-
-References: [JetBrains: Writing Short and Clear](https://plugins.jetbrains.com/docs/intellij/writing-short.html), [Paste: Word list](https://paste-dsys.com/foundations/content/word-list/), [Paste: Alert composition notes](https://paste-dsys.com/components/alert/#composition-notes).
+- A label is one or two plain words: Delete, Resume, Text size.
+- A dialog, or the line under a setting, is one normal sentence, the way any app would say it. No line per fact.
+- One word for one thing, everywhere: "this computer", "Engine default", Delete when files go, Remove when Gathr
+  only forgets it.
+- A failure says what was being done and why it failed, in the person's words. No code names, API paths or status
+  numbers.
+- No hover text. An icon speaks for itself or gets a label.
+- Enable and Disable for a switch's action; Enabled and Disabled for its state.
+- Keep the technical words people set or search for: model, token, JSON, MCP.
 
 ## Do's and Don'ts
 

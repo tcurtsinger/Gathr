@@ -53,7 +53,7 @@ Success: people who would otherwise juggle Claude Desktop, Claude Code and Codex
 - Name: Gathr, always capitalised.
 - Feel: a modern desktop AI interface.
 - Reference for how the chat should feel: SerenityOS, the owner's earlier app, where agents talk, disagree and check each other in plain words.
-- The assistant-ui React prototype is the visual and interaction reference (DESIGN.md, `designs/`).
+- The design system is `DESIGN.md` (its full text is `.impeccable/design-full.md`); the window's colours, sizes and font are `designs/tokens.css`.
 
 ## Evidence on Hand
 
