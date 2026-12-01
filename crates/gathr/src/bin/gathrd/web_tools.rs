@@ -94,10 +94,11 @@ async fn saved(s: &State, t: &Trace) -> Result<Vec<(Tool, Key)>, crate::routes::
     }
 }
 
-/// Every tool, each enabled one's state asked of it at once, within `web_tools::STATE`.
-async fn list(Extract(s): Extract<Arc<State>>, Extension(t): Extension<Trace>) -> Answer {
+/// Each tool as a list shows it, with its state, each enabled one's asked of it at once, within
+/// `web_tools::STATE`.
+async fn listed(s: &Arc<State>, tools: Vec<(Tool, Key)>) -> Vec<Value> {
     let mut asked = tokio::task::JoinSet::new();
-    for (i, (tool, key)) in saved(&s, &t).await?.into_iter().enumerate() {
+    for (i, (tool, key)) in tools.into_iter().enumerate() {
         let s = s.clone();
         asked.spawn(async move {
             let state = match (tool.enabled, key) {
@@ -118,7 +119,12 @@ async fn list(Extract(s): Extract<Arc<State>>, Extension(t): Extension<Trace>) -
     }
     let mut tools = asked.join_all().await;
     tools.sort_by_key(|(i, _)| *i);
-    let tools: Vec<Value> = tools.into_iter().map(|(_, tool)| tool).collect();
+    tools.into_iter().map(|(_, tool)| tool).collect()
+}
+
+/// Every tool, with its state.
+async fn list(Extract(s): Extract<Arc<State>>, Extension(t): Extension<Trace>) -> Answer {
+    let tools = listed(&s, saved(&s, &t).await?).await;
     Ok(Json(json!({ "tools": tools })))
 }
 
@@ -165,17 +171,56 @@ async fn one(
     Ok(Json(shown))
 }
 
-/// The Apps view: the Pipedream tool's id and state and, while it's connected, a card for each app on
-/// Gathr's list and for each other app the person picked on Pipedream's page, with its count of actions.
+/// The Apps view: Pipedream's tool and its apps (`pipedream_cards`), and a card for each direct app with
+/// its tool's id and state, asked at once with Pipedream's.
 async fn app_cards(Extract(s): Extract<Arc<State>>, Extension(t): Extension<Trace>) -> Answer {
-    let found = saved(&s, &t)
-        .await?
-        .into_iter()
-        .find(|(tool, _)| tool.kind == "apps");
+    let (mut pipedream, mut direct) = (None, Vec::new());
+    for (tool, key) in saved(&s, &t).await? {
+        let app = apps::DIRECT
+            .iter()
+            .find(|(_, _, link, _)| tool.kind == "app" && apps::same_link(&tool.link, link));
+        match app {
+            // The oldest tool at a direct app's link is its card's.
+            Some((app, ..)) if !direct.iter().any(|(a, _)| a == app) => {
+                direct.push((*app, (tool, key)))
+            }
+            None if tool.kind == "apps" && pipedream.is_none() => pipedream = Some((tool, key)),
+            _ => {}
+        }
+    }
+    let (found, tools): (Vec<&str>, Vec<(Tool, Key)>) = direct.into_iter().unzip();
+    let (cards, tools) = tokio::join!(pipedream_cards(&s, &t, pipedream), listed(&s, tools));
+    let (pipedream, cards) = cards?;
+    let connected = pipedream["state"] == "connected";
+    let direct: Vec<Value> = apps::DIRECT
+        .iter()
+        .map(|(app, name, link, logo)| {
+            let tool = found.iter().position(|f| f == app).map(|i| &tools[i]);
+            json!({
+                "app": app,
+                "name": name,
+                "logo": connected.then_some(logo),
+                "link": link,
+                "tool": tool.map(|t| &t["id"]),
+                "enabled": tool.map(|t| &t["enabled"]),
+                "state": tool.map(|t| &t["state"]),
+            })
+        })
+        .collect();
+    Ok(Json(
+        json!({ "pipedream": pipedream, "apps": cards, "direct": direct }),
+    ))
+}
+
+/// The Pipedream tool's id and state and, while it's connected, a card for each app on Gathr's list
+/// and for each other app the person picked on Pipedream's page, with its count of actions.
+async fn pipedream_cards(
+    s: &State,
+    t: &Trace,
+    found: Option<(Tool, Key)>,
+) -> Result<(Value, Vec<Value>), crate::routes::Fail> {
     let Some((tool, key)) = found else {
-        return Ok(Json(
-            json!({ "pipedream": { "id": null, "state": null }, "apps": [] }),
-        ));
+        return Ok((json!({ "id": null, "state": null }), Vec::new()));
     };
     let connected = match (tool.enabled, key) {
         (false, _) => None,
@@ -193,7 +238,7 @@ async fn app_cards(Extract(s): Extract<Arc<State>>, Extension(t): Extension<Trac
     };
     let pipedream = json!({ "id": tool.id, "state": now });
     let Some(actions) = actions else {
-        return Ok(Json(json!({ "pipedream": pipedream, "apps": [] })));
+        return Ok((pipedream, Vec::new()));
     };
     let id = tool.id.clone();
     let off = match s
@@ -261,7 +306,7 @@ async fn app_cards(Extract(s): Extract<Arc<State>>, Extension(t): Extension<Trac
             })
         })
         .collect();
-    Ok(Json(json!({ "pipedream": pipedream, "apps": cards })))
+    Ok((pipedream, cards))
 }
 
 /// A tool on the web by its `link`, or one on this PC by the `text` pasted from its instructions.

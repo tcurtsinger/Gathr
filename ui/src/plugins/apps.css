@@ -69,6 +69,10 @@
   gap: 8px;
   min-height: 32px;
 }
+.app-card-foot [data-tone="attention"] {
+  color: var(--attention);
+  border-color: color-mix(in oklab, var(--attention) 45%, var(--border));
+}
 /* A card's "Add <name> in your browser" may take two lines. */
 .screen-words .busy {
   display: inline-flex;

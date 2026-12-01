@@ -525,8 +525,8 @@ export interface WebTool extends Added {
   id: string;
   name: string;
   link: string;
-  /** `apps`: Pipedream, shown only as its apps. */
-  kind: 'web' | 'pc' | 'apps';
+  /** `apps`: Pipedream, shown only as its apps. `app`: a direct app's, shown only as its card. */
+  kind: 'web' | 'pc' | 'apps' | 'app';
   enabled: boolean;
   has_key: boolean;
   /** Whether it signed in through the browser: never the sign-in. */
@@ -588,10 +588,23 @@ export interface App {
   actions: number;
 }
 
-/** The Apps view: the Pipedream tool, if any, and its state; its apps while it's connected. */
+/** An app connected straight, at its own link: the tool there, if any, with its `enabled` and `state`. */
+export interface DirectApp {
+  app: string;
+  name: string;
+  /** Only while Pipedream is connected. */
+  logo: string | null;
+  link: string;
+  tool: string | null;
+  enabled: boolean | null;
+  state: WebTool['state'];
+}
+
+/** The Apps view: the Pipedream tool, if any, and its state; its apps while it's connected; every direct app. */
 export interface Apps {
   pipedream: { id: string | null; state: WebTool['state'] };
   apps: App[];
+  direct: DirectApp[];
 }
 
 /** One thing a tool lets an agent do, with the first line of its description. */

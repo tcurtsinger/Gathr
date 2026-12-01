@@ -9,7 +9,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { type App, type Apps, api, type Failure, type Skill, type WebTool } from '../api';
+import { type App, type Apps, api, type DirectApp, type Failure, type Skill, type WebTool } from '../api';
 import { Confirm } from '../components/Confirm';
 import { useCard, useLoads } from '../components/Corner';
 import { IconButton } from '../components/IconButton';
@@ -94,8 +94,8 @@ export function Plugins({ at }: { at?: PluginAt }) {
 
   const words = query.trim().toLowerCase();
   const found = (text: string) => !words || text.toLowerCase().includes(words);
-  // Pipedream shows only as its apps, never as a tool.
-  const listedTools = useMemo(() => tools?.filter((t) => t.kind !== 'apps'), [tools]);
+  // Pipedream shows only as its apps, and a direct app's tool only as its app, never as a tool.
+  const listedTools = useMemo(() => tools?.filter((t) => t.kind !== 'apps' && t.kind !== 'app'), [tools]);
   const shownSkills =
     kind === 'tools' || kind === 'apps'
       ? []
@@ -107,6 +107,8 @@ export function Plugins({ at }: { at?: PluginAt }) {
   const pipedream = apps?.pipedream.id;
   const shownApps =
     kind === 'tools' || kind === 'skills' ? [] : (apps?.apps ?? []).filter((a) => a.picked && found(a.name));
+  const shownDirect =
+    kind === 'tools' || kind === 'skills' ? [] : (apps?.direct ?? []).filter((d) => d.tool && found(d.name));
   const nothing = skills?.length === 0 && tools?.length === 0;
   const openSkill = (name: string) => {
     setFailure(null);
@@ -121,7 +123,8 @@ export function Plugins({ at }: { at?: PluginAt }) {
     done.catch(setFailure);
   };
   const enableSkill = (skill: Skill, on: boolean) => acted(api.enableSkill(skill.name, on));
-  const enableTool = (tool: WebTool, on: boolean) => acted(api.changeTool(tool.id, { enabled: on }));
+  const enableTool = (tool: Pick<WebTool, 'id'>, on: boolean) =>
+    acted(api.changeTool(tool.id, { enabled: on }));
   const switchApp = (app: App, on: boolean) =>
     pipedream && acted(api.changeTool(pipedream, { app: app.app, enabled: on }));
   const openApp = (app: string) => {
@@ -192,6 +195,22 @@ export function Plugins({ at }: { at?: PluginAt }) {
       </button>
     </li>
   );
+  const directRow = (d: DirectApp) => {
+    const state = stateOf({ enabled: !!d.enabled, state: d.state, signed_in: true, kind: 'app' });
+    return (
+      <li key={`d-${d.app}`} className="screen-row" data-disabled={!d.enabled || undefined}>
+        <button type="button" className="screen-open" onClick={() => d.tool && openTool(d.tool)}>
+          <AppMark app={d} />
+          <span className="screen-words">
+            <strong>{d.name}</strong>
+            <span>
+              Direct · <span data-tone={state.tone}>{state.words}</span>
+            </span>
+          </span>
+        </button>
+      </li>
+    );
+  };
   const group = (title: string, rows: React.ReactNode[]) =>
     rows.length > 0 && (
       <section className="screen-group">
@@ -206,16 +225,19 @@ export function Plugins({ at }: { at?: PluginAt }) {
   const pickedApp = view.page === 'app' ? view.app : null;
   // The page open, as listed: one gone (removed here, or a skill's folder by hand) goes back to the list.
   const skillPage = skills?.find((s) => s.name === pickedSkill);
-  const toolPage = listedTools?.find((t) => t.id === pickedTool);
+  // A direct app's tool has the same page as any tool's, with the app's mark.
+  const pageable = useMemo(() => tools?.filter((t) => t.kind !== 'apps'), [tools]);
+  const toolPage = pageable?.find((t) => t.id === pickedTool);
+  const toolApp = apps?.direct.find((d) => d.tool === pickedTool);
   const appPage = apps?.apps.find((a) => a.app === pickedApp);
   useEffect(() => {
     const goneSkill = pickedSkill && skills && !skills.some((s) => s.name === pickedSkill);
-    const goneTool = pickedTool && listedTools && !listedTools.some((t) => t.id === pickedTool);
+    const goneTool = pickedTool && pageable && !pageable.some((t) => t.id === pickedTool);
     const goneApp = pickedApp && apps && !apps.apps.some((a) => a.app === pickedApp);
     if (goneSkill || goneTool || goneApp) setView({ page: 'list' });
     // A removed tool's Change draft goes.
     if (tools) dropDrafts('change-pc:', tools);
-  }, [pickedSkill, skills, pickedTool, listedTools, tools, pickedApp, apps]);
+  }, [pickedSkill, skills, pickedTool, pageable, tools, pickedApp, apps]);
 
   const dot = (tone: 'attention' | 'danger', label: string) => (
     <i className="plugins-dot" data-tone={tone} role="img" aria-label={label} />
@@ -307,6 +329,24 @@ export function Plugins({ at }: { at?: PluginAt }) {
                       </button>
                     </div>
                   ))}
+                  {shownDirect.map((d) => (
+                    <div
+                      key={`d-${d.app}`}
+                      className="chatrow"
+                      data-current={d.tool === pickedTool || undefined}
+                      data-disabled={!d.enabled || undefined}
+                    >
+                      <button
+                        type="button"
+                        className="chat-link"
+                        aria-current={d.tool === pickedTool ? 'page' : undefined}
+                        onClick={() => d.tool && openTool(d.tool)}
+                      >
+                        <LayoutGrid aria-hidden="true" className="plugins-nav-icon" />
+                        <span>{d.name}</span>
+                      </button>
+                    </div>
+                  ))}
                   {shownTools.map((t) => (
                     <div
                       key={`t-${t.id}`}
@@ -375,6 +415,7 @@ export function Plugins({ at }: { at?: PluginAt }) {
           <ToolPage
             key={toolPage.id}
             tool={toolPage}
+            app={toolApp}
             next={view.page === 'tool' ? view.next : undefined}
             onBack={() => setView({ page: 'list' })}
             onFailure={setFailure}
@@ -439,7 +480,14 @@ export function Plugins({ at }: { at?: PluginAt }) {
               </>
             )}
             {kind === 'apps' ? (
-              <AppsView apps={apps} found={found} onOpen={openApp} onSwitch={switchApp} />
+              <AppsView
+                apps={apps}
+                found={found}
+                onOpen={openApp}
+                onSwitch={switchApp}
+                onOpenTool={openTool}
+                onSwitchTool={(id, on) => enableTool({ id }, on)}
+              />
             ) : nothing ? (
               // The same empty block as Designs' and Scheduled', at the same height, with the way to fill it.
               <div className="screen-empty">
@@ -457,11 +505,15 @@ export function Plugins({ at }: { at?: PluginAt }) {
               </div>
             ) : (
               <>
-                {group('Apps', shownApps.filter((a) => a.enabled).map(appRow))}
+                {group('Apps', [
+                  ...shownApps.filter((a) => a.enabled).map(appRow),
+                  ...shownDirect.filter((d) => d.enabled).map(directRow),
+                ])}
                 {group('Tools', shownTools.filter((t) => t.enabled).map(toolRow))}
                 {group('Skills', shownSkills.filter((s) => s.enabled).map(skillRow))}
                 {group('Disabled', [
                   ...shownApps.filter((a) => !a.enabled).map(appRow),
+                  ...shownDirect.filter((d) => !d.enabled).map(directRow),
                   ...shownTools.filter((t) => !t.enabled).map(toolRow),
                   ...shownSkills.filter((s) => !s.enabled).map(skillRow),
                 ])}
