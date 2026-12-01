@@ -71,7 +71,7 @@ pub fn record(conn: &Connection, chat: &str, from: &str, to: &str) -> Result<Cou
 
 /// What the chat says when a chain goes past the limit and pauses it.
 pub fn paused_line(limit: i64) -> String {
-    format!("Paused after {limit} hand-offs between agents. Resume to carry on.")
+    format!("Paused after {limit} agent messages in a row. Resume to carry on.")
 }
 
 /// A member an agent's words named (0081): what it is told, `{from}: {words}`, and the message of

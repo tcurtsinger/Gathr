@@ -6,7 +6,7 @@ import { type Account, type Agent, api, type Failure, type Model } from '../api'
 import { useCard } from '../components/Corner';
 import { Face } from '../components/Face';
 import { AgentsMark } from '../Rail';
-import { engineName } from '../settings/Accounts';
+import { accountName } from '../settings/Accounts';
 import './proposal.css';
 
 /** A project the assistant proposed with `propose_project`, as its block keeps it; once made, what was made. */
@@ -208,7 +208,7 @@ export function useRunsOn(agent: { account: string; model: string | null }) {
   }, [agent.account]);
   const on = accounts.find((a) => a.id === agent.account);
   return {
-    account: on ? `${engineName(on.engine)} · ${on.name}` : '',
+    account: on ? accountName(on) : '',
     model: models ? chosen(models, agent.model) : '',
   };
 }

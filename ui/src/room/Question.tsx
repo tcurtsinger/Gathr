@@ -10,7 +10,8 @@ import { Face } from '../components/Face';
 import { PathTiles } from '../components/FileTile';
 import { split } from '../components/files';
 import { IconButton } from '../components/IconButton';
-import { clock, LeadMark, type People, Words } from './Room';
+import { clock } from '../components/marks';
+import { LeadMark, type People, Words } from './Room';
 import '../components/popover-panel.css';
 import './questions.css';
 

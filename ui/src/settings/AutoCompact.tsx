@@ -3,7 +3,7 @@ import { SettingChoice } from './SettingChoice';
 /** The owner's list (compaction plan, K3). */
 const choices = [
   ...[200, 300, 400, 500].map((k) => ({ value: k * 1000, label: `${k}K${k === 500 ? ' (default)' : ''}` })),
-  { value: null, label: "Engine's own" },
+  { value: null, label: 'Engine default' },
 ];
 
 /** Settings > Teamwork: the tokens at which an agent's engine compacts its conversation by itself. */

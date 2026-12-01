@@ -67,7 +67,7 @@ export function SkillPage({ skill, onBack, onFailure, onEnable, onRemove }: Prop
             className={danger}
             onClick={() => onRemove(skill, remove.current)}
           >
-            Remove
+            Delete
           </Button>
         </div>
       </header>

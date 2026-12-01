@@ -20,7 +20,7 @@ import { fileName, OpenFile, parts, split } from '../components/files';
 import { IconButton } from '../components/IconButton';
 import { Markdown } from '../components/Markdown';
 import { MemoryMark } from '../components/MemoryMark';
-import { since } from '../components/marks';
+import { clock, since } from '../components/marks';
 import { ScheduledMark } from '../components/ScheduledMark';
 import { StateMark } from '../components/StateMark';
 import { listen } from '../live';
@@ -864,11 +864,6 @@ function Asks({ turn, agent, ctx }: { turn: string; agent: string; ctx: Ctx }) {
       ))}
     </div>
   );
-}
-
-/** "9:21", in the person's own clock. */
-export function clock(iso?: string | null) {
-  return iso ? new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
 }
 
 /**

@@ -20,7 +20,7 @@ pub const MOST_CHARS: usize = 2000;
 /// The most a schedule's name may be.
 const MOST_NAME: usize = 60;
 /// Why a run was late or skipped.
-const AWAY: &str = "Gathr wasn't running or this PC was asleep.";
+const AWAY: &str = "Gathr wasn't running or this computer was asleep.";
 /// The runs a schedule's page shows, newest first.
 const RUNS_SHOWN: i64 = 20;
 
@@ -253,7 +253,7 @@ pub fn line(conn: &Connection, message: &str) -> Result<Option<String>, Error> {
     let said = match kind.as_str() {
         "now" => format!("Scheduled run of {id}, started now by the person with Run now."),
         _ => format!(
-            "Scheduled run of {id}, due {} on this PC's clock.",
+            "Scheduled run of {id}, due {} on this computer's clock.",
             day_time(conn, due)?
         ),
     };

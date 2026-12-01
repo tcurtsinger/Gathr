@@ -340,7 +340,7 @@ export function RoomView(props: Props) {
                 <p className="room-run" role="status">
                   {run.state === 'pausing' ? 'Pausing…' : run.state === 'paused' ? 'Paused' : 'Stopped'}
                   <Button size="sm" variant="outline" onClick={resume}>
-                    {run.state === 'stopped' ? 'Restart' : 'Resume'}
+                    Resume
                   </Button>
                 </p>
               )}

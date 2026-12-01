@@ -21,7 +21,7 @@ pub struct Pause {
     pub since_us: i64,
     /// When the service said nothing in it runs any more.
     pub quiet_us: Option<i64>,
-    /// The person's Stop now: carry-ons wait for Restart, which is its resume.
+    /// The person's Stop now: carry-ons wait for Resume.
     pub stopped: bool,
 }
 

@@ -2,6 +2,7 @@ import { Search } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { api, type ChatHit, type Failure, type MessageHit } from '../api';
 import { useCard } from '../components/Corner';
+import { clock } from '../components/marks';
 import { NavFlyout } from '../components/NavFlyout';
 import { report } from '../report';
 import './search.css';
@@ -214,13 +215,13 @@ function titleMarks(title: string, q: string): [number, number][] {
   return at < 0 || !q ? [] : [[at, at + q.length]];
 }
 
-/** A short time: 09:52 today, then Yesterday, a weekday this week, else the date. */
+/** A short time: 9:52 today, then Yesterday, a weekday this week, else the date. */
 function when(time: string, now = new Date()): string {
   const at = new Date(time);
   const days = Math.round(
     (new Date(now.toDateString()).getTime() - new Date(at.toDateString()).getTime()) / 86_400_000,
   );
-  if (days <= 0) return at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+  if (days <= 0) return clock(time);
   if (days === 1) return 'Yesterday';
   if (days < 7) return at.toLocaleDateString([], { weekday: 'long' });
   return at.toLocaleDateString([], { day: 'numeric', month: 'short' });

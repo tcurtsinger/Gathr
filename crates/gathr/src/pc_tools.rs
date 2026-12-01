@@ -191,7 +191,7 @@ pub fn missing(typed: &str) -> String {
         "python" | "python3" => " It comes with Python.",
         _ => "",
     };
-    format!("{typed} isn’t on this PC.{comes}")
+    format!("{typed} isn’t on this computer.{comes}")
 }
 
 /// The program's full path, as the engines' environment `vars` finds it: a path as it is if the file
@@ -327,7 +327,7 @@ pub fn sealed(conn: &Connection, id: &str) -> Result<Sealed, Error> {
     let Some((program, args, folder, variables)) = row else {
         return Err(Error::Refused(format!("There's no tool {id}")));
     };
-    let program = program.ok_or_else(|| Error::Refused(format!("{id} isn't on this PC")))?;
+    let program = program.ok_or_else(|| Error::Refused(format!("{id} isn't on this computer")))?;
     let json = |e: serde_json::Error| Error::Other(format!("{id}'s command wasn't read: {e}"));
     let args = serde_json::from_str(args.as_deref().unwrap_or("[]")).map_err(json)?;
     let runs = Runs {

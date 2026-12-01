@@ -106,7 +106,7 @@ export function ToolPage({
         <div className="screen-title">
           <h1>{tool.name}</h1>
           <p className="tool-line">
-            {pc ? <span className="muted">On this PC</span> : <code>{tool.link}</code>}
+            {pc ? <span className="muted">On this computer</span> : <code>{tool.link}</code>}
             {asked && (!pc || asked.state) && (
               <span className="tool-state" data-tone={state.tone}>
                 <i className="plugins-dot" data-tone={state.tone ?? 'ok'} aria-hidden="true" />

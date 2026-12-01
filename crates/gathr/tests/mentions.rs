@@ -232,7 +232,7 @@ fn a_mention_counts_as_a_hand_off_and_past_the_limit_pauses_the_chat_and_wakes_n
             .any(|p| p["scope"] == "chat" && p["target"] == room.chat.as_str()),
         "{pauses}"
     );
-    let line = "Paused after 1 hand-offs between agents. Resume to carry on.";
+    let line = "Paused after 1 agent messages in a row. Resume to carry on.";
     let messages = history["messages"].as_array().unwrap();
     assert!(messages.iter().any(|m| m["body"] == line), "{history}");
     let limit = rows(

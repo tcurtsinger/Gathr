@@ -10,7 +10,7 @@ import { DeleteConfirm } from '../DeleteConfirm';
 import { useDraft } from '../drafts';
 import { report, timeToPaint } from '../report';
 import type { ProposingAgent } from '../room/Proposal';
-import { engineName } from '../settings/Accounts';
+import { accountName } from '../settings/Accounts';
 import { FaceFields } from './FaceFields';
 import { choices, chosen, efforts, firstChoice } from './models';
 
@@ -247,7 +247,7 @@ export function AgentPage(props: Props) {
             onChange={pickAccount}
             choices={accounts.map((a) => ({
               value: a.id,
-              label: `${a.name} / ${engineName(a.engine)}${a.login === 'signed_out' ? ' / Signed out' : ''}`,
+              label: `${accountName(a)}${a.login === 'signed_out' ? ' · Signed out' : ''}`,
             }))}
           />
         </Row>

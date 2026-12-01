@@ -1,7 +1,7 @@
 //! What keeps an agent's turns from starting, and the person's Stop now (0010, F10): a pause holds
 //! the turns Gathr queued (the person's own message only if it was queued before Stop now), a usage
 //! limit holds the account's turns until 30 s after its reset, and Stop now ends what runs in a
-//! scope with a carry-on that waits for Restart. Also the turn Claude Code starts by itself when a background command ends,
+//! scope with a carry-on that waits for Resume. Also the turn Claude Code starts by itself when a background command ends,
 //! and the flag on a turn that makes no progress.
 
 use std::time::{Duration, Instant};
@@ -222,7 +222,7 @@ impl Task {
 
     /// Stop now (the person's alone): the running turn in the scope is interrupted, the engine's
     /// background commands there are ended by its own stop, and a carry-on naming them waits for
-    /// Restart. The scope is already paused, stopped, so nothing else starts. An update stops the
+    /// Resume. The scope is already paused, stopped, so nothing else starts. An update stops the
     /// same way with its carry-ons saved before (`carried`: the turns they answer, `gathr::carry`):
     /// none is saved here for those. A turn the update saved none for (it started as the update
     /// began) is carried on as Stop now does.
@@ -240,7 +240,7 @@ impl Task {
             quiet_us: None,
             stopped: true,
         }];
-        // The person's messages already queued in the scope wait for Restart too: only what they
+        // The person's messages already queued in the scope wait for Resume too: only what they
         // send after the stop runs.
         for queued in &mut self.queue {
             if pauses::holding(&pause, &queued.ids.chat).is_some() {
