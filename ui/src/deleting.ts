@@ -4,6 +4,8 @@ import { Failure } from './api';
 export interface DeleteCounts {
   /** Chats and projects deleted; a project's own delete counts the project itself. */
   chats: number;
+  /** The chats deleted, by id. */
+  chat_ids: string[];
   projects: number;
   /** Who becomes lead where the agent led, by name. */
   leads: string[];

@@ -13,14 +13,21 @@ interface Props {
   onCancel: () => void;
   /** Done; what it couldn't remove yet, as a failure to show, if anything. */
   onDeleted: (left: Failure | null) => void;
+  /** The chats it deletes, once counted, and with `false` once it closes: the open chat never moves to one. */
+  onGoes?: (chats: string[], yes?: boolean) => void;
 }
 
 /**
  * "Delete <name>?" for a project or an agent (0069): the body is what the service counts when it opens, so
  * it is true. Delete waits for the counts; counts that fail to load are told, and Delete stays off.
  */
-export function DeleteConfirm({ kind, id, name, opener, onCancel, onDeleted }: Props) {
+export function DeleteConfirm({ kind, id, name, opener, onCancel, onDeleted, onGoes }: Props) {
   const [counts, failure] = useCounts(kind, id);
+  useEffect(() => {
+    if (!counts || !onGoes) return;
+    onGoes(counts.chat_ids);
+    return () => onGoes(counts.chat_ids, false);
+  }, [counts, onGoes]);
   return (
     <Confirm
       question={`Delete ${name}?`}

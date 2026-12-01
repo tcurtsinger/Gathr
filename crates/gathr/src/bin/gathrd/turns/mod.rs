@@ -141,7 +141,7 @@ struct Running {
     thought_began: Option<thinking::Began>,
     /// Questions Claude Code asked and nobody has answered: each tool, its input and why it asks.
     approvals: HashMap<String, (String, Value, Option<String>)>,
-    /// Service-side asks (pushes and Codex wait checks): where each answer goes.
+    /// Service-side asks (pushes and commands the person is asked to run): where each answer goes.
     service_approvals: HashMap<String, (&'static str, oneshot::Sender<bool>)>,
     /// The person allowed a command that pushes, and it hasn't ended: its push asks no twice.
     push_allowed: bool,
@@ -848,7 +848,7 @@ impl Task {
                     assigned.engine == "claude" && self.compactions.contains(&next.ids.turn);
                 Ok(Some(assigned))
             }
-            Some(Ok(None)) => Err("its agent was deleted".into()),
+            Some(Ok(None)) => Err(gathr::deleting::WHY.into()),
             Some(Err(e)) => Err(format!("its agent wasn't read: {e}")),
             None => Err("its agent wasn't read: the database didn't answer".into()),
         }

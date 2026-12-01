@@ -35,6 +35,7 @@ export type LiveEvent =
       agent: string | null;
       why?: string | null;
       end?: TurnEnd | null;
+      agent_deleted?: boolean;
       ref?: string;
       task?: number | null;
       answers?: string | null;

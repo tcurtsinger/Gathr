@@ -30,6 +30,8 @@ interface Props {
   onSaved: (agent: Agent) => void;
   /** What the delete couldn't remove yet, if anything. */
   onDeleted: (left: Failure | null) => void;
+  /** The chats its delete takes, while its confirm is open. */
+  onGoes?: (chats: string[], yes?: boolean) => void;
 }
 
 /** Model is undefined until its account's models arrive: a new agent, or one moved to another account, takes the first. */
@@ -57,7 +59,8 @@ const modes: [Approvals, string, string][] = [
  * the engine), the account's models and their efforts, and Approvals, saved together with Save.
  */
 export function AgentPage(props: Props) {
-  const { agent, accounts, assistant, saved, proposal, onBack, onAssistant, onSaved, onDeleted } = props;
+  const { agent, accounts, assistant, saved, proposal, onBack, onAssistant, onSaved, onDeleted, onGoes } =
+    props;
   // A new agent starts with three choices picked as Shuffle picks them, saved with it: its picture shows before it is.
   // A proposed one starts as proposed, with the face its card showed.
   const [blank] = useState<Fields>(() => ({
@@ -213,6 +216,7 @@ export function AgentPage(props: Props) {
           opener={deleting}
           onCancel={() => setDeleting(null)}
           onDeleted={onDeleted}
+          onGoes={onGoes}
         />
       )}
       <div className="agent-rows">
