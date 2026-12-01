@@ -159,7 +159,7 @@ Unix the browser's file descriptors 3 and 4, set up by `/bin/sh`; on Windows han
 which `gathrd --browser-relay` passes on from its own stdin and stdout, as only an inherited handle can be named
 there. The window talks to it over `/api/browser` ([api.md](api.md)); nothing about pages is stored, and its events
 (`gathr.browser.start`, `.stop`, `.crash`) never carry a page's address or words. Agents open and read its pages with Gathr's tools (`browser/pages/agents.rs`):
-a read is the page's accessibility tree, each same-origin frame read on its own and put in at its frame (`browser/read.rs`).
+a read is the page's accessibility tree, each frame read on its own and put in at its frame, one from another site on the session the browser gives it (`browser/read.rs`).
 Who has control of a page is kept in memory; a turn's end tells the browser, in one place (`announce_turn`), and a
 one-agent Stop on `/api/chats/<id>/stop` ends that agent's turns. Clicking, hovering, dragging, scrolling, typing and script are DevTools calls as the
 person's own mouse and keys are (`browser/act.rs`), each watched for what follows it. A picture is the page's view at one

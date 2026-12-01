@@ -231,6 +231,70 @@ fn an_agents_click_lands_on_its_control_or_says_what_covers_it_and_typing_replac
     assert!(service.stop().success());
 }
 
+/// A frame from another site, which the browser runs on its own, is read and acted in as the page's own: its controls
+/// in the read with refs, and typing and a click by ref land in it. Left out, a payment form or a sign-in box can't
+/// be reached; placed wrong, the click lands on something else.
+#[test]
+fn an_agent_reads_and_acts_in_a_frame_from_another_site() {
+    if gathr::browser::find().is_none() {
+        eprintln!("SKIPPED: no Edge or Chrome on this computer");
+        return;
+    }
+    // Two ports of one address are one site to the browser: the page is opened at localhost, its frame at 127.0.0.1.
+    let address = serve(&[
+        (
+            "/",
+            "<!doctype html><title>Desk</title><h1>Desk</h1><div style='height:150px'></div>\
+             <script>const f = document.createElement('iframe');\
+             f.src = 'http://127.0.0.1:' + location.port + '/frame'; document.body.append(f);</script>",
+        ),
+        (
+            "/frame",
+            "<!doctype html><p id=said>Nothing yet</p><input aria-label='Card name'>\
+             <button onclick=\"said.textContent = 'Paid by ' + document.querySelector('input').value\">Pay</button>",
+        ),
+    ]);
+    let address = address.replace("127.0.0.1", "localhost");
+    let dir = TempDir::new();
+    let (service, token, go) = held_agent(&dir.0);
+    let port = service.info.port;
+    let call = |tool: &str, arguments| text(&call_tool(port, &token, tool, arguments));
+
+    call("browser_open", json!({ "address": address }));
+    let read = until(20, "the frame's controls", || {
+        let read = call("browser_read", json!({}));
+        read.contains("button \"Pay\" [e").then_some(read)
+    });
+    let ref_of = |control: &str| {
+        let line = read.lines().find(|l| l.starts_with(control));
+        let line = line.unwrap_or_else(|| panic!("no {control} in:\n{read}"));
+        line.rsplit('[')
+            .next()
+            .unwrap()
+            .trim_end_matches(']')
+            .to_string()
+    };
+    // The browser takes the mouse into such a frame only once the page has drawn it: a press within the page's first
+    // frames after it loads, at this test's pace (an agent acts a turn after its read), goes to the frame's element in
+    // the page.
+    let drawn = "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))";
+    call("browser_script", json!({ "script": drawn }));
+    let typed = call(
+        "browser_type",
+        json!({ "ref": ref_of("textbox \"Card name\""), "text": "Made-up Name" }),
+    );
+    assert!(
+        typed.starts_with("Typed in textbox \"Card name\"."),
+        "{typed}"
+    );
+    let clicked = call("browser_click", json!({ "ref": ref_of("button \"Pay\"") }));
+    assert!(clicked.starts_with("Clicked button \"Pay\"."), "{clicked}");
+    let read = call("browser_read", json!({ "find": "Paid" }));
+    assert!(read.contains("Paid by Made-up Name"), "{read}");
+    std::fs::write(&go, "").unwrap();
+    assert!(service.stop().success());
+}
+
 /// An agent's picture is the page's view at one pixel a CSS pixel, whatever device scale the page is laid out at:
 /// at another scale every click by a place read off it lands in the wrong spot. It comes after the page's line,
 /// with no structured content, which would make Codex give the model that alone.

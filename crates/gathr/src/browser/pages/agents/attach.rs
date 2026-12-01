@@ -74,11 +74,13 @@ pub(super) async fn attach(
     files: &[String],
     (ring, watch): (&(dyn Fn(Value) + Sync), &mut Watch),
 ) -> Result<Acted, String> {
-    let (node, several) = match field(cdp, on, n, control.node).await? {
+    // A file field is set on its own document's session, a frame from another site's included; a chooser a click
+    // opened is the page's.
+    let (node, several, its) = match field(cdp, control.on(on), n, control.node).await? {
         Some(several) => {
             let (_, edges) = act::place(cdp, on, n, control).await?;
             ring(edges);
-            (control.node, several)
+            (control.node, several, control.on(on))
         }
         None => {
             let spot = Spot::Ref(n.clone(), control.clone());
@@ -93,7 +95,8 @@ pub(super) async fn attach(
                     control.named()
                 )
             };
-            chooser.ok_or_else(none)?
+            let (node, several) = chooser.ok_or_else(none)?;
+            (node, several, on)
         }
     };
     if files.len() > 1 && !several {
@@ -103,7 +106,7 @@ pub(super) async fn attach(
         ));
     }
     let set = json!({ "files": files, "backendNodeId": node });
-    cdp.call("DOM.setFileInputFiles", set, on).await?;
+    cdp.call("DOM.setFileInputFiles", set, its).await?;
     let names: Vec<String> = files
         .iter()
         .map(|f| {

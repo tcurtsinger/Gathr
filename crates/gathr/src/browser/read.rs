@@ -1,7 +1,7 @@
 //! A page as lines an agent acts on (`browser_read`): each control with a ref, `button "Save" [e12]`,
 //! headings as `## Orders desk`, and the page's other words between them, in the page's order. Read
-//! from the accessibility tree, which holds open shadow roots but not frames: each same-origin frame is
-//! read on its own and put in at its frame's place. A frame from another site isn't read.
+//! from the accessibility tree, which holds open shadow roots but not frames: each frame is read on its own
+//! and put in at its frame's place, one from another site on its own session (`Hop`).
 
 use std::collections::HashMap;
 
@@ -42,15 +42,36 @@ pub(crate) struct Asked {
     pub text: bool,
 }
 
-/// A control a read gave a ref: its node (`backendDOMNodeId`), its role and its name, for acting on it.
+/// A control a read gave a ref: its node (`backendDOMNodeId`), its role and its name, and the frames from other
+/// sites it is in, for acting on it.
 #[derive(Clone)]
 pub(crate) struct Ref {
     pub node: i64,
     pub role: String,
     pub name: String,
+    pub frames: Vec<Hop>,
 }
 
+/// A frame from another site, which the browser runs as a target of its own: the element that holds it, in the
+/// document above, and the frame's session.
+#[derive(Clone)]
+pub(crate) struct Hop {
+    pub owner: i64,
+    pub session: String,
+}
+
+/// Each frame from another site by its frame's id: its session, and the session of the document it is in.
+pub(crate) type Frames = HashMap<String, (String, String)>;
+
+/// How many frames from other sites deep a read goes.
+const DEEP: usize = 4;
+
 impl Ref {
+    /// The session the control's document is on: its frame's, else the page's `on`.
+    pub fn on<'a>(&'a self, on: Option<&'a str>) -> Option<&'a str> {
+        self.frames.last().map(|h| h.session.as_str()).or(on)
+    }
+
     /// `button "Save"`, or the role alone for a control with no name.
     pub fn named(&self) -> String {
         match self.name.is_empty() {
@@ -71,37 +92,80 @@ enum Line {
     Control(String, String),
 }
 
+/// A document's accessibility tree, the session it is read on, and the frames from other sites on the way to it.
+struct Tree {
+    nodes: Value,
+    on: String,
+    frames: Vec<Hop>,
+}
+
 /// The page on `session` under `head`, its first line, and each ref's control, the first ref's at 0.
 pub(crate) async fn read(
     cdp: &Cdp,
     session: &str,
     head: String,
     asked: &Asked,
+    sessions: &Frames,
 ) -> Result<(String, Vec<Ref>), String> {
-    let on = Some(session);
-    let main = cdp
-        .call("Accessibility.getFullAXTree", json!({}), on)
-        .await?;
-    let tree = cdp.call("Page.getFrameTree", json!({}), on).await?;
-    let mut frames = Vec::new();
-    children(&tree["frameTree"], &mut frames);
-    // Each frame's tree by the node of the element that holds it.
+    let mut trees: Vec<Tree> = Vec::new();
+    // Each frame's tree by the session and node of the element that holds it.
     let mut held = HashMap::new();
-    for frame in frames {
-        let id = json!({ "frameId": frame });
-        let owner = cdp.call("DOM.getFrameOwner", id.clone(), on).await;
-        let nodes = cdp.call("Accessibility.getFullAXTree", id, on).await;
-        if let (Ok(owner), Ok(nodes)) = (owner, nodes)
-            && let Some(owner) = owner["backendNodeId"].as_i64()
-        {
-            held.insert(owner, nodes["nodes"].clone());
+    // A session's own document, or a frame's of the same site by its id; and what holds it.
+    let mut todo = vec![(session.to_string(), Vec::new(), None, None)];
+    while let Some((on, frames, frame, holder)) = todo.pop() {
+        let id = frame
+            .as_ref()
+            .map_or(json!({}), |f| json!({ "frameId": f }));
+        let nodes = match cdp.call("Accessibility.getFullAXTree", id, Some(&on)).await {
+            Ok(nodes) => nodes["nodes"].clone(),
+            Err(why) if trees.is_empty() => return Err(why),
+            Err(_) => continue,
+        };
+        if let Some(holder) = holder {
+            held.insert(holder, trees.len());
+        }
+        let tree = Tree {
+            nodes,
+            on: on.clone(),
+            frames: frames.clone(),
+        };
+        trees.push(tree);
+        // A session's frames: those of its site from its frame tree, those from another site on their own.
+        if frame.is_some() {
+            continue;
+        }
+        let tree = cdp.call("Page.getFrameTree", json!({}), Some(&on)).await;
+        let mut ids = Vec::new();
+        children(&tree.unwrap_or_default()["frameTree"], &mut ids);
+        let mut ids: Vec<_> = ids.into_iter().map(|id| (id, None)).collect();
+        if frames.len() < DEEP {
+            let other = sessions.iter().filter(|(_, (_, above))| *above == on);
+            ids.extend(other.map(|(id, (own, _))| (id.clone(), Some(own.clone()))));
+        }
+        for (id, own) in ids {
+            let owner = cdp.call("DOM.getFrameOwner", json!({ "frameId": id }), Some(&on));
+            let Some(owner) = owner.await.ok().and_then(|o| o["backendNodeId"].as_i64()) else {
+                continue;
+            };
+            let holder = Some((on.clone(), owner));
+            match own {
+                Some(own) => {
+                    let mut deeper = frames.clone();
+                    deeper.push(Hop {
+                        owner,
+                        session: own.clone(),
+                    });
+                    todo.push((own, deeper, None, holder));
+                }
+                None => todo.push((on.clone(), frames.clone(), Some(id), holder)),
+            }
         }
     }
-    let (lines, refs) = walk(&main["nodes"], &held);
+    let (lines, refs) = walk(&trees, &held);
     Ok((shown(head, &lines, asked), refs))
 }
 
-/// The ids of every frame under `tree`, its own not among them.
+/// The ids of every frame under `tree`, its own not among them: a frame from another site isn't among them.
 fn children(tree: &Value, ids: &mut Vec<String>) {
     for child in tree["childFrames"].as_array().into_iter().flatten() {
         if let Some(id) = child["frame"]["id"].as_str() {
@@ -112,7 +176,7 @@ fn children(tree: &Value, ids: &mut Vec<String>) {
 }
 
 /// The page's lines in its order, and each control.
-fn walk(main: &Value, held: &HashMap<i64, Value>) -> (Vec<Line>, Vec<Ref>) {
+fn walk(trees: &[Tree], held: &HashMap<(String, i64), usize>) -> (Vec<Line>, Vec<Ref>) {
     let tree = |nodes: &Value| -> HashMap<String, Value> {
         let all = nodes.as_array().into_iter().flatten();
         all.filter_map(|n| Some((n["nodeId"].as_str()?.to_string(), n.clone())))
@@ -126,12 +190,13 @@ fn walk(main: &Value, held: &HashMap<i64, Value>) -> (Vec<Line>, Vec<Ref>) {
             .and_then(|n| n["nodeId"].as_str())
             .map(String::from)
     };
-    let mut trees = vec![tree(main)];
+    let nodes: Vec<_> = trees.iter().map(|t| tree(&t.nodes)).collect();
     let (mut lines, mut refs) = (Vec::new(), Vec::new());
     // Depth first, with a stack of its own: a page nested deep must not run out of the task's.
-    let mut stack: Vec<(usize, String)> = root(main).map(|r| (0, r)).into_iter().collect();
+    let first = trees.first().and_then(|t| root(&t.nodes));
+    let mut stack: Vec<(usize, String)> = first.map(|r| (0, r)).into_iter().collect();
     while let Some((at, id)) = stack.pop() {
-        let Some(node) = trees[at].get(&id).cloned() else {
+        let Some(node) = nodes[at].get(&id) else {
             continue;
         };
         let role = node["role"]["value"].as_str().unwrap_or_default();
@@ -142,12 +207,13 @@ fn walk(main: &Value, held: &HashMap<i64, Value>) -> (Vec<Line>, Vec<Ref>) {
                 node: node["backendDOMNodeId"].as_i64().unwrap_or_default(),
                 role: role.to_string(),
                 name: name.clone(),
+                frames: trees[at].frames.clone(),
             });
             // A label just before its control names it too: said once, by the control.
             if matches!(lines.last(), Some(Line::Words(w)) if *w == name) {
                 lines.pop();
             }
-            lines.push(Line::Control(control(role, &name, &node, refs.len()), name));
+            lines.push(Line::Control(control(role, &name, node, refs.len()), name));
             if HOLDERS.contains(&role) {
                 let kids = node["childIds"].as_array().into_iter().flatten().rev();
                 stack.extend(kids.filter_map(|k| Some((at, k.as_str()?.to_string()))));
@@ -168,11 +234,11 @@ fn walk(main: &Value, held: &HashMap<i64, Value>) -> (Vec<Line>, Vec<Ref>) {
             }
             continue;
         }
-        let frame = node["backendDOMNodeId"].as_i64().and_then(|n| held.get(&n));
-        if let (false, "Iframe", Some(nodes)) = (ignored, role, frame) {
-            if let Some(top) = root(nodes) {
-                trees.push(tree(nodes));
-                stack.push((trees.len() - 1, top));
+        let owner = node["backendDOMNodeId"].as_i64();
+        let frame = owner.and_then(|n| held.get(&(trees[at].on.clone(), n)));
+        if let (false, "Iframe", Some(&frame)) = (ignored, role, frame) {
+            if let Some(top) = root(&trees[frame].nodes) {
+                stack.push((frame, top));
             }
             continue;
         }

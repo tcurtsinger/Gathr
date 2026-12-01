@@ -332,7 +332,7 @@ pub(crate) async fn click(
     let (at, what) = match spot {
         Spot::Ref(n, control) => {
             let (at, edges) = place(cdp, on, n, control).await?;
-            if let Some(what) = at_place(cdp, on, at, Some(control.node)).await? {
+            if let Some(what) = covering(cdp, on, at, control).await? {
                 return Err(format!("Covered by {what}. Nothing was clicked."));
             }
             ring(edges);
@@ -455,9 +455,9 @@ pub(crate) async fn type_in(
             if let Some(chose) = chose {
                 said.push(chose);
             } else {
-                cdp.call("DOM.focus", node, on).await?;
+                cdp.call("DOM.focus", node, control.on(on)).await?;
                 if let Some(text) = text {
-                    fill(cdp, on, control.node, text, add).await?;
+                    fill(cdp, on, control, text, add).await?;
                 }
                 said.push(format!("Typed in {}", control.named()));
             }
@@ -542,8 +542,10 @@ pub(crate) async fn place(
     let node = json!({ "backendNodeId": control.node });
     let failed = |why| failed(n, control, why);
     // A node of a document the page has left still answers where it was: it must be the page's now.
-    object(cdp, on, control.node).await.map_err(failed)?;
-    cdp.call("DOM.scrollIntoViewIfNeeded", node, on)
+    object(cdp, control.on(on), control.node)
+        .await
+        .map_err(failed)?;
+    cdp.call("DOM.scrollIntoViewIfNeeded", node, control.on(on))
         .await
         .map_err(failed)?;
     edges(cdp, on, n, control).await
@@ -551,7 +553,12 @@ pub(crate) async fn place(
 
 /// Why a control can't be placed: the page no longer has it, or it shows nowhere.
 fn failed(n: &str, control: &Ref, why: String) -> String {
-    let gone = ["No node", "does not belong", "detached"];
+    let gone = [
+        "No node",
+        "does not belong",
+        "detached",
+        "Session with given id",
+    ];
     match gone.iter().any(|g| why.contains(g)) {
         true => format!("No {n} on this page now. Read it again."),
         false => format!("{} isn't shown on the page now.", control.named()),
@@ -568,7 +575,7 @@ async fn edges(
     let failed = |why| failed(n, control, why);
     let node = json!({ "backendNodeId": control.node });
     let quads = cdp
-        .call("DOM.getContentQuads", node, on)
+        .call("DOM.getContentQuads", node, control.on(on))
         .await
         .map_err(failed)?;
     let corners: Vec<f64> = quads["quads"][0]
@@ -580,8 +587,14 @@ async fn edges(
     if corners.len() != 8 {
         return Err(failed(String::new()));
     }
-    let xs = [corners[0], corners[2], corners[4], corners[6]];
-    let ys = [corners[1], corners[3], corners[5], corners[7]];
+    // A document of a frame from another site gives places in its frame: each frame's place in the one above.
+    let (mut x, mut y, mut above) = (0.0, 0.0, on);
+    for hop in &control.frames {
+        let (left, top) = corner(cdp, above, hop.owner).await.map_err(failed)?;
+        (x, y, above) = (x + left, y + top, Some(hop.session.as_str()));
+    }
+    let xs = [corners[0], corners[2], corners[4], corners[6]].map(|c| c + x);
+    let ys = [corners[1], corners[3], corners[5], corners[7]].map(|c| c + y);
     let low = |v: [f64; 4]| v.into_iter().fold(f64::MAX, f64::min);
     let high = |v: [f64; 4]| v.into_iter().fold(f64::MIN, f64::max);
     let centre = (xs.iter().sum::<f64>() / 4.0, ys.iter().sum::<f64>() / 4.0);
@@ -591,8 +604,37 @@ async fn edges(
     Ok((centre, edges))
 }
 
-/// What is at a place in the page's view, as a click there would find it: nothing when it is `target` or
-/// inside it. The browser asks for the place in the document, the view's place plus its scroll.
+/// Where the frame `owner` holds begins in the view of the document on `on`: the top left of the box inside its
+/// border and padding.
+async fn corner(cdp: &Cdp, on: Option<&str>, owner: i64) -> Result<(f64, f64), String> {
+    let owner = json!({ "backendNodeId": owner });
+    let model = cdp.call("DOM.getBoxModel", owner, on).await?;
+    let content = &model["model"]["content"];
+    let at = |i: usize| content[i].as_f64().unwrap_or_default();
+    Ok((at(0), at(1)))
+}
+
+/// What is on top of a control at `at`, its centre in the page's view: in each document on the way down, the
+/// frame from another site that holds the next must be at the place, and at last the control.
+async fn covering(
+    cdp: &Cdp,
+    on: Option<&str>,
+    (mut x, mut y): (f64, f64),
+    control: &Ref,
+) -> Result<Option<String>, String> {
+    let mut above = on;
+    for hop in &control.frames {
+        if let Some(what) = at_place(cdp, above, (x, y), Some(hop.owner)).await? {
+            return Ok(Some(what));
+        }
+        let (left, top) = corner(cdp, above, hop.owner).await?;
+        (x, y, above) = (x - left, y - top, Some(hop.session.as_str()));
+    }
+    at_place(cdp, above, (x, y), Some(control.node)).await
+}
+
+/// What is at a place in the view of the document on `on`, as a click there would find it: nothing when it is
+/// `target` or inside it. The browser asks for the place in the document, the view's place plus its scroll.
 async fn at_place(
     cdp: &Cdp,
     on: Option<&str>,
@@ -691,11 +733,12 @@ async fn choose(
     text: &str,
     watch: &mut Watch,
 ) -> Result<Option<String>, String> {
-    let object = object(cdp, on, control.node).await?;
+    let its = control.on(on);
+    let object = object(cdp, its, control.node).await?;
     let ask = json!({
         "objectId": object, "functionDeclaration": CHOOSE, "arguments": [{ "value": text }], "returnByValue": true,
     });
-    let said = cdp.call("Runtime.callFunctionOn", ask, on).await?;
+    let said = cdp.call("Runtime.callFunctionOn", ask, its).await?;
     let said = &said["result"]["value"];
     if let Some(choices) = said["choices"].as_array() {
         let choices: Vec<String> = choices
@@ -714,13 +757,14 @@ async fn choose(
     // A list of the page's own hears its option clicked, as from the person.
     if let Some(at) = said["at"].as_i64().filter(|at| *at >= 0) {
         let ask = json!({ "objectId": object, "functionDeclaration": OPTION, "arguments": [{ "value": at }] });
-        let option = cdp.call("Runtime.callFunctionOn", ask, on).await?;
+        let option = cdp.call("Runtime.callFunctionOn", ask, its).await?;
         let option = json!({ "objectId": option["result"]["objectId"] });
-        let node = cdp.call("DOM.describeNode", option, on).await?;
+        let node = cdp.call("DOM.describeNode", option, its).await?;
         let option = Ref {
             node: node["node"]["backendNodeId"].as_i64().unwrap_or_default(),
             role: "option".into(),
             name: chose.to_string(),
+            frames: control.frames.clone(),
         };
         let (at, _) = place(cdp, on, "option", &option).await?;
         watch.during(press(cdp, on, at, false, false)).await?;
@@ -730,10 +774,17 @@ async fn choose(
 
 /// Focused already: what the field holds selected unless `add`, then `text` in its place, as the person's
 /// typing, so the page's own `input` handling runs. No text clears it.
-async fn fill(cdp: &Cdp, on: Option<&str>, node: i64, text: &str, add: bool) -> Result<(), String> {
-    let object = object(cdp, on, node).await?;
+async fn fill(
+    cdp: &Cdp,
+    on: Option<&str>,
+    field: &Ref,
+    text: &str,
+    add: bool,
+) -> Result<(), String> {
+    let object = object(cdp, field.on(on), field.node).await?;
     let select = json!({ "objectId": object, "functionDeclaration": SELECT, "arguments": [{ "value": add }] });
-    cdp.call("Runtime.callFunctionOn", select, on).await?;
+    cdp.call("Runtime.callFunctionOn", select, field.on(on))
+        .await?;
     if !text.is_empty() {
         cdp.call("Input.insertText", json!({ "text": text }), on)
             .await?;
