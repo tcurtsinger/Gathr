@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "folder",
-  "description": "Gathr's page, served by the service on 127.0.0.1, opens the system's folder picker for Settings > Teamwork's Agent folder.",
+  "description": "Gathr's page, served by the service on 127.0.0.1, opens the system's folder picker for Settings > Teamwork's Agent folder, and its file picker for a file field in the Browser tab's page.",
   "windows": ["main"],
   "remote": { "urls": ["http://127.0.0.1:*"] },
   "permissions": ["dialog:allow-open"]

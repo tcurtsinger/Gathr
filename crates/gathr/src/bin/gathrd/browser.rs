@@ -1,5 +1,6 @@
 //! The Browser tab's socket: the tabs' state and the shown page's live picture to the window, the
-//! person's mouse, keys and tab actions back (`gathr::browser`). Guarded as `/api/live` is.
+//! person's mouse, keys and tab actions back (`gathr::browser`), and a page's file chooser to the window whose
+//! click opened it, the files chosen back. Guarded as `/api/live` is.
 
 use std::sync::Arc;
 
@@ -37,6 +38,8 @@ async fn serve(mut socket: WebSocket, browser: Browser) {
                 Out::Text(text) => Message::Text(text.as_ref().into()),
                 Out::Frame(_) if !visible => continue,
                 Out::Frame(frame) => Message::Binary(frame),
+                Out::To(to, text) if to == client => Message::Text(text.as_ref().into()),
+                Out::To(..) => continue,
             };
             if socket.send(message).await.is_err() {
                 break;

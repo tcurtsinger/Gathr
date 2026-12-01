@@ -422,6 +422,70 @@ fn an_agent_reads_a_pages_console_and_network_but_never_its_cookies_or_sign_in()
     assert!(service.stop().success());
 }
 
+/// An agent's attach gives a page's file field a file from the chat's folders, and the page hears it; a file from
+/// elsewhere on the computer is refused and the field keeps nothing: handing a site any file on the PC is the mistake.
+#[test]
+fn an_agent_attaches_a_file_from_the_chats_folders_and_never_one_from_elsewhere() {
+    if gathr::browser::find().is_none() {
+        eprintln!("SKIPPED: no Edge or Chrome on this computer");
+        return;
+    }
+    let address = serve(&[(
+        "/",
+        "<!doctype html><title>Apply</title><input type=file id=f aria-label='Price list'>\
+         <script>var changes = 0; f.onchange = () => changes++;</script>",
+    )]);
+    let dir = TempDir::new();
+    let (service, token, go) = held_agent(&dir.0);
+    let port = service.info.port;
+    let call = |tool: &str, arguments| call_tool(port, &token, tool, arguments);
+    let chat = service.call("GET", "/api/chats").json()[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let auth = format!("Bearer {}", service.info.token);
+    let path = format!("/api/chats/{chat}/files?name=price-list.txt");
+    let saved =
+        gathr::http::post(port, &path, &[("Authorization", &auth)], "made-up prices").unwrap();
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    let saved: serde_json::Value = serde_json::from_str(&saved.body).unwrap();
+    let inside = saved["path"].as_str().unwrap().to_string();
+    let elsewhere = TempDir::new();
+    let outside = elsewhere.0.join("secret-notes.txt");
+    std::fs::write(&outside, "made-up secret").unwrap();
+
+    call("browser_open", json!({ "address": address }));
+    let read = text(&call("browser_read", json!({})));
+    let line = read.lines().find(|l| l.contains("\"Price list\""));
+    let line = line.unwrap_or_else(|| panic!("no file field in:\n{read}"));
+    let field = line.rsplit('[').next().unwrap().trim_end_matches(']');
+    let seen = || {
+        let script = json!({ "script": "({ names: [...f.files].map((x) => x.name), changes })" });
+        let seen = text(&call("browser_script", script));
+        serde_json::from_str::<serde_json::Value>(seen.lines().nth(1).unwrap()).unwrap()
+    };
+
+    let refused = call("browser_attach", json!({ "ref": field, "file": outside }));
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert!(
+        text(&refused).contains("isn't a file in this chat's folders"),
+        "{refused}"
+    );
+    assert_eq!(seen(), json!({ "names": [], "changes": 0 }));
+
+    let attached = text(&call(
+        "browser_attach",
+        json!({ "ref": field, "file": inside }),
+    ));
+    assert!(
+        attached.starts_with("Attached price-list.txt to button \"Price list\"."),
+        "{attached}"
+    );
+    assert_eq!(seen(), json!({ "names": ["price-list.txt"], "changes": 1 }));
+    std::fs::write(&go, "").unwrap();
+    assert!(service.stop().success());
+}
+
 /// A service whose agent Kit has a turn held open in a chat: the service, the engine's token for Gathr's tools,
 /// and the file that lets the turn end.
 fn held_agent(dir: &Path) -> (TestService, String, std::path::PathBuf) {

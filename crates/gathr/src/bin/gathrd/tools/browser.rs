@@ -1,8 +1,8 @@
 //! The person's browser for agents (`gathr::browser`): `browser_pages` lists its pages and closes one,
 //! `browser_open` goes to an address or back, forward or reload, `browser_read` gives a page as lines
 //! with a ref on each control, `browser_look` gives a picture of its view, `browser_scroll` turns its wheel, and
-//! `browser_click` (a hover and a drag too), `browser_type` and `browser_script` act in a page, and
-//! `browser_console` and `browser_network` give what a page said and fetched, and `browser_size` lays a page out at a
+//! `browser_click` (a hover and a drag too), `browser_type`, `browser_script` and `browser_attach` (a file from the
+//! chat's folders) act in a page, `browser_console` and `browser_network` give what a page said and fetched, and `browser_size` lays a page out at a
 //! size, light or dark. Open and the acts ask as the agent's Approvals say (`ASKED_TOOLS`); the others never ask: a
 //! scroll only moves the view and a size only how the page is laid out, as a read only reads.
 //! Nothing of a page goes into the call's event: only its answer's length, as for every tool, and no failure's
@@ -110,6 +110,19 @@ pub struct Type {
     /// ArrowLeft, ArrowRight, PageUp, PageDown, Home, End, each may have Ctrl+, Shift+ or Alt+ before it.
     /// Several split by spaces.
     keys: Option<String>,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+pub struct Attach {
+    /// The page, by its id: the page you used last unless set.
+    page: Option<String>,
+    /// The file field's ref from the page's last browser_read, or the ref of the button that opens its file chooser.
+    #[serde(rename = "ref")]
+    control: String,
+    /// The file's full path, in the chat's folders.
+    file: Option<String>,
+    /// Several files' full paths, for a field that takes several.
+    files: Option<Vec<String>>,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -393,6 +406,35 @@ impl Tools {
     }
 
     #[tool(
+        description = concat!(
+            "Attach a file from the chat's folders to a page of the person's browser: ref is the file field from \
+             browser_read, or the button that opens the page's file chooser, which is clicked. file is the file's full \
+             path; files gives several, when the field takes several. Answers what was done and where the page is then.",
+            careful!()
+        )
+    )]
+    async fn browser_attach(
+        &self,
+        Parameters(ask): Parameters<Attach>,
+        Extension(parts): Extension<Parts>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let caller = caller_of(&parts)?;
+        let started = Instant::now();
+        let said = match self.in_chat(&caller, ask.file, ask.files).await {
+            Ok(files) => {
+                let attach = Ask::Attach {
+                    page: ask.page,
+                    control: ask.control,
+                    files,
+                };
+                self.call(&caller, attach).await
+            }
+            Err(why) => Err(why),
+        };
+        Ok(self.respond(&caller, "browser_attach", started, said).await)
+    }
+
+    #[tool(
         description = "A picture of what a page of the person's browser shows now: its view, not the whole page. \
                        Read a page with browser_read for its words and controls; look only when how it looks is \
                        the point. One pixel of the picture is one CSS pixel of the page, so a place in it is the x \
@@ -562,6 +604,36 @@ impl Tools {
             turn,
         };
         self.chats.browser.agent(by, ask).await
+    }
+
+    /// The files an agent attaches, as the disk names them: each one a file in the chat's folders, checked as `show`
+    /// checks its file. A site is never handed a file from elsewhere on the computer.
+    async fn in_chat(
+        &self,
+        caller: &Caller,
+        file: Option<String>,
+        files: Option<Vec<String>>,
+    ) -> Result<Vec<String>, String> {
+        let paths = match (file, files) {
+            (Some(file), None) => vec![file],
+            (None, Some(files)) if !files.is_empty() => files,
+            _ => return Err("Give file, or files for several.".into()),
+        };
+        let (chat, data) = (caller.chat.clone(), self.chats.data.path().to_path_buf());
+        let lines = self
+            .chats
+            .writer
+            .call(move |c| {
+                let roots = gathr::files::tree(c, &data, &chat)?.roots();
+                gathr::files::attached(&roots, &paths)
+            })
+            .await
+            .unwrap_or_else(|| Err(gathr::Error::Other("the database didn't answer".into())))
+            .map_err(|e| e.to_string())?;
+        let found = lines
+            .lines()
+            .filter_map(|l| l.strip_prefix(gathr::files::ATTACHED));
+        Ok(found.map(String::from).collect())
     }
 
     /// Every agent's name by its id, for who has control of a page in another chat.

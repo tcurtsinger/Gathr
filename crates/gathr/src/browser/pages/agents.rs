@@ -1,6 +1,6 @@
 //! Agents in the person's browser (`browser_pages`, `browser_open`, `browser_read`, `browser_look`, `browser_scroll`,
-//! `browser_size`, and `browser_click`, `browser_type` and `browser_script`, which act), and who has control of each page: the agent whose call
-//! last named it, until its turn in that chat ends, the person's Stop, the page closing or the browser
+//! `browser_size`, and `browser_click`, `browser_type`, `browser_script` and `browser_attach`, which act), and who has
+//! control of each page: the agent whose call last named it, until its turn in that chat ends, the person's Stop, the page closing or the browser
 //! stopping. There is no lock: the person's mouse and keys go to the page as ever, and another agent that
 //! names the page takes it. The actor only finds the page and marks who has control; the DevTools calls
 //! run in a task of their own that answers the call.
@@ -21,6 +21,8 @@ use crate::browser::cdp::Cdp;
 use crate::browser::look::{self, Picture};
 use crate::browser::read::{self, Asked, Frames, Ref};
 use crate::browser::{Cmd, INSTALL};
+
+mod attach;
 
 /// How long `browser_open` waits for the page to load before it answers with what it has.
 const LOAD: Duration = Duration::from_secs(15);
@@ -87,6 +89,12 @@ pub enum Ask {
     Script {
         page: Option<String>,
         script: String,
+    },
+    /// `files`, full paths in the chat's folders, given to `control` (a ref): a file field, or what opens a file chooser.
+    Attach {
+        page: Option<String>,
+        control: String,
+        files: Vec<String>,
     },
     /// A picture of the page's view, `control` (a ref) scrolled into it first.
     Look {
@@ -360,6 +368,11 @@ impl Actor {
                 keys,
             } => self.act_for(by, page, Want::Type(field, text, add, keys), reply),
             Ask::Script { page, script } => self.act_for(by, page, Want::Script(script), reply),
+            Ask::Attach {
+                page,
+                control,
+                files,
+            } => self.act_for(by, page, Want::Attach(control, files), reply),
             Ask::Look { page, control } => self.look_for(by, page, control, reply),
             Ask::Console { page, filter } => self.console_for(by, page, filter, reply),
             Ask::Network {
@@ -635,6 +648,10 @@ impl Actor {
                 keys.and_then(|keys| Ok(Act::Type(field?, text, add, keys)))
             }
             Want::Script(script) => Ok(Act::Script(script)),
+            Want::Attach(control, files) => self
+                .agents
+                .found(&id, &control)
+                .map(|control| Act::Attach(control, files)),
         };
         let act = match act {
             Ok(act) => act,
@@ -696,11 +713,13 @@ impl Actor {
     }
 }
 
-/// An act as asked: a click, a hover or a drag on a place, typing in a field (a ref) with keys, or a script.
+/// An act as asked: a click, a hover or a drag on a place, typing in a field (a ref) with keys, a script, or files
+/// attached to a control (a ref).
 enum Want {
     Click(Place, Hand),
     Type(Option<String>, Option<String>, bool, Option<String>),
     Script(String),
+    Attach(String, Vec<String>),
 }
 
 /// An act, its control found.
@@ -708,7 +727,11 @@ enum Act {
     Click(Spot, Hand<Spot>),
     Type(Option<(String, Ref)>, Option<String>, bool, Vec<act::Key>),
     Script(String),
+    Attach((String, Ref), Vec<String>),
 }
+
+/// What a click that opened a page's file chooser adds: an agent gives a file with its own tool.
+const FILE: &str = "The page asks for a file: give it with browser_attach.";
 
 /// Does the act, and follows it: its line, a line for each download it started, then the page's, a new page's if it
 /// opened one. A script is followed as a click is, so a download it starts is told.
@@ -741,12 +764,19 @@ async fn acted(
                 follow,
             )
         }
+        Act::Attach(control, files) => (
+            attach::attach(cdp, on, &control, &files, (ring, &mut watch)).await?,
+            true,
+        ),
     };
     let (page, asking, downloads) = match (done.asking, follow) {
         (false, true) => watch.after(id).await,
         _ => (id, done.asking, Vec::new()),
     };
     let mut said = done.said;
+    if watch.chose() {
+        said = format!("{said} {FILE}");
+    }
     if asking {
         said = format!("{said} {ASKING}");
     }
@@ -775,7 +805,7 @@ async fn went(
     cdp: &Cdp,
     (id, session, leaving): (&str, &str, bool),
     how: How,
-    watch: Watch,
+    mut watch: Watch,
 ) -> Result<String, String> {
     let on = Some(session);
     let mut failed = None;

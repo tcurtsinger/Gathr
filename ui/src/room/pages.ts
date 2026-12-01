@@ -1,4 +1,6 @@
 import { useSyncExternalStore } from 'react';
+import { desktop, pickFiles } from '../desktop';
+import { report } from '../report';
 
 /** One page of the person's browser, which the service runs without a window (docs/api.md, the Browser tab). */
 export interface BrowserPage {
@@ -29,8 +31,6 @@ export interface BrowserState {
   missing: string | null;
   pages: BrowserPage[];
   shown: string | null;
-  /** One plain line about what the page tried and isn't built yet. */
-  line: string | null;
   /** This session's downloads, newest first. */
   downloads: BrowserDownload[];
 }
@@ -50,7 +50,6 @@ const NONE: BrowserState = {
   missing: null,
   pages: [],
   shown: null,
-  line: null,
   downloads: [],
 };
 let state = NONE;
@@ -83,6 +82,7 @@ function connect() {
     if (said.type === 'selection') selection = said.text;
     if (said.type === 'cursor') for (const point of pointed) point(said.value);
     if (said.type === 'ring') for (const ring of ringed) ring(said);
+    if (said.type === 'choose') choose(said);
     if (said.type !== 'state') return;
     const closed = state.pages.length > 0 && said.pages.length === 0;
     state = said;
@@ -97,6 +97,18 @@ function connect() {
     retryMs = Math.min(retryMs * 2, 5000);
   };
   socket = ws;
+}
+
+/**
+ * The person's click opened a page's file field: the computer's own file dialog, as in any browser, and the files
+ * chosen go to the field. A cancel sends nothing. A plain browser has no dialog: nothing opens.
+ */
+function choose({ page, node, several }: { page: string; node: number; several: boolean }) {
+  if (!desktop()) return;
+  pickFiles(several).then(
+    (files) => files.length > 0 && say({ type: 'chosen', page, node, files }),
+    (e) => report({ name: 'gathr.ui.window.files', error: 'open', attrs: { message: String(e) } }),
+  );
 }
 
 function listen(heed: () => void) {
