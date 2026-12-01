@@ -1,19 +1,21 @@
-//! Agents in the person's browser (`browser_pages`, `browser_open`, `browser_read`), and who has control
-//! of each page: the agent whose call last named it, until its turn in that chat ends, the person's Stop,
-//! the page closing or the browser stopping. There is no lock: the person's mouse and keys go to the page
-//! as ever, and another agent that names the page takes it. The actor only finds the page and marks
-//! who has control; the DevTools calls run in a task of their own that answers the call.
+//! Agents in the person's browser (`browser_pages`, `browser_open`, `browser_read`, and `browser_click`,
+//! `browser_type` and `browser_script`, which act), and who has control of each page: the agent whose call
+//! last named it, until its turn in that chat ends, the person's Stop, the page closing or the browser
+//! stopping. There is no lock: the person's mouse and keys go to the page as ever, and another agent that
+//! names the page takes it. The actor only finds the page and marks who has control; the DevTools calls
+//! run in a task of their own that answers the call.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 
-use super::{Actor, BLANK, address, stay};
+use super::{Actor, BLANK, Out, address, stay};
+use crate::browser::act::{self, Seen, Spot, Watch};
 use crate::browser::cdp::Cdp;
-use crate::browser::read::{self, Asked};
+use crate::browser::read::{self, Asked, Ref};
 use crate::browser::{Cmd, INSTALL};
 
 /// How long `browser_open` waits for the page to load before it answers with what it has.
@@ -21,6 +23,8 @@ const LOAD: Duration = Duration::from_secs(15);
 /// What the agent whose control the person took back hears first, once.
 const TOOK: &str = "The person took back control of the browser and stopped your last turn.";
 const STARTING: &str = "The browser didn't start. Try again in a moment.";
+const NAME_ONE: &str = "Name a page: browser_pages lists them.";
+const ASKING: &str = "The page is asking the person something.";
 
 /// Who calls: the agent, its chat, and the turn the call is in.
 #[derive(Clone)]
@@ -55,6 +59,30 @@ pub enum Ask {
         find: Option<String>,
         text: bool,
     },
+    Click {
+        page: Option<String>,
+        on: Place,
+        double: bool,
+        right: bool,
+    },
+    /// Types `text` in `field` (a ref), or chooses it there, then presses `keys`.
+    Type {
+        page: Option<String>,
+        field: Option<String>,
+        text: Option<String>,
+        add: bool,
+        keys: Option<String>,
+    },
+    Script {
+        page: Option<String>,
+        script: String,
+    },
+}
+
+/// What a click is on: a control by its ref from the page's last read, or a place in the page in CSS pixels.
+pub enum Place {
+    Ref(String),
+    At(f64, f64),
 }
 
 pub(crate) type Answer = oneshot::Sender<Result<String, String>>;
@@ -83,11 +111,12 @@ pub(crate) struct Placed {
     reply: Reply,
 }
 
-/// A move an agent made in a page, waiting for its load to start and then end.
+/// A move or an act of an agent in a page, told what the page does next (`act::Watch`). An act's follows a
+/// page it opens.
 struct Load {
     page: String,
-    started: bool,
-    done: oneshot::Sender<()>,
+    to: mpsc::UnboundedSender<Seen>,
+    follows: bool,
 }
 
 enum How {
@@ -105,8 +134,8 @@ pub(crate) struct Agents {
     last: HashMap<(String, String), String>,
     /// Agents in chats whose control the person took back, not told yet.
     took: HashSet<(String, String)>,
-    /// Each page's refs from its last read: each one's node (`backendDOMNodeId`), the first ref's at 0.
-    refs: Arc<Mutex<HashMap<String, Vec<i64>>>>,
+    /// Each page's refs from its last read, the first ref's at 0.
+    refs: Arc<Mutex<HashMap<String, Vec<Ref>>>>,
     loads: Vec<Load>,
     placed: Vec<Placed>,
 }
@@ -137,31 +166,66 @@ impl Agents {
         }
     }
 
-    /// A page began loading, or ended: a move waiting on it is answered once the load it started ends.
-    pub(super) fn loading(&mut self, page: &str, started: bool) {
-        let (ended, waiting) = std::mem::take(&mut self.loads)
-            .into_iter()
-            .map(|mut l| {
-                l.started |= started && l.page == page;
-                l
-            })
-            .partition(|l| !started && l.started && l.page == page);
-        self.loads = waiting;
-        for load in ended {
-            let _ = load.done.send(());
+    /// Tells what the page did to the moves and acts watching it.
+    fn tell(&mut self, page: &str, seen: impl Fn() -> Seen) {
+        self.loads.retain(|l| !l.to.is_closed());
+        for load in self.loads.iter().filter(|l| l.page == page) {
+            let _ = load.to.send(seen());
         }
     }
 
-    /// The page moved within its document (an anchor, an app's own history): no load follows, so a move
-    /// waiting on it is answered now.
+    /// A page began loading, or ended.
+    pub(super) fn loading(&mut self, page: &str, started: bool) {
+        self.tell(page, || if started { Seen::Started } else { Seen::Ended });
+    }
+
+    /// The page moved within its document (an anchor, an app's own history): no load follows.
     pub(super) fn moved(&mut self, page: &str) {
-        let (ended, waiting) = std::mem::take(&mut self.loads)
-            .into_iter()
-            .partition(|l| l.page == page);
-        self.loads = waiting;
-        for load in ended {
-            let _ = load.done.send(());
+        self.tell(page, || Seen::Moved);
+    }
+
+    /// The page's own dialog opened.
+    pub(super) fn asking(&mut self, page: &str) {
+        self.tell(page, || Seen::Asking);
+    }
+
+    /// The page's main frame fired its load event, for the load of `loader`.
+    pub(super) fn loaded(&mut self, page: &str, loader: &str) {
+        self.tell(page, || Seen::Loaded(loader.to_string()));
+    }
+
+    /// `opener` opened `page`: an act watching it watches the new page from now on.
+    pub(super) fn opened(&mut self, opener: &str, page: &str) {
+        self.loads.retain(|l| !l.to.is_closed());
+        for load in self
+            .loads
+            .iter_mut()
+            .filter(|l| l.follows && l.page == opener)
+        {
+            let _ = load.to.send(Seen::Opened(page.to_string()));
+            load.page = page.to_string();
         }
+    }
+
+    /// A watch on the page, from now.
+    fn watch(&mut self, page: &str, follows: bool) -> Watch {
+        let (to, seen) = mpsc::unbounded_channel();
+        let page = page.to_string();
+        self.loads.push(Load { page, to, follows });
+        Watch::new(seen)
+    }
+
+    /// The control the agent named by its ref (`e12`) in the page's last read.
+    fn found(&self, page: &str, named: &str) -> Result<(String, Ref), String> {
+        let named = named.trim().trim_matches(['[', ']']);
+        let n = named
+            .strip_prefix('e')
+            .and_then(|n| n.parse::<usize>().ok());
+        let refs = self.refs.lock().ok();
+        let found = refs.and_then(|refs| refs.get(page)?.get(n?.checked_sub(1)?).cloned());
+        found
+            .map(|control| (named.to_string(), control))
+            .ok_or_else(|| format!("No {named} on this page now. Read it again."))
     }
 }
 
@@ -196,6 +260,20 @@ impl Actor {
                 go,
             } => self.open_for(by, (address, page, new, go), reply).await,
             Ask::Read { page, find, text } => self.read_for(by, page, Asked { find, text }, reply),
+            Ask::Click {
+                page,
+                on,
+                double,
+                right,
+            } => self.act_for(by, page, Want::Click(on, double, right), reply),
+            Ask::Type {
+                page,
+                field,
+                text,
+                add,
+                keys,
+            } => self.act_for(by, page, Want::Type(field, text, add, keys), reply),
+            Ask::Script { page, script } => self.act_for(by, page, Want::Script(script), reply),
         }
     }
 
@@ -317,7 +395,7 @@ impl Actor {
         let to = matches!(how, How::To(_));
         match named {
             Some(id) if !(new && to) => self.go_to(by, id, how, reply),
-            None if !to => reply.send(Err("Name a page: browser_pages lists them.".into())),
+            None if !to => reply.send(Err(NAME_ONE.into())),
             // Blank first, so it is laid out at its size before it loads. Never shown unless no
             // page is: the page the person sees stays theirs.
             _ => {
@@ -353,20 +431,15 @@ impl Actor {
         }
         let (session, leaving) = (page.session.clone(), page.leaving());
         self.take(&by, &id);
-        let (done, loaded) = oneshot::channel();
-        self.agents.loads.push(Load {
-            page: id.clone(),
-            started: false,
-            done,
-        });
+        let watch = self.agents.watch(&id, false);
         tokio::spawn(async move {
-            reply.send(went(&cdp, (&id, &session, leaving), how, loaded).await);
+            reply.send(went(&cdp, (&id, &session, leaving), how, watch).await);
         });
     }
 
     fn read_for(&mut self, by: By, page: Option<String>, asked: Asked, reply: Reply) {
         let Some(id) = self.named(&by, page) else {
-            return reply.send(Err("Name a page: browser_pages lists them.".into()));
+            return reply.send(Err(NAME_ONE.into()));
         };
         let (Some(cdp), Some(page)) = (self.cdp(), self.page(&id)) else {
             return reply.send(Err(missing(&id)));
@@ -385,6 +458,117 @@ impl Actor {
             }));
         });
     }
+
+    /// A click, typing or a script, in the page the call names. A click, and keys pressed, are followed until
+    /// what they start has loaded, or the page asks the person something; each answer ends with the page's line.
+    fn act_for(&mut self, by: By, page: Option<String>, want: Want, reply: Reply) {
+        let Some(id) = self.named(&by, page) else {
+            return reply.send(Err(NAME_ONE.into()));
+        };
+        let (Some(cdp), Some(page)) = (self.cdp(), self.page(&id)) else {
+            return reply.send(Err(missing(&id)));
+        };
+        // A page with its own dialog open answers nothing until the person does.
+        if page.dialog.is_some() {
+            return reply.send(Err(ASKING.into()));
+        }
+        let session = page.session.clone();
+        let act = match want {
+            Want::Click(on, double, right) => {
+                let spot = match on {
+                    Place::Ref(named) => {
+                        self.agents.found(&id, &named).map(|(n, c)| Spot::Ref(n, c))
+                    }
+                    Place::At(x, y) => Ok(Spot::At(x, y)),
+                };
+                spot.map(|spot| Act::Click(spot, (double, right)))
+            }
+            Want::Type(field, text, add, keys) => {
+                let keys = act::keys(keys.as_deref().unwrap_or_default());
+                let field = field.map(|f| self.agents.found(&id, &f)).transpose();
+                keys.and_then(|keys| Ok(Act::Type(field?, text, add, keys)))
+            }
+            Want::Script(script) => Ok(Act::Script(script)),
+        };
+        let act = match act {
+            Ok(act) => act,
+            Err(why) => return reply.send(Err(why)),
+        };
+        self.take(&by, &id);
+        let watch = self.agents.watch(&id, true);
+        let out = self.out.clone();
+        let ring_on = id.clone();
+        let ring = move |edges: Value| {
+            let ring = json!({ "type": "ring", "page": ring_on, "box": edges }).to_string();
+            let _ = out.send(Out::Text(ring.into()));
+        };
+        tokio::spawn(async move {
+            reply.send(acted(&cdp, (id, &session), act, (&ring, watch)).await);
+        });
+    }
+}
+
+/// An act as asked: a click on a place, typing in a field (a ref) with keys, or a script.
+enum Want {
+    Click(Place, bool, bool),
+    Type(Option<String>, Option<String>, bool, Option<String>),
+    Script(String),
+}
+
+/// An act, its control found.
+enum Act {
+    Click(Spot, (bool, bool)),
+    Type(Option<(String, Ref)>, Option<String>, bool, Vec<act::Key>),
+    Script(String),
+}
+
+/// Does the act, and follows it: its line, then the page's, a new page's if it opened one.
+async fn acted(
+    cdp: &Cdp,
+    (id, session): (String, &str),
+    act: Act,
+    (ring, mut watch): (&(dyn Fn(Value) + Sync), Watch),
+) -> Result<String, String> {
+    let on = Some(session);
+    let (done, follow) = match act {
+        Act::Script(script) => {
+            let value = act::script(cdp, on, &script).await?;
+            return Ok(format!("{}\n{value}", info(cdp, &id).await?));
+        }
+        Act::Click(spot, how) => (
+            act::click(cdp, on, &spot, how, (ring, &mut watch)).await?,
+            true,
+        ),
+        Act::Type(field, text, add, keys) => {
+            let typed = (field.as_ref(), text.as_deref(), add);
+            let follow = !keys.is_empty();
+            (
+                act::type_in(cdp, on, typed, &keys, (ring, &mut watch)).await?,
+                follow,
+            )
+        }
+    };
+    let (page, asking) = match (done.asking, follow) {
+        (false, true) => watch.after(id).await,
+        _ => (id, done.asking),
+    };
+    let mut said = done.said;
+    if asking {
+        said = format!("{said} {ASKING}");
+    }
+    Ok(match info(cdp, &page).await {
+        Ok(line) => format!("{said}\n{line}"),
+        Err(_) => said,
+    })
+}
+
+/// The page's line, as it is now.
+async fn info(cdp: &Cdp, id: &str) -> Result<String, String> {
+    let info = cdp
+        .call("Target.getTargetInfo", json!({ "targetId": id }), None)
+        .await?;
+    let text = |key: &str| info["targetInfo"][key].as_str().unwrap_or_default();
+    Ok(line(id, text("url"), text("title")))
 }
 
 /// Makes the move, waits for the page to load, at most `LOAD`, and says where the page is then. A page
@@ -393,7 +577,7 @@ async fn went(
     cdp: &Cdp,
     (id, session, leaving): (&str, &str, bool),
     how: How,
-    loaded: oneshot::Receiver<()>,
+    watch: Watch,
 ) -> Result<String, String> {
     let on = Some(session);
     let mut failed = None;
@@ -406,10 +590,11 @@ async fn went(
                     .as_str()
                     .filter(|e| !e.is_empty())
                     .map(String::from);
-                // A move that failed starts no load to wait for.
-                if failed.is_some() {
-                    return Ok(());
+                // A move that failed, or one within the document (no loader), starts no load to wait for.
+                if let (None, Some(loader)) = (&failed, went["loaderId"].as_str()) {
+                    watch.loaded_by(loader).await;
                 }
+                return Ok(());
             }
             How::Reload => _ = cdp.call("Page.reload", json!({}), on).await?,
             How::Step(step) => {
@@ -420,22 +605,13 @@ async fn went(
                 cdp.call("Page.navigateToHistoryEntry", to, on).await?;
             }
         }
-        let _ = loaded.await;
+        watch.loaded().await;
         Ok::<_, String>(())
     };
     if let Ok(Err(why)) = tokio::time::timeout(LOAD, moved).await {
         return Err(why);
     }
-    let info = cdp
-        .call("Target.getTargetInfo", json!({ "targetId": id }), None)
-        .await?;
-    let text = |key: &str| {
-        info["targetInfo"][key]
-            .as_str()
-            .unwrap_or_default()
-            .to_string()
-    };
-    let at = line(id, &text("url"), &text("title"));
+    let at = info(cdp, id).await?;
     Ok(match failed {
         Some(why) => format!("{at}\nIt didn't load: {why}"),
         None => at,

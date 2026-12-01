@@ -156,3 +156,11 @@ button.browser-step-page {
   left: 0;
   display: block;
 }
+/* The control an agent acts on, at its box in the page: the window's blue, 3px off it (the owner's pick). */
+.browser-ring {
+  position: absolute;
+  border-radius: 4px;
+  outline: 2px solid var(--attention);
+  outline-offset: 3px;
+  pointer-events: none;
+}

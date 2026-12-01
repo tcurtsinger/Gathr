@@ -6,7 +6,18 @@ import { Face, KnownFaces } from '../components/Face';
 import { IconButton } from '../components/IconButton';
 import { zoom } from '../zoom';
 import { PageQuestion } from './PageQuestion';
-import { type BrowserPage, onCursor, onFrame, pageOf, say, selected, site, useBrowser } from './pages';
+import {
+  type BrowserPage,
+  onCursor,
+  onFrame,
+  onRing,
+  pageOf,
+  type Ring,
+  say,
+  selected,
+  site,
+  useBrowser,
+} from './pages';
 import './browser.css';
 
 /** The shortest time between two sizes sent while the tab's size changes, as a panel is dragged. */
@@ -109,7 +120,7 @@ export function BrowserView({ open }: { open: boolean }) {
         </p>
       )}
       <div className="browser-stage">
-        <Screen open={open} page={!!page} stopped={!!page?.dialog} box={screen} />
+        <Screen open={open} page={page?.id} stopped={!!page?.dialog} box={screen} />
         {page?.dialog && <PageQuestion key={page.id} page={page} dialog={page.dialog} back={screen} />}
       </div>
     </div>
@@ -146,10 +157,32 @@ const STEPS: Record<string, string> = {
   mcp__gathr__browser_open: 'Opened',
   mcp__gathr__browser_read: 'Read',
   mcp__gathr__browser_pages: 'Listed pages',
+  mcp__gathr__browser_click: 'Clicked',
+  mcp__gathr__browser_type: 'Typed',
+  mcp__gathr__browser_script: 'Ran script',
 };
 export const isBrowserStep = (tool: string) => tool in STEPS;
 
-/** A browser tool's step: Opened and the site, Read and the page's title; it shows that page while it is open. */
+/**
+ * What a click or typing did, from its answer's first line: `Clicked button "Update".` is Clicked and Update,
+ * `Typed in textbox "State".` Typed and State, `Chose "In Progress" in …` Chose and In Progress, `Pressed Enter.`
+ * Pressed and Enter.
+ */
+function actOf(answer = ''): [string, string] | undefined {
+  const first = answer.split('\n').find((line) => /^(Clicked|Typed|Chose|Pressed) /.test(line)) ?? '';
+  const found =
+    /^(Clicked) .*?"(.*)"\.$/.exec(first) ??
+    /^(Typed) in .*?"(.*?)"(?: and pressed .*)?\.$/.exec(first) ??
+    /^(Chose) "(.*?)" in /.exec(first) ??
+    /^(Pressed) (.*)\.$/.exec(first);
+  return found ? [found[1], found[2]] : undefined;
+}
+
+/**
+ * A browser tool's step: Opened and the site, Read and the page's title, Clicked and the control's name, Typed and
+ * the field's, Chose and the choice, Pressed and the key, Ran script and the page's title; it shows that page while
+ * it is open.
+ */
 export function BrowserStep({
   tool,
   answer,
@@ -161,13 +194,16 @@ export function BrowserStep({
 }) {
   const { pages } = useBrowser();
   const page = tool === 'mcp__gathr__browser_pages' ? undefined : pageOf(answer);
-  const what = page && (tool === 'mcp__gathr__browser_open' ? site(page.url) : page.title || site(page.url));
+  const act =
+    tool === 'mcp__gathr__browser_click' || tool === 'mcp__gathr__browser_type' ? actOf(answer) : undefined;
+  const named = page && (tool === 'mcp__gathr__browser_open' ? site(page.url) : page.title || site(page.url));
+  const what = act?.[1] ?? named;
   const open = page && onOpen && pages.some((p) => p.id === page.id);
   return (
     <span className="room-step-name">
       <span className="browser-step">
         <Globe aria-hidden="true" />
-        {STEPS[tool]}
+        {act?.[0] ?? STEPS[tool]}
       </span>
       {what &&
         (open ? (
@@ -195,18 +231,19 @@ const HELD = ['left', 'right', 'middle', 'back', 'forward'];
  */
 function Screen({
   open,
-  page,
+  page: shown,
   stopped,
   box,
 }: {
   open: boolean;
-  page: boolean;
+  page?: string;
   stopped: boolean;
   box: React.RefObject<HTMLDivElement | null>;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const still = useRef(stopped);
   still.current = stopped;
+  const page = !!shown;
 
   useEffect(
     () =>
@@ -434,8 +471,35 @@ function Screen({
       }}
     >
       <canvas ref={canvas} />
+      <Ringed page={shown} />
     </div>
   );
+}
+
+/** How long the ring stays on a control an agent acts on. */
+const RINGED = 1000;
+
+/**
+ * The control an agent clicks or types in, in the page shown: a blue ring around it for about a second (the owner's
+ * pick, 2026-11-30), drawn over the page's picture, never in the page.
+ */
+function Ringed({ page }: { page?: string }) {
+  const [ring, setRing] = useState<Ring>();
+  useEffect(() => {
+    let gone: ReturnType<typeof setTimeout> | undefined;
+    const off = onRing((r) => {
+      clearTimeout(gone);
+      setRing(r);
+      gone = setTimeout(() => setRing(undefined), RINGED);
+    });
+    return () => {
+      off();
+      clearTimeout(gone);
+    };
+  }, []);
+  if (!ring || ring.page !== page) return null;
+  const { x, y, width, height } = ring.box;
+  return <div className="browser-ring" style={{ left: x, top: y, width, height }} />;
 }
 
 /**

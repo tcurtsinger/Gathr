@@ -601,6 +601,12 @@ impl Actor {
                 }
                 self.publish();
             }
+            "Page.lifecycleEvent"
+                if params["name"] == "load" && params["frameId"] == page.id.as_str() =>
+            {
+                let loader = params["loaderId"].as_str().unwrap_or_default();
+                self.agents.loaded(&page.id, loader);
+            }
             "Page.navigatedWithinDocument" => {
                 look(cdp, &self.said, page);
                 if params["frameId"] == page.id.as_str() {
@@ -633,6 +639,7 @@ impl Actor {
                 page.dialog = Some(json!({
                     "kind": kind, "message": message, "value": params["defaultPrompt"],
                 }));
+                self.agents.asking(&page.id);
                 self.publish();
             }
             "Page.javascriptDialogClosed" => {
@@ -679,11 +686,19 @@ impl Actor {
             self.point(ARROW);
         }
         self.pages.push(page);
+        if let Some(opener) = info["openerId"].as_str() {
+            self.agents.opened(opener, &id);
+        }
         // Sent at once, in this order and before the picture starts, never waiting on one: a page opened
         // by another one answers nothing until it runs.
         let on = Some(session.as_str());
         let set_up = [
             cdp.call("Page.enable", json!({}), on),
+            cdp.call(
+                "Page.setLifecycleEventsEnabled",
+                json!({ "enabled": true }),
+                on,
+            ),
             cdp.call(
                 "Page.setInterceptFileChooserDialog",
                 json!({ "enabled": true }),

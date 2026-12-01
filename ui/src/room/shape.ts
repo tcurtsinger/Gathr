@@ -220,6 +220,8 @@ const COUNTED: Record<string, [string, string]> = {
   WebFetch: ['Fetched', 'page'],
   mcp__gathr__browser_open: ['Opened', 'page'],
   mcp__gathr__browser_read: ['Read', 'page'],
+  mcp__gathr__browser_click: ['Clicked', 'time'],
+  mcp__gathr__browser_type: ['Typed', 'time'],
 };
 
 /**

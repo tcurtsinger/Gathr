@@ -123,32 +123,7 @@ fn an_agents_read_gives_each_control_a_ref_in_a_frame_and_a_shadow_root_too() {
         ("/frame", "<!doctype html><button>Frame button</button>"),
     ]);
     let dir = TempDir::new();
-    let (go, env) = (dir.0.join("go"), dir.0.join("env.jsonl"));
-    let service = TestService::with_engine(
-        &dir.0,
-        &[
-            ("GATHR_BROWSER_PRIVATE", Path::new("1")),
-            ("GATHR_REPLAY", &held_recording(&dir.0, "signed_in")),
-            ("GATHR_REPLAY_HOLD", &go),
-            ("GATHR_REPLAY_ENV", &env),
-        ],
-    );
-    let account = service.add_account("Kit's");
-    sign_in_account(&dir.0, &account);
-    let kit = service.send(
-        "POST",
-        "/api/agents",
-        json!({ "name": "Kit", "account": account }),
-    );
-    let kit = kit.json()["id"].as_str().unwrap().to_string();
-    let chat = service.new_chat();
-    let path = format!("/api/chats/{chat}/messages");
-    service.send("POST", &path, json!({ "text": "Read it", "agent": kit }));
-    let token: String = until(20, "the engine's token", || {
-        let text = std::fs::read_to_string(&env).ok()?;
-        let env: serde_json::Value = serde_json::from_str(text.lines().next()?).ok()?;
-        env["GATHR_AGENT_TOKEN"].as_str().map(String::from)
-    });
+    let (service, token, go) = held_agent(&dir.0);
 
     let port = service.info.port;
     let opened = text(&call_tool(
@@ -173,6 +148,121 @@ fn an_agents_read_gives_each_control_a_ref_in_a_frame_and_a_shadow_root_too() {
     assert!(service.stop().success());
 }
 
+/// An agent's click by ref lands on its control, in a same-origin frame and an open shadow root too; a control
+/// with something on top is not clicked and the agent is told; typing by ref replaces a field's words as the
+/// person's typing would. Each mistake here acts on the wrong thing, or reports an act that didn't happen.
+#[test]
+fn an_agents_click_lands_on_its_control_or_says_what_covers_it_and_typing_replaces_a_field() {
+    if gathr::browser::find().is_none() {
+        eprintln!("SKIPPED: no Edge or Chrome on this computer");
+        return;
+    }
+    let address = serve(&[
+        (
+            "/",
+            "<!doctype html><title>Desk</title>\
+             <script>var hits = {}, inputs = 0; function hit(n) { hits[n] = (hits[n] || 0) + 1; }</script>\
+             <input id=d aria-label='Short description' value='Export fails' oninput='inputs++'>\
+             <iframe src='/frame'></iframe><div id=host></div>\
+             <button style='position:fixed;bottom:40px;left:20px' onclick=\"hit('under')\">Covered</button>\
+             <div style='position:fixed;bottom:0;left:0;right:0;height:120px;z-index:1;background:#eee'>\
+             Cookie notice</div>\
+             <script>const root = document.getElementById('host').attachShadow({mode: 'open'});\
+             root.innerHTML = '<a href=\"#help\">Shadow link</a>';\
+             root.querySelector('a').addEventListener('click', () => hit('shadow'));</script>",
+        ),
+        (
+            "/frame",
+            "<!doctype html><button onclick=\"parent.hit('frame')\">Frame button</button>",
+        ),
+    ]);
+    let dir = TempDir::new();
+    let (service, token, go) = held_agent(&dir.0);
+    let port = service.info.port;
+    let call = |tool: &str, arguments| call_tool(port, &token, tool, arguments);
+
+    call("browser_open", json!({ "address": address }));
+    let read = text(&call("browser_read", json!({})));
+    let ref_of = |control: &str| {
+        let line = read.lines().find(|l| l.starts_with(control));
+        let line = line.unwrap_or_else(|| panic!("no {control} in:\n{read}"));
+        line.rsplit('[')
+            .next()
+            .unwrap()
+            .trim_end_matches(']')
+            .to_string()
+    };
+    for (control, said) in [
+        (
+            "button \"Frame button\"",
+            "Clicked button \"Frame button\".",
+        ),
+        ("link \"Shadow link\"", "Clicked link \"Shadow link\"."),
+    ] {
+        let clicked = text(&call("browser_click", json!({ "ref": ref_of(control) })));
+        assert!(clicked.starts_with(said), "{clicked}");
+    }
+    let covered = call(
+        "browser_click",
+        json!({ "ref": ref_of("button \"Covered\"") }),
+    );
+    assert_eq!(covered["isError"], true, "{covered}");
+    assert!(
+        text(&covered).contains("Covered by div \"Cookie notice\". Nothing was clicked."),
+        "{covered}"
+    );
+    let field = ref_of("textbox \"Short description\"");
+    let typed = text(&call(
+        "browser_type",
+        json!({ "ref": field, "text": "Export works" }),
+    ));
+    assert!(
+        typed.starts_with("Typed in textbox \"Short description\"."),
+        "{typed}"
+    );
+
+    let script =
+        json!({ "script": "({ hits, value: document.getElementById('d').value, inputs })" });
+    let seen = text(&call("browser_script", script));
+    let seen: serde_json::Value = serde_json::from_str(seen.lines().nth(1).unwrap()).unwrap();
+    let want = json!({ "hits": { "frame": 1, "shadow": 1 }, "value": "Export works", "inputs": 1 });
+    assert_eq!(seen, want);
+    std::fs::write(&go, "").unwrap();
+    assert!(service.stop().success());
+}
+
+/// A service whose agent Kit has a turn held open in a chat: the service, the engine's token for Gathr's tools,
+/// and the file that lets the turn end.
+fn held_agent(dir: &Path) -> (TestService, String, std::path::PathBuf) {
+    let (go, env) = (dir.join("go"), dir.join("env.jsonl"));
+    let service = TestService::with_engine(
+        dir,
+        &[
+            ("GATHR_BROWSER_PRIVATE", Path::new("1")),
+            ("GATHR_REPLAY", &held_recording(dir, "signed_in")),
+            ("GATHR_REPLAY_HOLD", &go),
+            ("GATHR_REPLAY_ENV", &env),
+        ],
+    );
+    let account = service.add_account("Kit's");
+    sign_in_account(dir, &account);
+    let kit = service.send(
+        "POST",
+        "/api/agents",
+        json!({ "name": "Kit", "account": account }),
+    );
+    let kit = kit.json()["id"].as_str().unwrap().to_string();
+    let chat = service.new_chat();
+    let path = format!("/api/chats/{chat}/messages");
+    service.send("POST", &path, json!({ "text": "Read it", "agent": kit }));
+    let token: String = until(20, "the engine's token", || {
+        let text = std::fs::read_to_string(&env).ok()?;
+        let env: serde_json::Value = serde_json::from_str(text.lines().next()?).ok()?;
+        env["GATHR_AGENT_TOKEN"].as_str().map(String::from)
+    });
+    (service, token, go)
+}
+
 /// A made-up site on this computer serving each path's page: its address.
 fn serve(pages: &[(&'static str, &'static str)]) -> String {
     let site = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -181,19 +271,24 @@ fn serve(pages: &[(&'static str, &'static str)]) -> String {
     std::thread::spawn(move || {
         for stream in site.incoming() {
             let Ok(mut stream) = stream else { continue };
-            let mut asked = [0u8; 2048];
-            let n = stream.read(&mut asked).unwrap_or_default();
-            let asked = String::from_utf8_lossy(&asked[..n]);
-            let path = asked.split(' ').nth(1).unwrap_or("/");
-            let page = pages
-                .iter()
-                .find(|(p, _)| *p == path)
-                .map_or("", |(_, page)| page);
-            let answer = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
-                page.len()
-            );
-            let _ = stream.write_all(answer.as_bytes());
+            let pages = pages.clone();
+            // Each connection by itself: a browser opens one ahead that asks nothing, and reading it
+            // in turn would hold every page behind it.
+            std::thread::spawn(move || {
+                let mut asked = [0u8; 2048];
+                let n = stream.read(&mut asked).unwrap_or_default();
+                let asked = String::from_utf8_lossy(&asked[..n]);
+                let path = asked.split(' ').nth(1).unwrap_or("/");
+                let page = pages
+                    .iter()
+                    .find(|(p, _)| *p == path)
+                    .map_or("", |(_, page)| page);
+                let answer = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
+                    page.len()
+                );
+                let _ = stream.write_all(answer.as_bytes());
+            });
         }
     });
     address
