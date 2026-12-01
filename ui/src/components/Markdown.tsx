@@ -2,7 +2,7 @@ import { code } from '@streamdown/code';
 import { type ComponentProps, type MouseEvent, useContext, useMemo } from 'react';
 import { createRoot } from 'react-dom/client';
 import { defaultRehypePlugins, defaultRemarkPlugins, Streamdown } from 'streamdown';
-import { linkedFile, OpenFile } from './files';
+import { linkedFile, OpenFile, OpenLink } from './files';
 import './markdown.css';
 
 interface Node {
@@ -71,10 +71,12 @@ const rehypePlugins = [[harden, { ...hardening, linkBlockPolicy: 'text-only' }]]
   typeof Streamdown
 >['rehypePlugins'];
 
-// A link leaves the window for the person's browser; an in-page one (a footnote) stays in the reply; a file opens
-// in the chat's panel, and outside a chat shows as its words.
+// A web link opens in the chat's Browser tab, or leaves the window for the person's browser; any other link leaves
+// too; an in-page one (a footnote) stays in the reply; a file opens in the chat's panel, and outside a chat shows as
+// its words.
 function Link({ node: _, ...props }: ComponentProps<'a'> & { node?: unknown }) {
   const open = useContext(OpenFile);
+  const browse = useContext(OpenLink);
   if (props.href?.startsWith(FILE)) {
     const path = decodeURIComponent(props.href.slice(FILE.length));
     if (!open) return <span>{props.children}</span>;
@@ -89,11 +91,12 @@ function Link({ node: _, ...props }: ComponentProps<'a'> & { node?: unknown }) {
     );
   }
   // Harden adds target="_blank" to every link, so an in-page one drops it.
-  return props.href?.startsWith('#') ? (
-    <a {...props} target={undefined} rel={undefined} />
-  ) : (
-    <a {...props} target="_blank" rel="noreferrer" />
-  );
+  if (props.href?.startsWith('#')) return <a {...props} target={undefined} rel={undefined} />;
+  const href = props.href ?? '';
+  const click = (e: MouseEvent) => {
+    if (/^https?:/i.test(href) && browse?.(href)) e.preventDefault();
+  };
+  return <a {...props} href={props.href} target="_blank" rel="noreferrer" onClick={click} />;
 }
 const components = { a: Link };
 

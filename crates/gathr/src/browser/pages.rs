@@ -133,7 +133,8 @@ impl Actor {
             starts: 0,
             restart: None,
             wait: Duration::from_secs(1),
-            missing: false,
+            // Told from the start, so a link in a chat knows to leave for the person's own browser.
+            missing: super::find().is_none(),
             pages: Vec::new(),
             shown: None,
             watchers: Watchers::new(),
