@@ -3,7 +3,8 @@
 //! with a ref on each control, `browser_look` gives a picture of its view, and `browser_click`,
 //! `browser_type` and `browser_script` act in a page. Open and the acts ask as the agent's Approvals say
 //! (`ASKED_TOOLS`); the others never ask. Nothing of a page goes into the call's event: only its answer's
-//! length, as for every tool, and no failure's words; nothing of a picture is kept.
+//! length, as for every tool, and no failure's words; a picture is in no message, step or event (the raw
+//! frame record keeps an engine's frames whole, so a picture an engine echoes there is in it, as a read is).
 //! The answer's first lines (the page's id, address and title, and a read's first words) are kept with
 //! the step in the chat, as every tool's are: the step's row reads the page from them.
 

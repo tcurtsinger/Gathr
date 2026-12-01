@@ -1,6 +1,6 @@
 //! A picture of what a page shows now (`browser_look`): its view, one pixel of the picture to one CSS pixel
 //! of the page, whatever device scale it is laid out at, so a place in the picture is a place a click by `x`
-//! and `y` takes. Nothing of it is kept: it goes to the agent only.
+//! and `y` takes. The browser keeps nothing of it: it goes to the agent only.
 
 use serde_json::json;
 
