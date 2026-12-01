@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { Diagram } from '@/components/assistant-ui/elements/diagram';
 import { api, type Block } from '../api';
 import { PictureView, pictureUrl } from '../components/FileTile';
 import { fileName } from '../components/files';
+import { useBrowser } from './pages';
 
 const isLight = () => document.documentElement.classList.contains('light');
 
@@ -32,6 +33,25 @@ function colours(light: boolean) {
   };
 }
 
+/** A picture of a page of the person's browser: a click opens that page's tab while the page is open. */
+function OnPage({
+  page,
+  onPage,
+  children,
+}: {
+  page: string;
+  onPage: (page: string) => void;
+  children: ReactNode;
+}) {
+  const { pages } = useBrowser();
+  if (!pages.some((p) => p.id === page)) return children;
+  return (
+    <button type="button" className="shown-on-page" onClick={() => onPage(page)}>
+      {children}
+    </button>
+  );
+}
+
 /** An SVG as a picture's address. */
 const picture = (svg: string) => URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
 
@@ -44,10 +64,12 @@ export function Drawing({
   chat,
   diagram,
   title,
+  onPage,
 }: {
   chat: string;
   diagram: Block['diagram'];
   title?: string;
+  onPage?: (page: string) => void;
 }) {
   const light = useLight();
   const { mermaid, file } = diagram ?? {};
@@ -98,6 +120,16 @@ export function Drawing({
     );
   }
   const step = (by: number) => setZoom((z) => Math.min(3, Math.max(0.5, z + by)));
+  const img = drawn.src && (
+    <img
+      src={drawn.src}
+      alt={name}
+      width={size && Math.round(size.width * zoom)}
+      height={size && Math.round(size.height * zoom)}
+      onLoad={(e) => setSize({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })}
+      onError={() => setDrawn({ failed: true })}
+    />
+  );
   return (
     <>
       <Diagram
@@ -109,17 +141,12 @@ export function Drawing({
         onReset={() => setZoom(1)}
         onExpand={drawn.src ? () => setOpen(true) : undefined}
       >
-        {drawn.src && (
-          <img
-            src={drawn.src}
-            alt={name}
-            width={size && Math.round(size.width * zoom)}
-            height={size && Math.round(size.height * zoom)}
-            onLoad={(e) =>
-              setSize({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })
-            }
-            onError={() => setDrawn({ failed: true })}
-          />
+        {img && diagram?.page && onPage ? (
+          <OnPage page={diagram.page} onPage={onPage}>
+            {img}
+          </OnPage>
+        ) : (
+          img
         )}
       </Diagram>
       {open && drawn.src && <PictureView name={name} src={drawn.src} onClose={() => setOpen(false)} />}

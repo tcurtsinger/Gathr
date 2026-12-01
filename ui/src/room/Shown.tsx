@@ -168,7 +168,7 @@ function Page({ chat, page, title }: { chat: string; page: NonNullable<Block['pa
 }
 
 /** One block as its kind draws it; a kind this window doesn't know draws nothing. */
-function draw(chat: string, block: Block) {
+function draw(chat: string, block: Block, onPage?: (page: string) => void) {
   const { table: t, chart, flow: f, math, diagram, page } = block;
   if (block.kind === 'table' && Array.isArray(t?.columns) && Array.isArray(t.rows)) return table(block, t);
   if (block.kind === 'chart' && Array.isArray(chart?.points) && chart.points.length > 0) {
@@ -196,7 +196,7 @@ function draw(chat: string, block: Block) {
     block.kind === 'diagram' &&
     (typeof diagram?.mermaid === 'string' || typeof diagram?.file === 'string')
   ) {
-    return <Drawing chat={chat} diagram={diagram} title={block.title} />;
+    return <Drawing chat={chat} diagram={diagram} title={block.title} onPage={onPage} />;
   }
   if (block.kind === 'page' && typeof page?.file === 'string')
     return <Page chat={chat} page={page} title={block.title} />;
@@ -216,10 +216,18 @@ function draw(chat: string, block: Block) {
  * diagram's is in their own head).
  * Charts that follow one another sit side by side in one wrapping row.
  */
-export function Shown({ chat, blocks }: { chat: string; blocks: Block[] }) {
+export function Shown({
+  chat,
+  blocks,
+  onPage,
+}: {
+  chat: string;
+  blocks: Block[];
+  onPage?: (page: string) => void;
+}) {
   const runs: { chart: boolean; items: [number, Block, ReactNode][] }[] = [];
   blocks.forEach((b, i) => {
-    const drawn = draw(chat, b);
+    const drawn = draw(chat, b, onPage);
     if (!drawn) return;
     const chart = b.kind === 'chart';
     const last = runs.at(-1);
