@@ -231,6 +231,55 @@ fn an_agents_click_lands_on_its_control_or_says_what_covers_it_and_typing_replac
     assert!(service.stop().success());
 }
 
+/// An agent's picture is the page's view at one pixel a CSS pixel, whatever device scale the page is laid out at:
+/// at another scale every click by a place read off it lands in the wrong spot. It comes after the page's line,
+/// with no structured content, which would make Codex give the model that alone.
+#[test]
+fn an_agents_look_is_the_pages_view_at_one_pixel_a_css_pixel_after_its_line() {
+    if gathr::browser::find().is_none() {
+        eprintln!("SKIPPED: no Edge or Chrome on this computer");
+        return;
+    }
+    let address = serve(&[("/", "<!doctype html><title>Desk</title><h1>Desk</h1>")]);
+    let dir = TempDir::new();
+    let (service, token, go) = held_agent(&dir.0);
+    let mut socket = browser_socket(&service);
+    send(
+        &mut socket,
+        r#"{"type":"view","width":700,"height":500,"ratio":2,"visible":false}"#,
+    );
+    // The state on connecting, then the one after the size was taken: the page opens at that size.
+    let mut states = 0;
+    while states < 2 {
+        let (text, payload) = receive(&mut socket);
+        let state = text
+            .then(|| serde_json::from_slice::<serde_json::Value>(&payload).ok())
+            .flatten();
+        states += usize::from(state.is_some_and(|s| s["type"] == "state"));
+    }
+    let port = service.info.port;
+    call_tool(port, &token, "browser_open", json!({ "address": address }));
+
+    let looked = call_tool(port, &token, "browser_look", json!({}));
+    assert!(looked.get("structuredContent").is_none(), "{looked}");
+    let content = looked["content"].as_array().unwrap();
+    assert_eq!(content.len(), 2, "{looked}");
+    let line = content[0]["text"].as_str().unwrap();
+    assert!(
+        line.starts_with("Page ") && line.ends_with(": Desk"),
+        "{line}"
+    );
+    assert_eq!(content[1]["type"], "image");
+    assert_eq!(content[1]["mimeType"], "image/png");
+    let png = gathr::browser::decode(content[1]["data"].as_str().unwrap()).unwrap();
+    assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    let side = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+    assert_eq!((side(16), side(20)), (700, 500), "its width and height");
+    drop(socket);
+    std::fs::write(&go, "").unwrap();
+    assert!(service.stop().success());
+}
+
 /// A service whose agent Kit has a turn held open in a chat: the service, the engine's token for Gathr's tools,
 /// and the file that lets the turn end.
 fn held_agent(dir: &Path) -> (TestService, String, std::path::PathBuf) {

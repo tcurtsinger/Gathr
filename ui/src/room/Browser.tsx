@@ -160,6 +160,7 @@ const STEPS: Record<string, string> = {
   mcp__gathr__browser_click: 'Clicked',
   mcp__gathr__browser_type: 'Typed',
   mcp__gathr__browser_script: 'Ran script',
+  mcp__gathr__browser_look: 'Looked at',
 };
 export const isBrowserStep = (tool: string) => tool in STEPS;
 
@@ -180,8 +181,8 @@ function actOf(answer = ''): [string, string] | undefined {
 
 /**
  * A browser tool's step: Opened and the site, Read and the page's title, Clicked and the control's name, Typed and
- * the field's, Chose and the choice, Pressed and the key, Ran script and the page's title; it shows that page while
- * it is open.
+ * the field's, Chose and the choice, Pressed and the key, Ran script and Looked at with the page's title; it shows that
+ * page while it is open.
  */
 export function BrowserStep({
   tool,

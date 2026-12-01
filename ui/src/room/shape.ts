@@ -222,6 +222,7 @@ const COUNTED: Record<string, [string, string]> = {
   mcp__gathr__browser_read: ['Read', 'page'],
   mcp__gathr__browser_click: ['Clicked', 'time'],
   mcp__gathr__browser_type: ['Typed', 'time'],
+  mcp__gathr__browser_look: ['Looked at', 'page'],
 };
 
 /**
@@ -240,7 +241,9 @@ export function stepsLine(steps: Step[], running: boolean): string {
   }
   if (counts.size === 0) return `Ran ${n} ${n === 1 ? 'step' : 'steps'}`;
   const parts = [...counts].map(([k, c]) => {
-    const [verb, noun] = k.split(' ');
+    // The noun is the last word: a verb can be two ("Looked at").
+    const at = k.lastIndexOf(' ');
+    const [verb, noun] = [k.slice(0, at), k.slice(at + 1)];
     return `${verb.toLowerCase()} ${c} ${noun}${c === 1 ? '' : 's'}`;
   });
   if (other) parts.push(`${other} more ${other === 1 ? 'step' : 'steps'}`);
