@@ -213,7 +213,7 @@ fn walk(trees: &[Tree], held: &HashMap<(String, i64), usize>) -> (Vec<Line>, Vec
             if matches!(lines.last(), Some(Line::Words(w)) if *w == name) {
                 lines.pop();
             }
-            lines.push(Line::Control(control(role, &name, &node, refs.len()), name));
+            lines.push(Line::Control(control(role, &name, node, refs.len()), name));
             if HOLDERS.contains(&role) {
                 let kids = node["childIds"].as_array().into_iter().flatten().rev();
                 stack.extend(kids.filter_map(|k| Some((at, k.as_str()?.to_string()))));
