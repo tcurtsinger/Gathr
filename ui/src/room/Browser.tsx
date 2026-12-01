@@ -170,6 +170,7 @@ const STEPS: Record<string, string> = {
   mcp__gathr__browser_click: 'Clicked',
   mcp__gathr__browser_type: 'Typed',
   mcp__gathr__browser_script: 'Ran script',
+  mcp__gathr__browser_attach: 'Attached',
   mcp__gathr__browser_look: 'Looked at',
   mcp__gathr__browser_console: 'Read console',
   mcp__gathr__browser_network: 'Read network',
@@ -181,13 +182,15 @@ export const isBrowserStep = (tool: string) => tool in STEPS;
 /**
  * What a click or typing did, from its answer's first line: `Clicked button "Update".` is Clicked and Update,
  * `Hovered link "Menu".` Hovered and Menu, `Dragged listitem "Plums" to …` Dragged and Plums, `Typed in textbox
- * "State".` Typed and State, `Chose "In Progress" in …` Chose and In Progress, `Pressed Enter.` Pressed and Enter. A
- * hover or a drag at a place has no name: the page's title is shown.
+ * "State".` Typed and State, `Chose "In Progress" in …` Chose and In Progress, `Pressed Enter.` Pressed and Enter,
+ * `Attached price-list.pdf to …` Attached and price-list.pdf. A hover or a drag at a place has no name: the page's title
+ * is shown.
  */
 function actOf(answer = ''): [string, string | undefined] | undefined {
   const first =
-    answer.split('\n').find((line) => /^(Clicked|Hovered|Dragged|Typed|Chose|Pressed) /.test(line)) ?? '';
+    answer.split('\n').find((line) => /^(Clicked|Hovered|Dragged|Typed|Chose|Pressed|Attached) /.test(line)) ?? '';
   const found =
+    /^(Attached) (.+?) to [a-z]+(?: ".*")?\.$/.exec(first) ??
     /^(Clicked|Hovered) .*?"(.*)"\.$/.exec(first) ??
     /^(Dragged) [^"]*"(.*?)" to /.exec(first) ??
     /^(Typed) in .*?"(.*?)"(?: and pressed .*)?\.$/.exec(first) ??
@@ -199,8 +202,9 @@ function actOf(answer = ''): [string, string | undefined] | undefined {
 
 /**
  * A browser tool's step: Opened and the site, Read and the page's title, Clicked, Hovered or Dragged and the
- * control's name, Typed and the field's, Chose and the choice, Pressed and the key, Ran script, Looked at, Read console,
- * Read network, Scrolled and Sized with the page's title; it shows that page while it is open.
+ * control's name, Typed and the field's, Chose and the choice, Pressed and the key, Attached and the file's name, Ran
+ * script, Looked at, Read console, Read network, Scrolled and Sized with the page's title; it shows that page while it
+ * is open.
  */
 export function BrowserStep({
   tool,
@@ -213,8 +217,8 @@ export function BrowserStep({
 }) {
   const { pages } = useBrowser();
   const page = tool === 'mcp__gathr__browser_pages' ? undefined : pageOf(answer);
-  const act =
-    tool === 'mcp__gathr__browser_click' || tool === 'mcp__gathr__browser_type' ? actOf(answer) : undefined;
+  const acts = ['mcp__gathr__browser_click', 'mcp__gathr__browser_type', 'mcp__gathr__browser_attach'];
+  const act = acts.includes(tool) ? actOf(answer) : undefined;
   const named = page && (tool === 'mcp__gathr__browser_open' ? site(page.url) : page.title || site(page.url));
   const what = act?.[1] ?? named;
   const open = page && onOpen && pages.some((p) => p.id === page.id);

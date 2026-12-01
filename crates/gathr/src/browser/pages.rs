@@ -23,7 +23,6 @@ const FRAME: Duration = Duration::from_millis(16);
 /// How long the page's size stays the same before its picture is asked for again at that size.
 const SETTLED: Duration = Duration::from_millis(100);
 const DOWNLOADS: &str = "Downloads aren't built yet";
-const UPLOADS: &str = "Uploads aren't built yet";
 const BLANK: &str = "about:blank";
 const ARROW: &str = "default";
 /// A page's size while no window has told one: no Browser tab was ever open.
@@ -41,6 +40,8 @@ const CURSOR: &str = include_str!("cursor.js");
 pub enum Out {
     Text(Arc<str>),
     Frame(Bytes),
+    /// JSON for one window only, by its socket's number.
+    To(u64, Arc<str>),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -300,6 +301,9 @@ impl Actor {
         }
         if kind == "answer" {
             return self.answer(&message);
+        }
+        if kind == "chosen" {
+            return self.chosen(&message);
         }
         if kind == "show" || kind == "close" {
             let Some(id) = message["page"]
@@ -650,8 +654,8 @@ impl Actor {
                 self.publish();
             }
             "Page.fileChooserOpened" => {
-                self.line = Some(UPLOADS);
-                self.publish();
+                let id = page.id.clone();
+                self.chooser(&id, params);
             }
             _ => {
                 if let Some(kept) = self.agents.kept.get_mut(&page.id) {

@@ -105,6 +105,8 @@ pub(crate) enum Seen {
     Asking,
     /// Its main frame's load event, by the loader that loaded it (`Page.lifecycleEvent` "load").
     Loaded(String),
+    /// Its file chooser opened: the file field's node, and whether it takes several files.
+    Chose(i64, bool),
 }
 
 /// What an act did, in one line, and whether the page then asked the person something.
@@ -131,12 +133,36 @@ pub(crate) struct Key {
 pub(crate) struct Watch {
     seen: mpsc::UnboundedReceiver<Seen>,
     early: VecDeque<Seen>,
+    /// The file chooser the act opened, not given a file yet.
+    chose: Option<(i64, bool)>,
 }
 
 impl Watch {
     pub fn new(seen: mpsc::UnboundedReceiver<Seen>) -> Watch {
         let early = VecDeque::new();
-        Watch { seen, early }
+        Watch {
+            seen,
+            early,
+            chose: None,
+        }
+    }
+
+    /// Whether the act opened a file chooser that no file was given to.
+    pub fn chose(&self) -> bool {
+        self.chose.is_some()
+    }
+
+    /// The file chooser the act opened, waiting at most `wait` for it: its field's node, and whether it takes several.
+    pub async fn chooser(&mut self, wait: Duration) -> Option<(i64, bool)> {
+        let until = Instant::now() + wait;
+        while self.chose.is_none() {
+            match tokio::time::timeout_at(until.into(), self.seen.recv()).await {
+                Ok(Some(Seen::Chose(node, several))) => self.chose = Some((node, several)),
+                Ok(Some(seen)) => self.early.push_back(seen),
+                _ => break,
+            }
+        }
+        self.chose.take()
     }
 
     /// Runs `act`, unless the page asks the person something meanwhile (None): the page then waits for them,
@@ -151,6 +177,7 @@ impl Watch {
                 done = &mut act => return done.map(Some),
                 seen = self.seen.recv() => match seen {
                     Some(Seen::Asking) => return Ok(None),
+                    Some(Seen::Chose(node, several)) => self.chose = Some((node, several)),
                     Some(seen) => self.early.push_back(seen),
                     None => return act.await.map(Some),
                 },
@@ -159,16 +186,24 @@ impl Watch {
     }
 
     async fn next(&mut self, until: Instant) -> Option<Seen> {
-        if let Some(seen) = self.early.pop_front() {
-            return Some(seen);
+        loop {
+            let seen = match self.early.pop_front() {
+                Some(seen) => seen,
+                None => tokio::time::timeout_at(until.into(), self.seen.recv())
+                    .await
+                    .ok()
+                    .flatten()?,
+            };
+            match seen {
+                Seen::Chose(node, several) => self.chose = Some((node, several)),
+                seen => return Some(seen),
+            }
         }
-        let next = tokio::time::timeout_at(until.into(), self.seen.recv()).await;
-        next.ok().flatten()
     }
 
     /// What follows an act on `page`: a load that starts within `SOON`, or a page the act opened, is waited
     /// for until it has loaded, at most `LOAD`. The page it ends on, and whether it asks the person something.
-    pub async fn after(mut self, mut page: String) -> (String, bool) {
+    pub async fn after(&mut self, mut page: String) -> (String, bool) {
         let mut until = Instant::now() + SOON;
         let mut started = false;
         loop {
