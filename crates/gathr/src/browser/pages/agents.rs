@@ -151,6 +151,18 @@ impl Agents {
             let _ = load.done.send(());
         }
     }
+
+    /// The page moved within its document (an anchor, an app's own history): no load follows, so a move
+    /// waiting on it is answered now.
+    pub(super) fn moved(&mut self, page: &str) {
+        let (ended, waiting) = std::mem::take(&mut self.loads)
+            .into_iter()
+            .partition(|l| l.page == page);
+        self.loads = waiting;
+        for load in ended {
+            let _ = load.done.send(());
+        }
+    }
 }
 
 /// A page as one line: `Page <id> at <address>: <title>`. The window's steps read it.
@@ -388,6 +400,10 @@ async fn went(
                     .as_str()
                     .filter(|e| !e.is_empty())
                     .map(String::from);
+                // A move that failed starts no load to wait for.
+                if failed.is_some() {
+                    return Ok(());
+                }
             }
             How::Reload => _ = cdp.call("Page.reload", json!({}), on).await?,
             How::Step(step) => {

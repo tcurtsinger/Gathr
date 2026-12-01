@@ -600,7 +600,12 @@ impl Actor {
                 }
                 self.publish();
             }
-            "Page.navigatedWithinDocument" => look(cdp, &self.said, page),
+            "Page.navigatedWithinDocument" => {
+                look(cdp, &self.said, page);
+                if params["frameId"] == page.id.as_str() {
+                    self.agents.moved(&page.id);
+                }
+            }
             "Page.screencastFrame" => {
                 let casting = self.casting.as_deref() == Some(session);
                 if let (true, Some(frame)) =
@@ -726,7 +731,9 @@ impl Actor {
             .pages
             .iter_mut()
             .find(|p| Some(&p.id) == shown.as_ref());
-        if let (Some(cdp), Some(page)) = (&cdp, page)
+        // Only at a size a window told: with no window left, the page keeps the size it has.
+        let told = self.watchers.values().any(|w| w.size.is_some());
+        if let (true, Some(cdp), Some(page)) = (told, &cdp, page)
             && page.size != size
         {
             page.size = size;

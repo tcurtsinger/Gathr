@@ -115,6 +115,8 @@ fn an_agents_read_gives_each_control_a_ref_in_a_frame_and_a_shadow_root_too() {
             "<!doctype html><title>Orders desk</title><h1>Orders desk</h1>\
              <label for=d>Short description</label><input id=d value='Export fails'>\
              <button>Save</button><iframe src='/frame'></iframe><div id=host></div>\
+             <ul role=listbox aria-label=Colours><li role=option>Red</li></ul>\
+             <ul role=tree><li role=treeitem>Fruit<ul role=group><li role=treeitem>Apple</li></ul></li></ul>\
              <script>document.getElementById('host').attachShadow({mode: 'open'})\
              .innerHTML = '<a href=\"#help\">Shadow link</a>';</script>",
         ),
@@ -162,6 +164,8 @@ fn an_agents_read_gives_each_control_a_ref_in_a_frame_and_a_shadow_root_too() {
         "button \"Save\" [e",
         "button \"Frame button\" [e",
         "link \"Shadow link\" [e",
+        "option \"Red\" [e",
+        "treeitem \"Apple\" [e",
     ] {
         assert!(read.contains(control), "no {control} in:\n{read}");
     }

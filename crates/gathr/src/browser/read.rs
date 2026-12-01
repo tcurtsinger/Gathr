@@ -29,8 +29,11 @@ const CONTROLS: &[&str] = &[
     "menuitemcheckbox",
     "menuitemradio",
     "listbox",
+    "option",
     "treeitem",
 ];
+/// Controls that hold controls of their own: a list's options, a tree item's items, a menu item's menu.
+const HOLDERS: &[&str] = &["listbox", "treeitem", "menuitem"];
 
 /// What was asked of a read: only the lines holding every word of `find`, case ignored; with `text`,
 /// the words alone, without the controls' roles and refs.
@@ -120,6 +123,10 @@ fn walk(main: &Value, held: &HashMap<i64, Value>) -> (Vec<Line>, Vec<i64>) {
                 lines.pop();
             }
             lines.push(Line::Control(control(role, &name, &node, refs.len()), name));
+            if HOLDERS.contains(&role) {
+                let kids = node["childIds"].as_array().into_iter().flatten().rev();
+                stack.extend(kids.filter_map(|k| Some((at, k.as_str()?.to_string()))));
+            }
             continue;
         }
         if !ignored && role == "heading" {
@@ -129,7 +136,9 @@ fn walk(main: &Value, held: &HashMap<i64, Value>) -> (Vec<Line>, Vec<i64>) {
             continue;
         }
         if !ignored && role == "StaticText" {
-            if !name.is_empty() {
+            // A holder's own words come right after it, and it has said them as its name.
+            let said = matches!(lines.last(), Some(Line::Control(_, n)) if *n == name);
+            if !name.is_empty() && !said {
                 lines.push(Line::Words(name));
             }
             continue;

@@ -1,7 +1,9 @@
 //! The person's browser for agents (`gathr::browser`): `browser_pages` lists its pages and closes one,
 //! `browser_open` goes to an address or back, forward or reload, and `browser_read` gives a page as lines
 //! with a ref on each control. Open asks as the agent's Approvals say (`ASKED_TOOLS`); the others never
-//! ask. Nothing of a page goes into the call's event: only its answer's length, as for every tool.
+//! ask. Nothing of a page goes into the call's event: only its answer's length, as for every tool. The
+//! answer's first lines (the page's id, address and title, and a read's first words) are kept with the
+//! step in the chat, as every tool's are: the step's row reads the page from them.
 
 use std::collections::HashMap;
 use std::time::Instant;

@@ -1,6 +1,7 @@
 import { ArrowLeft, ArrowRight, Globe, Lock, Plus, RotateCw, Square, X } from 'lucide-react';
 import { useContext, useEffect, useRef, useState } from 'react';
-import { api } from '../api';
+import { api, type Failure } from '../api';
+import { useCard } from '../components/Corner';
 import { Face, KnownFaces } from '../components/Face';
 import { IconButton } from '../components/IconButton';
 import { zoom } from '../zoom';
@@ -121,6 +122,8 @@ export function BrowserView({ open }: { open: boolean }) {
  */
 function Control({ control }: { control: NonNullable<BrowserPage['control']> }) {
   const agent = useContext(KnownFaces).get(control.agent) ?? { id: control.agent, name: 'An agent' };
+  const [failure, setFailure] = useState<Failure>();
+  useCard(failure);
   return (
     <>
       <span className="browser-control">
@@ -130,7 +133,7 @@ function Control({ control }: { control: NonNullable<BrowserPage['control']> }) 
       <IconButton
         aria-label="Stop"
         className="browser-stop"
-        onClick={() => api.stopAgent(control.chat, control.agent).catch(() => {})}
+        onClick={() => api.stopAgent(control.chat, control.agent).catch(setFailure)}
       >
         <Square />
       </IconButton>
