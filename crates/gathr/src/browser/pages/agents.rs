@@ -1,5 +1,5 @@
-//! Agents in the person's browser (`browser_pages`, `browser_open`, `browser_read`, and `browser_click`,
-//! `browser_type` and `browser_script`, which act), and who has control of each page: the agent whose call
+//! Agents in the person's browser (`browser_pages`, `browser_open`, `browser_read`, `browser_look`, and
+//! `browser_click`, `browser_type` and `browser_script`, which act), and who has control of each page: the agent whose call
 //! last named it, until its turn in that chat ends, the person's Stop, the page closing or the browser
 //! stopping. There is no lock: the person's mouse and keys go to the page as ever, and another agent that
 //! names the page takes it. The actor only finds the page and marks who has control; the DevTools calls
@@ -15,6 +15,7 @@ use tokio::sync::{mpsc, oneshot};
 use super::{Actor, BLANK, Out, address, stay};
 use crate::browser::act::{self, Seen, Spot, Watch};
 use crate::browser::cdp::Cdp;
+use crate::browser::look::{self, Picture};
 use crate::browser::read::{self, Asked, Ref};
 use crate::browser::{Cmd, INSTALL};
 
@@ -77,6 +78,11 @@ pub enum Ask {
         page: Option<String>,
         script: String,
     },
+    /// A picture of the page's view, `control` (a ref) scrolled into it first.
+    Look {
+        page: Option<String>,
+        control: Option<String>,
+    },
 }
 
 /// What a click is on: a control by its ref from the page's last read, or a place in the page in CSS pixels.
@@ -85,7 +91,13 @@ pub enum Place {
     At(f64, f64),
 }
 
-pub(crate) type Answer = oneshot::Sender<Result<String, String>>;
+/// An answer to an agent: its words, and a picture after them.
+pub struct Said {
+    pub text: String,
+    pub picture: Option<Picture>,
+}
+
+pub(crate) type Answer = oneshot::Sender<Result<Said, String>>;
 
 /// Where an agent's call is answered, the person's taking back of control said first when it is due.
 pub(crate) struct Reply {
@@ -95,11 +107,23 @@ pub(crate) struct Reply {
 
 impl Reply {
     fn send(self, said: Result<String, String>) {
-        let first = |s: String| match self.took {
+        self.answer(said.map(|text| Said {
+            text,
+            picture: None,
+        }));
+    }
+
+    fn answer(self, said: Result<Said, String>) {
+        let took = self.took;
+        let first = |s: String| match took {
             true => format!("{TOOK}\n{s}"),
             false => s,
         };
-        let _ = self.to.send(said.map(first).map_err(first));
+        let said = said.map(|s| Said {
+            text: first(s.text),
+            picture: s.picture,
+        });
+        let _ = self.to.send(said.map_err(first));
     }
 }
 
@@ -274,6 +298,7 @@ impl Actor {
                 keys,
             } => self.act_for(by, page, Want::Type(field, text, add, keys), reply),
             Ask::Script { page, script } => self.act_for(by, page, Want::Script(script), reply),
+            Ask::Look { page, control } => self.look_for(by, page, control, reply),
         }
     }
 
@@ -456,6 +481,41 @@ impl Actor {
                 }
                 text
             }));
+        });
+    }
+
+    /// A picture of the page the call names, as it shows now: the page's line, then the picture.
+    fn look_for(&mut self, by: By, page: Option<String>, control: Option<String>, reply: Reply) {
+        let Some(id) = self.named(&by, page) else {
+            return reply.send(Err(NAME_ONE.into()));
+        };
+        let (Some(cdp), Some(page)) = (self.cdp(), self.page(&id)) else {
+            return reply.send(Err(missing(&id)));
+        };
+        // A page with its own dialog open is stopped, and draws nothing until the person answers.
+        if page.dialog.is_some() {
+            return reply.send(Err(ASKING.into()));
+        }
+        let (session, size) = (page.session.clone(), page.size);
+        let control = control.filter(|c| !c.trim().is_empty());
+        let control = match control.map(|c| self.agents.found(&id, &c)).transpose() {
+            Ok(control) => control,
+            Err(why) => return reply.send(Err(why)),
+        };
+        self.take(&by, &id);
+        tokio::spawn(async move {
+            let on = Some(session.as_str());
+            let looked = async {
+                if let Some((n, control)) = &control {
+                    act::place(&cdp, on, n, control).await?;
+                }
+                let picture =
+                    look::picture(&cdp, on, (size.width, size.height, size.ratio)).await?;
+                let text = info(&cdp, &id).await?;
+                let picture = Some(picture);
+                Ok(Said { text, picture })
+            };
+            reply.answer(looked.await);
         });
     }
 

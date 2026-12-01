@@ -377,7 +377,7 @@ pub(crate) async fn script(cdp: &Cdp, on: Option<&str>, script: &str) -> Result<
 
 /// A control scrolled into view: the centre of its first box, and that box, in the page's CSS pixels. A
 /// control the page no longer has, as after it moved on, answers so.
-async fn place(
+pub(crate) async fn place(
     cdp: &Cdp,
     on: Option<&str>,
     n: &str,

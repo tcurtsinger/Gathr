@@ -1,8 +1,9 @@
 //! The person's browser for agents (`gathr::browser`): `browser_pages` lists its pages and closes one,
 //! `browser_open` goes to an address or back, forward or reload, `browser_read` gives a page as lines
-//! with a ref on each control, and `browser_click`, `browser_type` and `browser_script` act in a page.
-//! Open and the acts ask as the agent's Approvals say (`ASKED_TOOLS`); the others never ask. Nothing of a
-//! page goes into the call's event: only its answer's length, as for every tool, and no failure's words.
+//! with a ref on each control, `browser_look` gives a picture of its view, and `browser_click`,
+//! `browser_type` and `browser_script` act in a page. Open and the acts ask as the agent's Approvals say
+//! (`ASKED_TOOLS`); the others never ask. Nothing of a page goes into the call's event: only its answer's
+//! length, as for every tool, and no failure's words; nothing of a picture is kept.
 //! The answer's first lines (the page's id, address and title, and a read's first words) are kept with
 //! the step in the chat, as every tool's are: the step's row reads the page from them.
 
@@ -10,10 +11,10 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use axum::http::request::Parts;
-use gathr::browser::{Ask, By, Go, Place};
+use gathr::browser::{Ask, By, Go, Place, Said};
 use rmcp::handler::server::tool::Extension;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::CallToolResult;
+use rmcp::model::{CallToolResult, ContentBlock};
 use rmcp::{ErrorData, schemars, tool, tool_router};
 
 use super::Caller;
@@ -87,6 +88,15 @@ pub struct Type {
     /// ArrowLeft, ArrowRight, PageUp, PageDown, Home, End, each may have Ctrl+, Shift+ or Alt+ before it.
     /// Several split by spaces.
     keys: Option<String>,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+pub struct Look {
+    /// The page, by its id: the page you used last unless set.
+    page: Option<String>,
+    /// A control's ref from the page's last browser_read, as e12: scrolled into view first.
+    #[serde(rename = "ref")]
+    control: Option<String>,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -267,10 +277,43 @@ impl Tools {
         let said = self.call(&caller, script).await;
         Ok(self.respond(&caller, "browser_script", started, said).await)
     }
+
+    #[tool(
+        description = "A picture of what a page of the person's browser shows now: its view, not the whole page. \
+                       Read a page with browser_read for its words and controls; look only when how it looks is \
+                       the point. One pixel of the picture is one CSS pixel of the page, so a place in it is the x \
+                       and y browser_click takes. Give ref to scroll that control into view first."
+    )]
+    async fn browser_look(
+        &self,
+        Parameters(ask): Parameters<Look>,
+        Extension(parts): Extension<Parts>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let caller = caller_of(&parts)?;
+        let started = Instant::now();
+        let look = Ask::Look {
+            page: ask.page,
+            control: ask.control,
+        };
+        let (said, picture) = match self.said(&caller, look).await {
+            Ok(Said { text, picture }) => (Ok(text), picture),
+            Err(why) => (Err(why), None),
+        };
+        // The picture after the words, and no structured content: Codex gives the model only that when a
+        // result has it. The call's event counts the words alone.
+        let mut result = self.respond(&caller, "browser_look", started, said).await;
+        let picture = picture.map(|p| ContentBlock::image(p.data, p.mime));
+        result.content.extend(picture);
+        Ok(result)
+    }
 }
 
 impl Tools {
     async fn call(&self, caller: &Caller, ask: Ask) -> Result<String, String> {
+        self.said(caller, ask).await.map(|said| said.text)
+    }
+
+    async fn said(&self, caller: &Caller, ask: Ask) -> Result<Said, String> {
         let agent = caller.agent.clone().ok_or("You're not an agent here.")?;
         let turn = caller.on().map(|on| on.turn).unwrap_or_default();
         let by = By {
