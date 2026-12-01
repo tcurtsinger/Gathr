@@ -11,6 +11,7 @@ import { AppVersion } from './AppVersion';
 import { AutoCompact } from './AutoCompact';
 import { HandoffLimit } from './HandoffLimit';
 import { KeepAwake } from './KeepAwake';
+import { OpenLinks } from './OpenLinks';
 import { Page, Row } from './Row';
 import { YourName } from './YourName';
 
@@ -104,6 +105,7 @@ export function General() {
             ]}
           />
         </Row>
+        <OpenLinks />
         {on !== null && (
           <Row name={<span id="startup-label">Open at login</span>}>
             <span className="visually-hidden" role="status">

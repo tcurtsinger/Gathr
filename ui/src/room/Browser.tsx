@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Globe, Lock, Plus, RotateCw, Square, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ExternalLink, Globe, Lock, Plus, RotateCw, Square, X } from 'lucide-react';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { api, type Failure } from '../api';
 import { useCard } from '../components/Corner';
@@ -56,6 +56,8 @@ export function BrowserView({ open }: { open: boolean }) {
       </div>
     );
   const secure = page?.url.startsWith('https://');
+  // Only a web page can leave for the person's browser: the desktop window opens nothing else there.
+  const web = /^https?:\/\//.test(url ?? '');
   return (
     <div className="browser">
       <div className="browser-bar">
@@ -103,6 +105,14 @@ export function BrowserView({ open }: { open: boolean }) {
             onKeyDown={(e) => e.key === 'Escape' && e.currentTarget.blur()}
           />
         </form>
+        <IconButton
+          aria-label="Open in browser"
+          disabled={!web}
+          // As a link leaves the window: the desktop window sends a new window to the person's own browser.
+          onClick={() => web && window.open(url, '_blank', 'noreferrer')}
+        >
+          <ExternalLink />
+        </IconButton>
         {page?.control && <Control control={page.control} />}
         <IconButton
           aria-label="New page"

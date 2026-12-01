@@ -274,6 +274,12 @@ export function openPage(chat: string, page: string) {
   openView(chat, BROWSER);
 }
 
+/** Opens an address as a new page in the chat's Browser view, and shows it. */
+export function openAddress(chat: string, address: string) {
+  say({ type: 'new', address });
+  openView(chat, BROWSER);
+}
+
 /** Shows the chat's Changes view. */
 export const openChanges = (chat: string) => change(chat, { ...tabsOf(chat), changes: true, at: CHANGES });
 
@@ -665,10 +671,7 @@ function Panel({ chat, room, onAnswer, onNote }: PanelProps) {
             open={tabs.at === termKey(t.id)}
             folders={starts}
             typedIn={typedIn === t.id ? () => setTypedIn(undefined) : undefined}
-            onLink={(url) => {
-              say({ type: 'new', address: url });
-              go(BROWSER);
-            }}
+            onLink={(url) => openAddress(chat, url)}
           />,
         ),
       )}
