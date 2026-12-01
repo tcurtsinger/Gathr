@@ -41,7 +41,7 @@ Success: people who would otherwise juggle Claude Desktop, Claude Code and Codex
 
 ## Capabilities and Constraints
 
-- Built today: see `docs/architecture.md`. Accepted but not built: remote use across computers, an agent browser, plan mode, catch-up digests.
+- Built today: see `docs/architecture.md`. Not built: using your chats from another computer.
 - Nothing that costs money is required beyond the person's own provider accounts.
 - Gathr starts no turn and writes no message on its own, except the team's check, scheduled work and a carry-on after Stop or an update.
 - The way agents work as a team was restarted on 2026-11-20; `docs/archive/` is history, not rules.
