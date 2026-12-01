@@ -199,6 +199,28 @@ fn a_mention_never_joins_a_queued_check_turn() {
     assert_eq!(room.turns_of(&room.ann).len(), 2);
 }
 
+/// Nor goes into a running one: it waits as a turn of its own after.
+#[test]
+fn a_mention_never_goes_into_a_running_check_turn() {
+    let data = TempDir::new();
+    let _go = LetGo(data.0.join("go"));
+    let room = room(&data.0, WORDS, 3, true);
+    let chat = room.chat.clone();
+    let check = room.say_in(&chat, &room.ann, "Check this");
+    nth(&data.0.join("env.jsonl"), 0);
+    let conn = rusqlite::Connection::open(data.0.join("gathr.db")).unwrap();
+    let sql = "UPDATE turns SET opened_by = 'check' WHERE id = ?1";
+    conn.execute(sql, [&check]).unwrap();
+    room.say_in(&chat, &room.lead, "Plan the walk");
+    room.go_to(1);
+
+    let woken = room.mentions_once(1);
+    assert_eq!(woken[0]["delivered"], "queued", "{woken:?}");
+    assert_eq!(room.turns_of(&room.ann).len(), 2);
+    let told = room.told_in(&json!(check));
+    assert!(told.iter().all(|m| m["copy_of"].is_null()), "{told:?}");
+}
+
 #[test]
 fn a_mention_counts_as_a_hand_off_and_past_the_limit_pauses_the_chat_and_wakes_nobody() {
     let data = TempDir::new();

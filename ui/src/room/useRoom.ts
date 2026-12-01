@@ -95,6 +95,7 @@ export function apply(s: RoomState, e: LiveEvent): RoomState {
         agent: e.agent,
         // A null why clears the one before: a hold let go, a turn that started.
         why: e.why === undefined ? (before?.why ?? null) : e.why,
+        agent_deleted: e.agent_deleted ?? before?.agent_deleted,
         ref: e.ref ?? before?.ref ?? '',
         created: e.created ?? before?.created,
         ended: e.ended ?? before?.ended,
