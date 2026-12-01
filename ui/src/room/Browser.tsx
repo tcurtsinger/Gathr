@@ -163,28 +163,33 @@ const STEPS: Record<string, string> = {
   mcp__gathr__browser_look: 'Looked at',
   mcp__gathr__browser_console: 'Read console',
   mcp__gathr__browser_network: 'Read network',
+  mcp__gathr__browser_scroll: 'Scrolled',
 };
 export const isBrowserStep = (tool: string) => tool in STEPS;
 
 /**
  * What a click or typing did, from its answer's first line: `Clicked button "Update".` is Clicked and Update,
- * `Typed in textbox "State".` Typed and State, `Chose "In Progress" in …` Chose and In Progress, `Pressed Enter.`
- * Pressed and Enter.
+ * `Hovered link "Menu".` Hovered and Menu, `Dragged listitem "Plums" to …` Dragged and Plums, `Typed in textbox
+ * "State".` Typed and State, `Chose "In Progress" in …` Chose and In Progress, `Pressed Enter.` Pressed and Enter. A
+ * hover or a drag at a place has no name: the page's title is shown.
  */
-function actOf(answer = ''): [string, string] | undefined {
-  const first = answer.split('\n').find((line) => /^(Clicked|Typed|Chose|Pressed) /.test(line)) ?? '';
+function actOf(answer = ''): [string, string | undefined] | undefined {
+  const first =
+    answer.split('\n').find((line) => /^(Clicked|Hovered|Dragged|Typed|Chose|Pressed) /.test(line)) ?? '';
   const found =
-    /^(Clicked) .*?"(.*)"\.$/.exec(first) ??
+    /^(Clicked|Hovered) .*?"(.*)"\.$/.exec(first) ??
+    /^(Dragged) [^"]*"(.*?)" to /.exec(first) ??
     /^(Typed) in .*?"(.*?)"(?: and pressed .*)?\.$/.exec(first) ??
     /^(Chose) "(.*?)" in /.exec(first) ??
-    /^(Pressed) (.*)\.$/.exec(first);
+    /^(Pressed) (.*)\.$/.exec(first) ??
+    /^(Hovered|Dragged) /.exec(first);
   return found ? [found[1], found[2]] : undefined;
 }
 
 /**
- * A browser tool's step: Opened and the site, Read and the page's title, Clicked and the control's name, Typed and
- * the field's, Chose and the choice, Pressed and the key, Ran script, Looked at, Read console and Read network with the
- * page's title; it shows that page while it is open.
+ * A browser tool's step: Opened and the site, Read and the page's title, Clicked, Hovered or Dragged and the
+ * control's name, Typed and the field's, Chose and the choice, Pressed and the key, Ran script, Looked at, Read console,
+ * Read network and Scrolled with the page's title; it shows that page while it is open.
  */
 export function BrowserStep({
   tool,
