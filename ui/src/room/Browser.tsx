@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Globe, Lock, Plus, RotateCw, Square, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ExternalLink, Globe, Lock, Plus, RotateCw, Square, X } from 'lucide-react';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { api, type Failure } from '../api';
 import { useCard } from '../components/Corner';
@@ -56,6 +56,8 @@ export function BrowserView({ open }: { open: boolean }) {
       </div>
     );
   const secure = page?.url.startsWith('https://');
+  // Only a web page can leave for the person's browser: the desktop window opens nothing else there.
+  const web = /^https?:\/\//.test(url ?? '');
   return (
     <div className="browser">
       <div className="browser-bar">
@@ -103,6 +105,14 @@ export function BrowserView({ open }: { open: boolean }) {
             onKeyDown={(e) => e.key === 'Escape' && e.currentTarget.blur()}
           />
         </form>
+        <IconButton
+          aria-label="Open in browser"
+          disabled={!web}
+          // As a link leaves the window: the desktop window sends a new window to the person's own browser.
+          onClick={() => web && window.open(url, '_blank', 'noreferrer')}
+        >
+          <ExternalLink />
+        </IconButton>
         {page?.control && <Control control={page.control} />}
         <IconButton
           aria-label="New page"
@@ -120,7 +130,7 @@ export function BrowserView({ open }: { open: boolean }) {
         </p>
       )}
       <div className="browser-stage">
-        <Screen open={open} page={page?.id} stopped={!!page?.dialog} box={screen} />
+        <Screen open={open} page={page?.id} sized={page?.size} stopped={!!page?.dialog} box={screen} />
         {page?.dialog && <PageQuestion key={page.id} page={page} dialog={page.dialog} back={screen} />}
       </div>
     </div>
@@ -164,6 +174,7 @@ const STEPS: Record<string, string> = {
   mcp__gathr__browser_console: 'Read console',
   mcp__gathr__browser_network: 'Read network',
   mcp__gathr__browser_scroll: 'Scrolled',
+  mcp__gathr__browser_size: 'Sized',
 };
 export const isBrowserStep = (tool: string) => tool in STEPS;
 
@@ -189,7 +200,7 @@ function actOf(answer = ''): [string, string | undefined] | undefined {
 /**
  * A browser tool's step: Opened and the site, Read and the page's title, Clicked, Hovered or Dragged and the
  * control's name, Typed and the field's, Chose and the choice, Pressed and the key, Ran script, Looked at, Read console,
- * Read network and Scrolled with the page's title; it shows that page while it is open.
+ * Read network, Scrolled and Sized with the page's title; it shows that page while it is open.
  */
 export function BrowserStep({
   tool,
@@ -235,23 +246,32 @@ const HELD = ['left', 'right', 'middle', 'back', 'forward'];
  * The shown page's live picture at its real pixels. The page is laid out at this box's size, so a wider panel
  * is a wider page; the mouse, wheel and keys over it go to the page, and Ctrl+C and Ctrl+V copy and paste.
  * With no page open it holds the empty state, and still tells its size, so the first page opens at it. The pointer
- * over it is the page's. While the page's own dialog is open (`stopped`), nothing is sent to it.
+ * over it is the page's. While the page's own dialog is open (`stopped`), nothing is sent to it. A page at a size an
+ * agent set (`sized`) is drawn at that size, centred, and scaled down when it is larger than the box: a press beside
+ * it goes nowhere.
  */
 function Screen({
   open,
   page: shown,
+  sized,
   stopped,
   box,
 }: {
   open: boolean;
   page?: string;
+  sized?: BrowserPage['size'];
   stopped: boolean;
   box: React.RefObject<HTMLDivElement | null>;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const view = useRef<HTMLDivElement>(null);
   const still = useRef(stopped);
   still.current = stopped;
   const page = !!shown;
+  const [room, setRoom] = useState<[number, number]>();
+  const scale = sized && room ? Math.min(1, room[0] / sized.width, room[1] / sized.height) : 1;
+  const scaled = useRef(scale);
+  scaled.current = scale;
 
   useEffect(
     () =>
@@ -272,6 +292,7 @@ function Screen({
       const [width, height] = [el.clientWidth, el.clientHeight];
       const sized = width >= 50 && height >= 50;
       const visible = sized && open && document.visibilityState === 'visible';
+      setRoom([width, height]);
       say({ type: 'view', visible, ...(sized && { width, height, ratio: devicePixelRatio }) });
     };
     const resized = () => {
@@ -351,7 +372,7 @@ function Screen({
       const unit = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? el.clientHeight : 1;
       const [dx, dy] = [(left?.dx ?? 0) + e.deltaX * unit, (left?.dy ?? 0) + e.deltaY * unit];
       if (!left) next = requestAnimationFrame(step);
-      left = { ...at(el, e), dx, dy, modifiers: MODIFIERS(e) };
+      left = { ...at(view.current, scaled.current, e), dx, dy, modifiers: MODIFIERS(e) };
     };
     el.addEventListener('wheel', wheel, { passive: false });
     return () => {
@@ -365,7 +386,9 @@ function Screen({
   const moved = useRef<{ type: string } | null>(null);
   const mouse = (event: string, e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'touch' || stopped) return;
-    const { x, y } = at(e.currentTarget, e);
+    const { x, y } = at(view.current, scale, e);
+    const beside = sized && (x < 0 || y < 0 || x >= sized.width || y >= sized.height);
+    if (beside && event === 'mousePressed') return;
     // A move names the button held, as the browser drags a scroll bar's thumb only then.
     const held = HELD.find((_, i) => e.buttons & (1 << i)) ?? 'none';
     const button = event === 'mouseMoved' ? held : (BUTTONS[e.button] ?? 'none');
@@ -449,6 +472,7 @@ function Screen({
   return (
     <div
       className="browser-page"
+      data-sized={sized ? '' : undefined}
       ref={box}
       role="application"
       // biome-ignore lint/a11y/noNoninteractiveTabindex: the page shown takes the keys, as a page in a browser does
@@ -478,8 +502,14 @@ function Screen({
         if (text && !stopped) say({ type: 'paste', text });
       }}
     >
-      <canvas ref={canvas} />
-      <Ringed page={shown} />
+      <div
+        className="browser-view"
+        ref={view}
+        style={sized ? { width: sized.width, height: sized.height, scale: String(scale) } : undefined}
+      >
+        <canvas ref={canvas} />
+        <Ringed page={shown} />
+      </div>
     </div>
   );
 }
@@ -511,13 +541,11 @@ function Ringed({ page }: { page?: string }) {
 }
 
 /**
- * Where an event is over the box, in the page's own pixels: inside its border, the box is the page's size. The event's
+ * Where an event is in the page, in its CSS pixels: from the corner of the page's view, drawn at `scale`. The event's
  * place is in the window's pixels (zoom.ts).
  */
-function at(el: HTMLElement, e: { clientX: number; clientY: number }) {
-  const r = el.getBoundingClientRect();
-  return {
-    x: Math.round((e.clientX - r.left) / zoom() - el.clientLeft),
-    y: Math.round((e.clientY - r.top) / zoom() - el.clientTop),
-  };
+function at(el: HTMLElement | null, scale: number, e: { clientX: number; clientY: number }) {
+  const r = el?.getBoundingClientRect() ?? { left: 0, top: 0 };
+  const by = zoom() * scale;
+  return { x: Math.round((e.clientX - r.left) / by), y: Math.round((e.clientY - r.top) / by) };
 }

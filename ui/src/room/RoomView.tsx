@@ -21,18 +21,21 @@ import { Composer, type Person } from '../components/Composer';
 import { useCard } from '../components/Corner';
 import { Face } from '../components/Face';
 import { FileTiles, LocalTile } from '../components/FileTile';
-import { OpenFile } from '../components/files';
+import { OpenFile, OpenLink } from '../components/files';
 import { kept, type Picked } from '../components/mention';
 import { ProjectPick } from '../components/ProjectPick';
 import { StateMark } from '../components/StateMark';
 import { WorkspaceToggle } from '../components/workspace';
+import { linksInGathr } from '../links';
 import { runOf } from '../pauses';
 import { TopLine } from '../TopLine';
 import { AgentsPanel } from './AgentsPanel';
+import { browserMissing } from './pages';
 import { NeedsYou } from './Question';
 import { type Found, people as peopleOf, Room } from './Room';
 import { useBackground } from './Running';
 import {
+  openAddress,
   openBackground,
   openChanges,
   openPage,
@@ -194,6 +197,17 @@ export function RoomView(props: Props) {
       attempt(() => openTab(id, path, agent).then(() => latest.current.onSidebar(true))),
     [id, attempt],
   );
+  // A web link opens as a new page in the chat's Browser tab, which comes forward; with the setting off, or with no
+  // browser on this computer, it leaves for the person's own browser as before.
+  const openLink = useCallback(
+    (url: string) => {
+      if (!linksInGathr() || browserMissing()) return false;
+      openAddress(id, url);
+      latest.current.onSidebar(true);
+      return true;
+    },
+    [id],
+  );
   const thisChat: PauseScope = { scope: 'chat', target: chat.id };
   const stop = () => attempt(() => props.onPause('stop', thisChat));
   const run = runOf(props.pauses, chat.id);
@@ -231,153 +245,155 @@ export function RoomView(props: Props) {
 
   return (
     <OpenFile.Provider value={openFile}>
-      <TopLine>
-        <div className="room-title">
-          {mine && <Face agent={mine} size={20} />}
-          <h1>{mine?.name ?? chat.title}</h1>
-          {!fresh && (
-            <ChatMenu
-              pause={{
-                state: run.state,
-                all: run.scope?.scope === 'app',
-                onPause: () => attempt(() => props.onPause('pause', thisChat)),
-                onResume: resume,
-              }}
-              archived={!!chat.archived}
-              onRename={own ? undefined : props.onRename}
-              onArchive={props.onArchive}
-              onRestore={props.onRestore}
-              onDelete={props.onDelete}
-              className="head-button"
-              align="start"
-            />
-          )}
-          {chat.archived && <small>Archived</small>}
-        </div>
-        {!fresh && (
-          <div className="room-actions">
-            <AgentsPanel
-              chat={chat.id}
-              members={state.members}
-              background={state.background}
-              turns={state.turns}
-              people={team}
-              signedOut={props.signedOut}
-              onSignIn={props.onSignIn}
-              open={acts}
-            />
-            <NeedsYou
-              questions={state.questions}
-              approvals={state.approvals.filter((a) => !a.answer || a.answer.failure)}
-              turns={state.turns}
-              people={team}
-              onGo={(item) => setReached({ over: props.found, at: { chat: chat.id, message: item } })}
-            />
-            <span className="room-actions-line" />
-            <PanelShortcuts chat={chat.id} open={sidebar} onOpen={() => props.onSidebar(true)} />
-            <span className="room-actions-line" />
-            <WorkspaceToggle open={sidebar} onToggle={toggleSidebar} />
+      <OpenLink.Provider value={openLink}>
+        <TopLine>
+          <div className="room-title">
+            {mine && <Face agent={mine} size={20} />}
+            <h1>{mine?.name ?? chat.title}</h1>
+            {!fresh && (
+              <ChatMenu
+                pause={{
+                  state: run.state,
+                  all: run.scope?.scope === 'app',
+                  onPause: () => attempt(() => props.onPause('pause', thisChat)),
+                  onResume: resume,
+                }}
+                archived={!!chat.archived}
+                onRename={own ? undefined : props.onRename}
+                onArchive={props.onArchive}
+                onRestore={props.onRestore}
+                onDelete={props.onDelete}
+                className="head-button"
+                align="start"
+              />
+            )}
+            {chat.archived && <small>Archived</small>}
           </div>
-        )}
-      </TopLine>
-      <main className="chat room" aria-label={chat.title} ref={column}>
-        <Room
-          chat={chat.id}
-          project={chat.project}
-          state={state}
-          people={team}
-          acts={acts}
-          found={found}
-          header={
-            fresh && (
-              <div className="room-greeting">
-                {ahead && <Face agent={{ id: ahead.id, name: ahead.name }} size={56} />}
-                <p>
-                  {project
-                    ? `What should we build in ${project}?`
-                    : greeting(new Date().getHours(), props.you.person_name)}
-                </p>
-                {none && (
-                  <Button variant="outline" onClick={props.onAgents}>
-                    <Plus aria-hidden="true" />
-                    Add agent
-                  </Button>
-                )}
-              </div>
-            )
-          }
-          after={unsent.map((u) => (
-            <NotSent key={u.id} unsent={u} onRetry={() => send(u.text, u.agent, u.picks, u.files, u)} />
-          ))}
-        >
-          {chat.archived ? (
-            <p className="room-archived">
-              Archived
-              <Button size="sm" variant="outline" onClick={props.onRestore}>
-                Restore
-              </Button>
-            </p>
-          ) : (
-            <>
-              {out && (
-                <p className="new-cant" role="status">
-                  <StateMark state="cant" size={12} />
-                  <span>{out} is signed out</span>
-                  <Button size="sm" variant="outline" onClick={props.onSignIn}>
-                    Sign in
-                  </Button>
-                </p>
-              )}
-              {fresh && !own && (
-                <div className="new-picks">
-                  <ProjectPick
-                    project={chat.project}
-                    projects={props.projects}
-                    onProject={props.onProject}
-                    onNewProject={props.onNewProject}
-                  />
-                  {ahead && pickable.length > 1 && (
-                    <AgentPick agent={ahead.id} agents={pickable} onAgent={setChosen} />
+          {!fresh && (
+            <div className="room-actions">
+              <AgentsPanel
+                chat={chat.id}
+                members={state.members}
+                background={state.background}
+                turns={state.turns}
+                people={team}
+                signedOut={props.signedOut}
+                onSignIn={props.onSignIn}
+                open={acts}
+              />
+              <NeedsYou
+                questions={state.questions}
+                approvals={state.approvals.filter((a) => !a.answer || a.answer.failure)}
+                turns={state.turns}
+                people={team}
+                onGo={(item) => setReached({ over: props.found, at: { chat: chat.id, message: item } })}
+              />
+              <span className="room-actions-line" />
+              <PanelShortcuts chat={chat.id} open={sidebar} onOpen={() => props.onSidebar(true)} />
+              <span className="room-actions-line" />
+              <WorkspaceToggle open={sidebar} onToggle={toggleSidebar} />
+            </div>
+          )}
+        </TopLine>
+        <main className="chat room" aria-label={chat.title} ref={column}>
+          <Room
+            chat={chat.id}
+            project={chat.project}
+            state={state}
+            people={team}
+            acts={acts}
+            found={found}
+            header={
+              fresh && (
+                <div className="room-greeting">
+                  {ahead && <Face agent={{ id: ahead.id, name: ahead.name }} size={56} />}
+                  <p>
+                    {project
+                      ? `What should we build in ${project}?`
+                      : greeting(new Date().getHours(), props.you.person_name)}
+                  </p>
+                  {none && (
+                    <Button variant="outline" onClick={props.onAgents}>
+                      <Plus aria-hidden="true" />
+                      Add agent
+                    </Button>
                   )}
                 </div>
-              )}
-              {!fresh && run.state !== 'running' && (
-                <p className="room-run" role="status">
-                  {run.state === 'pausing' ? 'Pausing…' : run.state === 'paused' ? 'Paused' : 'Stopped'}
-                  <Button size="sm" variant="outline" onClick={resume}>
-                    Resume
-                  </Button>
-                </p>
-              )}
-              <Composer
-                draft={draft}
-                picks={picks}
-                onDraft={onDraft}
-                files={props.files}
-                onFiles={props.onFiles}
-                dropOn={column}
-                onSend={sendDraft}
-                onStop={running ? stop : undefined}
-                off={none}
-                hint={
-                  none
-                    ? 'No agents yet'
-                    : ahead
-                      ? `Message ${ahead.name}`
-                      : to.length
-                        ? `Message ${to[0].name}`
-                        : 'Message the team'
-                }
-                people={who}
-                to={to}
-                choices={fresh ? undefined : choices}
-                onPick={fresh ? undefined : setChosen}
-              />
-            </>
-          )}
-        </Room>
-      </main>
-      {sidebar && <RoomSidebar chat={chat.id} room={state} onAnswer={answer} onNote={onNote} />}
+              )
+            }
+            after={unsent.map((u) => (
+              <NotSent key={u.id} unsent={u} onRetry={() => send(u.text, u.agent, u.picks, u.files, u)} />
+            ))}
+          >
+            {chat.archived ? (
+              <p className="room-archived">
+                Archived
+                <Button size="sm" variant="outline" onClick={props.onRestore}>
+                  Restore
+                </Button>
+              </p>
+            ) : (
+              <>
+                {out && (
+                  <p className="new-cant" role="status">
+                    <StateMark state="cant" size={12} />
+                    <span>{out} is signed out</span>
+                    <Button size="sm" variant="outline" onClick={props.onSignIn}>
+                      Sign in
+                    </Button>
+                  </p>
+                )}
+                {fresh && !own && (
+                  <div className="new-picks">
+                    <ProjectPick
+                      project={chat.project}
+                      projects={props.projects}
+                      onProject={props.onProject}
+                      onNewProject={props.onNewProject}
+                    />
+                    {ahead && pickable.length > 1 && (
+                      <AgentPick agent={ahead.id} agents={pickable} onAgent={setChosen} />
+                    )}
+                  </div>
+                )}
+                {!fresh && run.state !== 'running' && (
+                  <p className="room-run" role="status">
+                    {run.state === 'pausing' ? 'Pausing…' : run.state === 'paused' ? 'Paused' : 'Stopped'}
+                    <Button size="sm" variant="outline" onClick={resume}>
+                      Resume
+                    </Button>
+                  </p>
+                )}
+                <Composer
+                  draft={draft}
+                  picks={picks}
+                  onDraft={onDraft}
+                  files={props.files}
+                  onFiles={props.onFiles}
+                  dropOn={column}
+                  onSend={sendDraft}
+                  onStop={running ? stop : undefined}
+                  off={none}
+                  hint={
+                    none
+                      ? 'No agents yet'
+                      : ahead
+                        ? `Message ${ahead.name}`
+                        : to.length
+                          ? `Message ${to[0].name}`
+                          : 'Message the team'
+                  }
+                  people={who}
+                  to={to}
+                  choices={fresh ? undefined : choices}
+                  onPick={fresh ? undefined : setChosen}
+                />
+              </>
+            )}
+          </Room>
+        </main>
+        {sidebar && <RoomSidebar chat={chat.id} room={state} onAnswer={answer} onNote={onNote} />}
+      </OpenLink.Provider>
     </OpenFile.Provider>
   );
 }
