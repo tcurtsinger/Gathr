@@ -16,12 +16,12 @@ use crate::writer::Writer;
 
 pub(super) mod agents;
 pub(super) mod debug;
+mod downloads;
 
 /// The shortest time between two frames of the live picture: at most about 60 a second.
 const FRAME: Duration = Duration::from_millis(16);
 /// How long the page's size stays the same before its picture is asked for again at that size.
 const SETTLED: Duration = Duration::from_millis(100);
-const DOWNLOADS: &str = "Downloads aren't built yet";
 const UPLOADS: &str = "Uploads aren't built yet";
 const BLANK: &str = "about:blank";
 const ARROW: &str = "default";
@@ -114,6 +114,7 @@ pub(crate) struct Actor {
     /// How many times the shown page was given a new size: an older size's settling is told apart.
     resizes: u64,
     agents: agents::Agents,
+    downloads: downloads::Downloads,
 }
 
 impl Actor {
@@ -150,6 +151,7 @@ impl Actor {
             acked: Instant::now(),
             resizes: 0,
             agents: Default::default(),
+            downloads: downloads::Downloads::new(),
         };
         actor.publish();
         actor
@@ -167,15 +169,15 @@ impl Actor {
         self.page(self.shown.as_deref()?)
     }
 
-    /// Once started: sites see a plain browser, downloads are refused, so are the camera, the
-    /// microphone, the location and notifications; every page, and each one opened later, is told.
+    /// Once started: sites see a plain browser, downloads go to the Downloads folder (`downloads`), the
+    /// camera, the microphone, the location and notifications are refused; every page, and each one opened later, is told.
     pub(super) async fn set_up(&mut self, cdp: &Cdp) -> Result<(), String> {
         let version = cdp.call("Browser.getVersion", json!({}), None).await?;
         self.agent = version["userAgent"]
             .as_str()
             .unwrap_or_default()
             .replace("Headless", "");
-        let downloads = json!({ "behavior": "deny", "eventsEnabled": true });
+        let downloads = self.downloads.behavior();
         cdp.call("Browser.setDownloadBehavior", downloads, None)
             .await?;
         for name in ["geolocation", "notifications", "camera", "microphone"] {
@@ -200,6 +202,7 @@ impl Actor {
         self.casting = None;
         self.opening = None;
         self.agents.forget();
+        self.downloads.forget();
         self.point(ARROW);
     }
 
@@ -299,6 +302,12 @@ impl Actor {
         }
         if kind == "answer" {
             return self.answer(&message);
+        }
+        if kind == "downloads" {
+            if let Some(folder) = self.downloads.folder() {
+                let _ = crate::platform::open_folder(folder);
+            }
+            return;
         }
         if kind == "show" || kind == "close" {
             let Some(id) = message["page"]
@@ -573,10 +582,7 @@ impl Actor {
                     self.fit();
                 }
             }
-            "Browser.downloadWillBegin" => {
-                self.line = Some(DOWNLOADS);
-                self.publish();
-            }
+            "Browser.downloadWillBegin" | "Browser.downloadProgress" => self.download(&method, &params),
             _ => {
                 if let Some(session) = session {
                     self.on_page(&cdp, &session, &method, &params);
@@ -810,6 +816,7 @@ impl Actor {
             "pages": pages,
             "shown": self.shown,
             "line": self.line,
+            "downloads": self.downloads.listed(),
         });
         let state = Out::Text(state.to_string().into());
         if let Ok(mut kept) = self.state.lock() {

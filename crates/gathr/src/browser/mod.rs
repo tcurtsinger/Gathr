@@ -204,8 +204,10 @@ pub fn flags(program: &Path, profile: &Path) -> Vec<String> {
         "--no-first-run".into(),
         "--no-default-browser-check".into(),
         "--disable-sync".into(),
-        // Edge's own sign-in to the browser, which a new profile otherwise does with the PC's account.
-        "--disable-features=msImplicitSignin,msEnableWebToBrowserSignIn,msSeamlessWebToBrowserSignIn".into(),
+        // Edge's own sign-in to the browser, which a new profile otherwise does with the PC's account; and its
+        // downloads page, which it opens as a page of its own at a download, having no window to show it in.
+        "--disable-features=msImplicitSignin,msEnableWebToBrowserSignIn,msSeamlessWebToBrowserSignIn,msDownloadsHub"
+            .into(),
         // The pipe alone makes `navigator.webdriver` true, and a sign-in page may then refuse the
         // person: it is their own browser, used by them.
         "--disable-blink-features=AutomationControlled".into(),
@@ -224,6 +226,13 @@ pub fn flags(program: &Path, profile: &Path) -> Vec<String> {
         flags.push(if edge { "--inprivate" } else { "--incognito" }.into());
     }
     flags
+}
+
+/// Where downloads go: the person's Downloads folder (the known folder on Windows, `~/Downloads` on a Mac). A test,
+/// or a builder's run on a PC with the owner's account, names another with `GATHR_DOWNLOADS`.
+fn downloads_folder() -> Option<PathBuf> {
+    let named = std::env::var_os("GATHR_DOWNLOADS").filter(|_| cfg!(debug_assertions));
+    named.map(PathBuf::from).or_else(dirs::download_dir)
 }
 
 /// Starts the browser, its pipe on the child's stdin and stdout, in the job (or process group) that
