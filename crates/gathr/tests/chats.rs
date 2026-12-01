@@ -142,7 +142,10 @@ fn a_claude_code_that_never_answers_its_version_fails_the_send_in_seconds() {
     assert_eq!(sent.status, 500, "{}", sent.body);
     let answer = sent.json();
     assert!(
-        answer["why"].as_str().unwrap().contains("didn't finish in 5 s"),
+        answer["why"]
+            .as_str()
+            .unwrap()
+            .contains("didn't finish in 5 s"),
         "{answer}"
     );
     let (ok, trace) = gathr(&data.0, &["diag", "trace", answer["ref"].as_str().unwrap()]);
