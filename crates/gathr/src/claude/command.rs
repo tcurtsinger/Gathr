@@ -1,5 +1,5 @@
 //! How Claude Code is started: its arguments and an environment built, not inherited as is
-//! (docs/decisions/0001-engine-interface.md, 0002-login-folders.md, 0021-no-prompting-needed.md).
+//! (docs/archive/decisions/0001-engine-interface.md, 0002-login-folders.md, 0021-no-prompting-needed.md).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

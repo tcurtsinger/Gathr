@@ -1,4 +1,4 @@
-/* Search's own parts of the shared flyout (designs/search/v1.html). */
+/* Search's own parts of the shared flyout, title first as the owner picked it. */
 .search-field {
   display: flex;
   flex: none;

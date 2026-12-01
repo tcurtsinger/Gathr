@@ -1,4 +1,4 @@
-//! `gathr diag`: read-only answers from the event record (docs/decisions/0019-troubleshooting.md).
+//! `gathr diag`: read-only answers from the event record (docs/archive/decisions/0019-troubleshooting.md).
 //! Every answer is JSON; the command line can print it as text.
 
 use rusqlite::Connection;

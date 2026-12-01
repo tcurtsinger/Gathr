@@ -1,4 +1,4 @@
-//! What differs between Windows and macOS (docs/decisions/0016-macos.md).
+//! What differs between Windows and macOS (docs/archive/decisions/0016-macos.md).
 
 use std::io;
 use std::path::{Path, PathBuf};

@@ -1,4 +1,4 @@
-//! Gathr's own copies of Claude Code (docs/decisions/0025-engine-copies.md), through the real
+//! Gathr's own copies of Claude Code (docs/archive/decisions/0025-engine-copies.md), through the real
 //! service and a stand-in release feed on 127.0.0.1 that serves the replay engine as each release.
 
 mod common;

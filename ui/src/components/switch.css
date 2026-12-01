@@ -1,4 +1,4 @@
-/* The one switch (startup/v1): a 44 by 24 track whose thumb's side says on or off along with its
+/* The one switch: a 44 by 24 track whose thumb's side says on or off along with its
    colour, in a 44 by 32 hit area. */
 .switch {
   position: relative;

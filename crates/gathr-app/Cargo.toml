@@ -1,6 +1,6 @@
 [package]
 name = "gathr-app"
-description = "Gathr's desktop window: a Tauri 2 window over the web UI (docs/decisions/0012-ui-shell.md)."
+description = "Gathr's desktop window: a Tauri 2 window over the web UI (docs/archive/decisions/0012-ui-shell.md)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

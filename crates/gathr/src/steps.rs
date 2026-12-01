@@ -1,5 +1,5 @@
 //! What a step in a turn's work ran, as the chat keeps it: a command's first line, a file's path,
-//! a search's words (docs/decisions/0041-what-a-step-ran.md). Each driver picks the field; the
+//! a search's words (docs/archive/decisions/0041-what-a-step-ran.md). Each driver picks the field; the
 //! cut and the cleaning are here, once.
 
 use serde::Serialize;

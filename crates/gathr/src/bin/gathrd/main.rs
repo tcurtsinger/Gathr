@@ -1,4 +1,4 @@
-//! `gathrd`: Gathr's service (docs/decisions/0004-service-process.md).
+//! `gathrd`: Gathr's service (docs/archive/decisions/0004-service-process.md).
 // Not in the test build: a test program with no console gives each console child of its tests a
 // window of its own on the desktop.
 #![cfg_attr(not(test), windows_subsystem = "windows")]

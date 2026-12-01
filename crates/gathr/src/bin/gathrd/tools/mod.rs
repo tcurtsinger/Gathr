@@ -1,4 +1,4 @@
-//! Gathr's tools for agents: one MCP server at `/mcp` (docs/decisions/0005-mcp-server.md). Each
+//! Gathr's tools for agents: one MCP server at `/mcp` (docs/archive/decisions/0005-mcp-server.md). Each
 //! running engine gets a token of its own, so a tool knows which agent calls it and in which
 //! chat, and the token ends when the engine exits.
 

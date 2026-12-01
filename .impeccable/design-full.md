@@ -36,17 +36,17 @@ streaming, account controls and task transitions are not production contracts.
 Operate mode: variance 2, motion 2, density 5. One centred chat (the room, `ui/src/room`), the
 chats' sidebar, the message box and a resizable sidebar of tabs beside the chat. No Overview screen.
 
-The source record and component map are in [prototype-reference.md](../designs/prototype-reference.md).
-The portable reference is [system.html](../designs/system.html). It demonstrates
-tokens and static component anatomy, not replacement runtime components.
+The room's own preview is `ui/room.html`, a made-up chat with its sidebar: `npm run dev` in `ui/`, then
+`/room.html` (`#light` for light). `designs/` keeps the tokens, the font and the notices
+([designs/README.md](../designs/README.md)).
 
 ## Colors
 
 Surfaces take four steps. `shell` is the window's own surface, under the rail and the top line and
 around the frame ([0070](../docs/archive/decisions/0070-the-windows-shell.md)): #2c2c2c in dark, a grey darker than the
 frame in light, with `shell-edge` (7% foreground) as the frame's 1px ring. `frame` is navigation and the
-workspace. `background` is the chat. An agent's message is a card on the chat: a `border` ring and the
-foreground at 3% over the chat. The person's message is a bubble in `accent-surface`. In dark the chat is darkest
+workspace. `background` is the chat. An agent's message is a card on the chat: the
+foreground at 3% over the chat, with no ring but the blue one while it waits on the person. The person's message is a bubble in `accent-surface`. In dark the chat is darkest
 and the frame lighter ([0068](../docs/archive/decisions/0068-the-windows-colours.md)):
 chat #1b1b1b, frame #232323, card #2c2c2c, with floating surfaces
 (the composer, popovers, the dialog) at #2f2f2f. `raised` and
@@ -57,9 +57,9 @@ from the next in both themes. `tokens.css` records both themes. Foreground carri
 actions. `muted-foreground` is metadata; `muted-surface` is a background.
 `border` separates regions; `input` bounds inputs; `ring` is transparent.
 Blue is attention, links and active work, not an agent palette: Needs you and Working, a waiting question's
-ring, Doing on the board, the replies' fold, a thumbs-up the person gave, the names the person picked from the @
+ring, Doing on the board, a thumbs-up the person gave, the names the person picked from the @
 list and an @Name of the chat's agents in an agent's words. `free` (dark `oklch(0.74 0.17 148)`,
-light `oklch(0.54 0.15 148)`) is Done on the board and the check on a design's picked option; `review` (amber) is
+light `oklch(0.47 0.13 148)`) is Done on the board and the check on a design's picked option; `review` (amber) is
 the board's In review.
 `os-close` is Windows' own Close red, the same in both themes, under the pointer on the window's Close
 alone.
@@ -80,9 +80,8 @@ Hanken Grotesk and the platform sans-serif. The unmodified Latin variable file
 comes from the fontsource `hanken-grotesk` 5.3.0 package, kept as
 `designs/fonts/hanken-grotesk-latin-wght-normal.woff2` and declared in `designs/tokens.css`; the face exposes weights
 300 to 700. Other scripts use fallback fonts. No remote font requests.
-The base is 15px at weight 450 and line-height 1.6. An agent's card: its name 650, its words 15px; a reply
-14.5px under a 13.5px line of name and time; the person's bubble at the base size; the message box 16px; chat rows
-in the sidebar 14px; the time, the row under a message and a card's state 12 to 13px. Code stays monospace.
+The base is 15px at weight 450 and line-height 1.6. An agent's card: its words 15px, its name 600 in the row under it; the person's bubble at the base size; the message box 16px;
+chat rows in the sidebar 14px; the row under a message 14px, its time 12px and a turn's state 12.5px. Code stays monospace.
 An agent's words (`markdown.css`, ported from SerenityOS): blocks 10px apart; a heading of any level a section
 label, 1.0625em at 600, 16px clear above; list dots 0.4em with the text 10px after, numbers muted, items 3px apart;
 a quote a 2px rule at its left, muted; inline code 0.84em on a 7% foreground chip with 4px corners; a code block
@@ -121,10 +120,13 @@ no lines between rows. Monospace is for code and commands only, never for labels
   190 / 360 / 360 at 960.
 - The top line, from the sidebar's edge: a short divider on that edge (12px in from top and bottom),
   20px, the title, then More 4px after it in the same group; the title truncates with an ellipsis and
-  More stays visible. The right holds the Agents button (a chat bubble holding three rising bars), the questions
-  button, then the sidebar's button, open or closed, 8px from the frame's end (from the window's buttons on Windows). These share one icon-button style: 28px, 8px radius, 4px apart,
+  More stays visible. The right holds three groups, a short 16px line 6px either side between each: the Agents
+  button (a chat bubble holding three rising bars) and Needs you (lucide's Inbox); the chat sidebar's shortcuts, Task
+  board, Files, Terminal, Browser and Designs, then More panels (dots) with Changes, Computer and Background; and the
+  sidebar's button, open or closed, 8px from the frame's end (from the window's buttons on Windows). A new chat's draft
+  has none of them. These share one icon-button style: 28px, 8px radius, 4px apart,
   17px Lucide icons at 1.75 stroke (More's dots radius 1.4). Pressed (the sidebar's button
-  while it is open): foreground 9% background, foreground icon, 12% on hover. The chat has no header of
+  while it is open, a shortcut while its view shows): foreground 9% background, foreground icon, 12% on hover. The chat has no header of
   its own: the thread starts at the frame's top.
 - The chat's column is at most 760px, centred, 24px in from the chat's sides. The message box is 12px wider
   than the column on each side (at most 784px), 16px above the frame's foot; the chat runs behind its top edge,
@@ -142,8 +144,8 @@ no lines between rows. Monospace is for code and commands only, never for labels
   chat at least 360px: when the window narrows, the workspace gives way first, down to
   360px, then navigation. Only the drawn widths give way; widths the person dragged come
   back when the window widens. Its tabs sit in a 38px row of their own at its top, tabs 28px high.
-  It opens by itself in a chat of more than one agent, except the assistant's; after that, as the person left it in
-  that chat.
+  It is open or closed as the person last left it on this computer, never opened by itself but by a file opened from
+  the chat; with every tab closed it shuts.
   Settings is the explicit layout exception described below.
 
 ResizeHandle supports pointer capture, 10px arrows, 40px Shift+arrows and Home/End.
@@ -162,7 +164,7 @@ Blocking Settings uses the shared backdrop. Layers must not clip focused control
 Text actions use the prototype's shared 32px pill Button. Icon controls keep their
 contextual square or circular shape. Small controls use the 8px base radius;
 floating surfaces 16px; ComposerBar 24px with 10px padding. The person's bubble has 16px corners and
-10px 14px padding, at most 76% of the column; an agent's card 14px corners. Everything framed inside a card (a
+7px 14px padding, at most 76% of the column; an agent's card 14px corners. Everything framed inside a card (a
 code block, a table, a chart, a flow, math, a diagram, the files card, an approval) is one inset (`--inset-radius`,
 `--inset-border` in `theme.css`; the owner's pick, 2026-11-23): 10px corners, a 70% border hairline, on the window's
 own background in both themes.
@@ -173,14 +175,13 @@ The window uses the recorded official registry components, wrapped from outside:
 and approval card, and shadcn's Button and dropdown menu. Do not build lookalikes in `ui/`.
 assistant-ui's Claude and OpenAI logos (`EngineLogo.tsx`) say which engine an account, a program or an agent is on,
 and which app sent words for the person; the Claude mark keeps its colour, the OpenAI mark takes the text's. They are
-16px at the end of an agent's row on the Agents screen and beside an engine in the new account's dropdown, 20px before
-an account's or a program's row in Engines.
+20px before an account's or a program's row in Engines and before a new account's name.
 Gathr's one dropdown (`ui/src/components/Dropdown.tsx`, Radix Select): closed, a field with the chosen value and a chevron;
 open, a list drawn as the More menu is, the chosen row highlighted, with no check. A choice can carry a face or a logo
 before its label.
 The prototype gallery contains 64 examples, not 64 new Gathr service capabilities.
 `ui/registry.json` records each adaptation with its original and adapted hash and why:
-Button today. Retain source
+Button, Chart and Data table today. Retain source
 notices and both hashes.
 Dependency approval, pinned versions and file splitting belong to the integration
 decision; this design update adds no JavaScript dependency.
@@ -197,15 +198,18 @@ apart.
   its files' tiles under them; files alone sit at the right with no bubble. A note on a design shows above
   the words as a small 7% tint block: the pin's number on a blue disc, the design and option, then the part.
   A message the service didn't take stays where it would be, dimmed, with a quiet Retry under it.
-- **An agent's main message** is a card with its 28px picture in a 44px left margin and, when the next item
-  is a card or question too, a thin line down from the picture to it. The card's 40px head has the name, Lead
-  when it leads, and at the right "Working · 40s" in blue with the turning mark, counting every second, then
-  a check and how long it took ("1m 12s"), or Stopped, Waiting for sign-in or Failed in words. Then its last
-  words; while the turn runs they are muted, and a turn with no words shows its reason muted. A turn that
+- **An agent's main message** is a card with its 28px picture in a 44px left margin, "Lead" 11px under the lead's
+  picture in a chat of more than one agent. The card has no head and no ring (the blue one while it waits on the
+  person): its last words start at its top; while the turn runs they are muted, and a turn with no words shows its
+  reason muted. The agent's name, 600, is the first thing in the row under the card, then while the turn runs
+  "Working · 40s" in blue with the turning mark, counting every second, or once it ended short Stopped, Waiting for
+  sign-in or Failed in words. An agent at work with nothing to show yet has no card: one 13px line at the chat's foot
+  names who, "Orin is working · 4s", or "Cass, Juno and Pia are checking" while they check the lead's answer. A long
+  chat draws its newest 100 messages under Show earlier. A turn that
   failed, was stopped or waits for a sign-in with a reason shows it under its words as a soft red line (the danger
   surface, 10px corners, an alert mark), with Retry at its right on a failed turn the person started, which sends
   their message again to the same agent. A turn that ended with nothing to say shows nothing.
-- **Words an outside app sent** (Connect's `send`) are the same card under the app's logo, 28px (20px on a reply), and
+- **Words an outside app sent** (Connect's `send`) are the same card under the app's logo, 28px, and
   its brand as the name: "Claude", "Codex", or the name another app gave (`EngineLogo.tsx`'s `AppLogo`, Connect's
   mark for an app that is neither).
 - **What an agent showed** with `show` (`ui/src/room/Shown.tsx`) sits under its words and above the kept lines: a
@@ -241,25 +245,25 @@ apart.
   muted and its name in the foreground, the first three, then "Show 2 more files" (Show fewer once open). With one
   file the head has no counts (the row has them); a side with no lines ("−0") says nothing.
 - **The approval card** is the registry's, at the foot of the card that waits on it: "Run a command?", "Edit a
-  file?", "Write a file?", "Fetch a page?" for an engine's own tools, "Allow <tool>?" for any other (or "Allow
-  adding a tool?"), the agent's name under it, the command or the file it would write, Gathr's own
-  reason when Gathr asks ("Writes outside the agent's folders. Allow covers files in … in this chat."),
-  then Deny and Allow; Allowing… or Denying… while the answer is sent.
-- **The row under a message:** its time ("9:21", the person's clock; under a scheduled run's words, Scheduled's mark and
-  "Scheduled · 9:00 AM", when they were due; under a brief the assistant handed to a project's chat, its 16px face
-  and "From Mira"), Copy (a check for a moment once
-  copied), then one thumbs-up with its count last, so a growing count moves nothing; text and icons 13px,
-  muted. Under a card it starts at the left and shows once the turn ends; under the bubble it ends at the
-  right. The thumb is filled blue once the person gave theirs. Who gave one shows beside the count while the
-  pointer or keyboard is on it, before the time on the person's own row; there the thumb shows only once an
-  agent gave one, and is no button. No hover text.
-- **Replies** are folded under the message they answer, behind a 1.5px rule 18px in: one blue line, "3
-  replies · Rev, Ann · 9:21", then Hide replies once open. Each reply is a 20px picture, the name and time on a
-  13.5px line, the words at 14.5px and its own row starting with Copy. A reply that waits on an approval is
-  never folded, and a search hit in one opens them.
+  file?", "Write a file?", "Fetch a page?" for an engine's own tools, "Run in a terminal?" and "Type in a
+  terminal?" for Gathr's terminal tools, "Allow <tool>?" for any other (or "Allow adding a tool?"), the agent's name
+  under it, the command or the file it would write, Gathr's own reason when Gathr asks ("Writes outside the agent's
+  folders. Allow covers files in … in this chat."), then Deny and Allow; Allowing… or Denying… while the answer is
+  sent. A Claude Code Write or Edit shows the change in place of the file alone, in the Changes tab's look and the
+  card's one inset: the file, its folders muted and its name in the foreground, with its totals, then its first 8
+  lines (a new file's numbered, an edit's removed then added lines), long lines wrapping, and "Show all N lines"
+  (Show fewer once open); a file icon in place of the terminal. "Run this yourself?" (`ask_to_run`) has the command,
+  "In <folder>", and Not now, Open in terminal and Run.
+- **The row under a message,** 14px and muted: under a card, the agent's name and its turn's state, then once the
+  turn ends Copy (a check for a moment once copied) and one thumbs-up, last, so what it grows by moves nothing; under
+  the bubble, at the right, its time (12px, "9:21", the person's clock; under a scheduled run's words, Scheduled's
+  mark and "Scheduled · 9:00 AM", when they were due; under a brief the assistant handed to a project's chat, its
+  16px face and "From Mira"), Copy, and the thumb only once an agent gave one, as no button. The thumb is filled blue
+  once the person gave theirs; after it, the 16px face of each agent that gave one, in a soft pill. No hover text.
 - **A question to the person** is the same card, ringed in blue while it waits, with its choices as rows to
-  pick, Something else… and Answer. Answered, a quiet block under it from You: the choice in bold, then the
-  words. Closed when archived says so. The Needs you panel (380px, from the top line's Needs you button, whose
+  pick, Something else… and Answer; several asked together are one card with a tab per question by its topic, Back
+  and Next, and Answer on the last. Answered, a quiet block under it from You: the choice in bold, then the
+  words. Closed unanswered, it says "Closed when archived" or "Kit was deleted". The Needs you panel (360px, from the top line's Needs you button, whose
   dot is blue while anything waits) lists each open question, then each approval waiting, one row each: face,
   name, time and first line, or "Run a command?" and the command. A row goes to its card, tinted for a moment;
   answering is only on the card. With none, Nothing.
@@ -271,15 +275,16 @@ Code blocks are one frame with no bar: no language row, no Download, no line num
 right corner and a long line wraps under it, never covered. Tables have no buttons and scroll sideways in their
 frame when too wide.
 
-The box has no recipient picker of its own (C24, 0028); only a new chat picks its agent, over the box. The hint names who
-gets a message that names nobody in a new chat, "Message Mira" (the agent picked beside the project, else the
-assistant or the project's lead), names everyone in the assistant's chat, "Message Mira and Kit", and
-reads "Message the team" in another chat that has begun; with no agents at all it reads "No agents yet" and takes
-nothing. Enter sends, Shift+Enter is a new line; the box grows to a third of the window, then scrolls; the caret is
+A new chat picks its agent over the box. The hint names who gets a message that names nobody, "Message Mira" (in a new
+chat the agent picked beside the project, else the assistant or the project's lead; in a chat that has begun its lead,
+else its one agent, else the agent that spoke last), "Message the team" when there is nobody to name; with no agents
+at all it reads "No agents yet" and takes nothing. In a chat that has begun with more than one agent, a chip by Send
+holds that agent's 20px face and name (the lead's underlined) while the message picks nobody with @: it opens the
+chat's agents, with their 16px faces, to send to another instead. Enter sends, Shift+Enter is a new line; the box grows to a third of the window, then scrolls; the caret is
 blue. The paperclip, a paste or a drop on the chat ("Drop to add") adds files, up to 10, each up to 10 MB. While a
 turn runs and nothing is typed, Send is Stop chat. Typing @ at a word's start, anywhere in the
-message, opens the composer's one menu above the box's left edge: a 24px face, the name, its description
-muted, and Lead muted at the right for the lead; in a chat with no
+message, opens the composer's one menu above the box's left edge, 400px wide and never wider than the box: a 24px face,
+the name with Lead or Assistant muted at its right, and its description muted under it on up to two lines; in a chat with no
 project, every other agent follows under "Bring in" (12px muted, a rule above). In a new chat with no project
 the assistant comes first, marked "Assistant", and nobody is under "Bring in". It is at most 19rem tall, then
 scrolls. Up and Down move the lit row, Enter or Tab picks, Escape
@@ -291,7 +296,7 @@ pasting and a draft kept while another chat is open; an edit inside it makes it
 plain. Picked names show in the attention blue at the text's own weight: the box's
 text is drawn again in one piece under the see-through textarea and the names
 coloured by a highlight (a span would move the letters after it off the
-textarea's by up to 1/16px). Once something is typed, a quiet sign by Send says
+textarea's by up to 1/16px). Once something is typed, and while no chip stands, a quiet sign by Send says
 who gets it: every picked agent in the order the names stand, else the hint's
 agent (0028), in 12.5px muted with each name in the foreground at 550 and bare
 20px pictures side by side, 2px apart (the mock-up's `#who` A): "To Ann", "To Ann and Bo", "To Ann, Bo and Cy";
@@ -306,11 +311,11 @@ as the text it is. A link opens in the person's browser; a link to a file opens 
 tab. A file in a message is a square tile where it stands: a picture cropped to fill it opens large in a box, any
 other file opens as a tab. An @Name of the chat's agents in an agent's words is blue.
 
-The chat's sidebar (`ui/src/room/Sidebar.tsx`) is tabs: Home, always first and never closed, with Find file at its
-top, then Open (the Files, Designs, Changes and Browser tiles, Changes with its count of changed files once
-read, Browser with its open pages; two a row in a narrow panel) and the Board (To do, Doing in blue, In review
-in `review`, Done in `free`; No work yet). Files, Designs, Changes and Browser (lucide's Globe), once opened,
-then a tab per open browser page (the globe and its title) and per open file or design, each with its close X.
+The chat's sidebar (`ui/src/room/Sidebar.tsx`) is tabs, each view opened from its shortcut in the top line: Task board
+(the board: To do, Doing in blue, In review in `review`, Done in `free`; No work yet), Files (Find file at its top,
+then the tree), Designs, Changes, Browser (lucide's Globe, shown only while no page is open), Computer (lucide's
+Monitor) and Background, then a tab per open browser page (the globe and its title), per terminal and per open file
+or design, each with its close X. There is no fixed tab: with every tab closed the sidebar shuts.
 The Browser tab: one row of Back, Forward and Reload (Stop while loading) as icon buttons and the address in the
 panel's find box (a secure page's without its https:// until clicked), then the page in a bordered 10px-round box with a quiet ring when it has the keys, a line
 about what isn't built yet floating over its foot. A tab is as wide as its name, at most 180px, the
@@ -322,8 +327,7 @@ A loading page's tab spins.
 
 An agent's picture carries no state (the owner's call of 2026-11-21). A state shows only where it is said
 beside words ([0071](../docs/archive/decisions/0071-an-agents-state-is-one-mark.md)): Needs you (a blue dot), Can't
-run (a red disc with !) and Working (a three-quarter blue ring). A card's head says "Working · 1m" or a question's
-"Needs you" with its mark at 11px. A Working mark turns once in 1.6s
+run (a red disc with !) and Working (a three-quarter blue ring). The row under a card says "Working · 1m" with its mark at 11px. A Working mark turns once in 1.6s
 (the owner's call of 2026-11-19: a ring standing still read as stuck); under reduced motion it is still.
 
 A chat's sidebar row shows its most pressing of Needs you, Can't run and Working as the
@@ -348,16 +352,14 @@ dismisses it. Search matches titles and message text, supports arrow selection a
 Enter, and retains its query. Archived chats are included and labelled Archived. Chats precede Messages; one
 keyboard cursor spans both groups. A hit opens its chat. In-chat find is separate work.
 
-Search uses [title first](../designs/search/v1.html), selected 2026-11-10. Snippet first (v2) is retired. Search
-has the icon-button close.
-The portable reference demonstrates empty, loading, no matches and referenced errors.
+Search shows each hit title first (the owner's pick of 2026-11-10) and has the icon-button close.
 
 Agents show their picture beside their name: Gathr's own drawing of a shape (twelve: Circle, Tile, Cloud,
 Flower, Hexagon, Pebble, Shield, Drop, Star, Diamond, Bubble, Leaf), a pair of eyes (twelve: Lines, Glance, Side,
 Squint, Dots, Rings, Ovals, Happy, Rest, Wink, Calm, Quirk) and a line colour (twelve, Red to Grey), lines only on
 no background, the same everywhere: 56 on an agent's page and the new chat, 28 on a card, 24 in the @ list, the
-Agents panel and a project's team, 20 on a reply, in the Needs you panel, in the To line, in the Agents
-screen's Assistant pick and on a proposed project's rows, 16 on the assistant's row, in the new chat's agent picker and
+Agents panel and a project's team, 20 in the Needs you panel, in the To line and the chip by Send, in the Agents
+screen's list and on a proposed project's rows, 16 on the assistant's row, in the new chat's agent picker and
 on a joined line. Each colour has a light value for
 the dark theme and a deep one for the light theme (OKLCH 0.80 and 0.50, the same hue). The line is 3 in the 48
 box and never under 1.5px; at 20 and under the Cloud draws six bumps and the Hexagon sharper corners. An agent
@@ -372,8 +374,7 @@ in the sidebar. It starts closed, shows a count, keeps its fold while the window
 is open and shares the chat-list scroll region. Archived rows are not indented;
 More appears on hover and keyboard focus. Restore returns a
 chat to its original project or Chats without restarting cancelled work.
-The separate Archived button and flyout are retired. See
-[the system page](../designs/system.html#archive-stale).
+The separate Archived button and flyout are retired.
 
 The top line's More has Pause (Resume, or Restart after a stop), Rename, Archive and Delete, each after a
 separator; a chat's row in the sidebar has Rename, Archive and Delete, and a project's Settings and Delete, in the
@@ -404,7 +405,7 @@ by 760px, 32px horizontal and 48px vertical clearance, no header bar. A left col
 dialog) has the word Settings at its top, then the pages in three groups under 12px muted headings, each with a
 16px icon, lucide's but for Background (fontaudio's automation-4p, `BackgroundMark.tsx`) and Connect (`ConnectMark.tsx`):
 App (General, Engines, Background, Connect), Team (Teamwork, Projects) and Diagnostics (Turns, Friction).
-The rail's cog opens Settings at Engines. A
+The rail's cog opens Settings at General, or at Engines while an account is signed out (a dot on the cog says so). A
 28px X (the shared icon button, named Close Settings) floats 12px from the dialog's top and right. Each page is a
 550px column centred in the content side: a 24px regular-weight title with one muted line under it, then each
 setting as a row between hairlines, its name and one muted line at the left and one compact 28px control at the
@@ -412,10 +413,11 @@ right; its menus and dropdown lists open at 13px with 14px icons, the size of th
 and preserve the chat's draft and position.
 
 General has Your name, then Theme (System, the default, follows the system's setting; Light or Dark), applied at
-once without a reload, and Open at login, applied immediately with Switch, both for this computer only. Keep awake
+once without a reload, Text size (Small, Default, Large or Larger: the whole window zooms by 0.9, 1, 1.15 or 1.3),
+and Open at login, applied immediately with Switch, each for this computer only. Keep awake
 ("While agents work.", on by default) is a Switch that keeps the system from sleeping while a turn or a background
 command runs; the screen may still turn off. The window
-keeps the theme and the navigation and workspace widths across restarts. General ends with the version, with
+keeps the theme, the text size and the navigation and workspace widths across restarts. General ends with the version, with
 Update while a release is ready, else Check.
 
 Background has one row, Model: the small model, on one of the person's accounts, for work nobody waits on (it
@@ -435,9 +437,10 @@ Current work stays where it is.
 Engines manages named accounts and one Gathr-owned program per engine. No custom
 path. An account's row has Sign in or Sign out, and its More menu has Rename and Remove. A new Gathr has no
 accounts and does not reuse external logins. Agents is a screen of its own, as Plugins is:
-every agent in its sidebar, the list with the Assistant dropdown and Add, and one page per agent with
-Description, Account, Model, Effort and Approvals as rows, each with one line under its name and no ? Help; Add's
-page has Name first, and an agent keeps the name it was added with. The
+every agent in its sidebar (its 20px face and name, Assistant on the assistant, Can't run's mark while its account is
+signed out) with Add, and one page per agent, the assistant's when none is picked: its header has Make assistant (but
+on the assistant) and Delete, then Description, Account, Model, Effort and Approvals as rows, each with one line under
+its name and no ? Help; Add's page has Name first, and an agent keeps the name it was added with. The
 page's 56px picture sits in a 64px box with a pencil on its corner; the box opens Shuffle, which picks a new shape,
 eyes and colour, then Shape, Eyes and Colour. Shape and Eyes are the twelve choices each,
 drawn alone in 40px boxes in the agent's colour, the one shown ringed; Colour is twelve 26px swatches, names for
@@ -474,16 +477,21 @@ pick of 2026-11-21): its title in bold, its reason muted, its reference, which o
 Retry beside it, and an X named Close. Cards stack upward, the newest nearest the corner; a new failure from the same
 place replaces its card. A card stays until it is closed or what failed succeeds or stops mattering; it never takes
 focus and is announced as an alert. Over a dialog, the cards show above it. What the app only loads or reloads by
-itself says nothing when it fails: the live socket reloads it.
+itself says nothing when it fails: the live socket reloads it. With no answer from the service, or one that isn't
+its own, the card is titled by the action as the service titles its refusals ("Send failed") and says "Gathr didn't
+answer. Try again in a moment." or "Gathr's answer couldn't be read (HTTP 502)."
 
-A turn that stopped, waits for a sign-in or failed says so in words at its card's head (Stopped, Waiting for
-sign-in, Failed), neutral and muted; its words stay. A message that couldn't be sent stays where it would be, the
+A turn that stopped, waits for a sign-in or failed says so in words after the agent's name under its card (Stopped,
+Waiting for sign-in, Failed), neutral and muted; its words stay. A message that couldn't be sent stays where it would be, the
 person's bubble dimmed with a quiet Retry under it; its card has Retry too.
 
 No focus rings anywhere, including the composer. Keyboard focus uses the same
 quiet highlight as hover, so the current item stays visible. Keep native keyboard
 behavior. Icon buttons have accessible names. Dialogs trap focus; Escape closes
-the top layer and returns focus. Reduced motion removes movement. Keep registry hover/press feedback and
+the top layer and returns focus. Reduced motion removes movement: menus appear without zoom or slide, and spinners
+stand still. A form left unsaved (Add agent, an agent's edits, New skill, Add tool on the web or on this PC, a PC
+tool's Change) keeps what was typed while the window is open, through other screens and Settings; Cancel or a Save
+that works clears it, a deleted agent's or tool's goes, and keys and secrets are never kept. Keep registry hover/press feedback and
 purposeful transitions, never animate a simulated service result into truth.
 
 ## Copy
@@ -505,9 +513,6 @@ References: [JetBrains: Writing Short and Clear](https://plugins.jetbrains.com/d
 
 ## Check
 
-Run `node designs/check.cjs`. Open `designs/system.html` at 1440 and 1024px,
-dark and light (`#light` or Switch theme). Exercise composer, tool disclosure,
-Settings categories, Help, Switch, Escape and keyboard focus.
-No engine, account sign-in, real command or Settings service connects to this page. Its Conversation and
-Recovery parts show the chat that was replaced: the room itself is seen on a made-up chat with `npm run dev` in
-`ui/`, then `/room.html` (`#light` for light).
+No design check is left to run: `designs/` keeps the tokens, the font and the notices. The room is seen on a made-up
+chat with `npm run dev` in `ui/`, then `/room.html` (`#light` for light), at 1440 and 1024px, dark and light; the
+rest of the window in a dev window on test data ([running.md](../docs/running.md)).

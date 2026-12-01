@@ -1,4 +1,4 @@
-//! The database: one SQLite file, its pragmas and numbered migrations (docs/decisions/0003-storage.md).
+//! The database: one SQLite file, its pragmas and numbered migrations (docs/archive/decisions/0003-storage.md).
 
 use std::path::Path;
 use std::time::Duration;

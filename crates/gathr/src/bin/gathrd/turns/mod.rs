@@ -1,5 +1,5 @@
 //! One agent's task: it owns the agent's Claude Code and runs its turns one at a time, across all
-//! its chats, each chat in its own session (docs/decisions/0001-engine-interface.md, 0010
+//! its chats, each chat in its own session (docs/archive/decisions/0001-engine-interface.md, 0010
 //! Sessions). Turns sent to no agent get a task per chat, on the chats' account.
 
 use std::collections::{HashMap, HashSet, VecDeque};

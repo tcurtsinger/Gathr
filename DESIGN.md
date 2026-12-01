@@ -37,8 +37,6 @@ Don't:
 - Do not replace accepted architecture, membership, safety or lifecycle policy
 - Do not claim the current production screens already match this reference.
 Map: ui/src/room
-Map: designs/prototype-reference.md
-Map: designs/system.html
 Map: docs/archive/decisions/0070-the-windows-shell.md
 Map: docs/archive/decisions/0068-the-windows-colours.md
 Map: designs/fonts/hanken-grotesk-latin-wght-normal.woff2

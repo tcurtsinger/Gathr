@@ -55,7 +55,7 @@
   overflow: auto;
   padding: 0 8px 12px;
 }
-/* A search hit: what it is, then who and where, title first (search/v1). */
+/* A search hit: what it is, then who and where, title first. */
 .flyout-row {
   display: flex;
   flex-direction: column;

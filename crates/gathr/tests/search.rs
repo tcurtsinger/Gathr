@@ -1,4 +1,4 @@
-//! Search (plans/search.md): what a typed word finds, that the index follows every change to the
+//! Search (0035): what a typed word finds, that the index follows every change to the
 //! messages (and survives the update's backup copy and an upgrade), archived chats, limits, and a
 //! failure traced from its reference.
 

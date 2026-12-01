@@ -1,10 +1,10 @@
 # Gathr
 
-Gathr is an open-source desktop app for working with your own AI agents, from different providers (Claude Code, Codex and more), on your own computer: an assistant for everyday asks, your own specialists, and a team with a lead when the work is a project, with tasks, plans and reviews, and logging built in, so you can see how the agents work and make it better.
+Gathr is an open-source desktop app for working with your own AI agents, from different providers (Claude Code, Codex and more), on your own computer: an assistant for everyday asks, your own specialists, and a team with a lead when the work is a project, talking in one chat where teammates check the lead's answer, with logging built in, so you can see how the agents work and make it better.
 
 ## Status
 
-Early, with a working Windows/macOS desktop window and local browser UI. Claude Code and Codex accounts, diagnostics and updates are built. The chat and the way agents work as a team were started over on 2026-11-20: [`AGENTS.md`](AGENTS.md) says what was kept. Since then the new chat is built, with replies, reactions, a board and questions to the person, and so are the assistant's own chat, scheduled work and `gathr connect` for AI apps outside Gathr. What is built is in [`docs/architecture.md`](docs/architecture.md). How Gathr was built before that day is in [`docs/archive/`](docs/archive/README.md), as history.
+Early, with a working Windows/macOS desktop window and local browser UI. Claude Code and Codex accounts, diagnostics and updates are built. The chat and the way agents work as a team were started over on 2026-11-20: [`AGENTS.md`](AGENTS.md) says what was kept. Since then the new chat is built, one timeline with reactions, a board and questions to the person, and so are the assistant's own chat, scheduled work, terminals and a browser beside the chat, and `gathr connect` for AI apps outside Gathr. What is built is in [`docs/architecture.md`](docs/architecture.md). How Gathr was built before that day is in [`docs/archive/`](docs/archive/README.md), as history.
 
 ## Build and check
 

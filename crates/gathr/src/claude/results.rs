@@ -1,4 +1,4 @@
-//! What came back from a Claude Code tool call, for its step (docs/decisions/0044-what-a-step-returned.md).
+//! What came back from a Claude Code tool call, for its step (docs/archive/decisions/0044-what-a-step-returned.md).
 //! The `tool_result` block is what the model was given; Claude Code's own `tool_use_result` beside
 //! it says what kind of step it was, as recorded live (Claude Code 2.1.322, `tests/frames/results_claude.jsonl`).
 

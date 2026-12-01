@@ -1,4 +1,4 @@
-//! Each engine's briefing (docs/decisions/0021-no-prompting-needed.md, 0020-context-per-turn.md):
+//! Each engine's briefing (docs/archive/decisions/0021-no-prompting-needed.md, 0020-context-per-turn.md):
 //! who the agent is, where, its role and the chat's other agents, its own folder, the rules tools
 //! can't carry, Gathr's tools and what's turned off (G21). Written once per engine, so it stays the
 //! same every turn of its session and the provider's cache keeps it.

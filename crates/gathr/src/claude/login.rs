@@ -1,5 +1,5 @@
 //! An account's login state, read without starting a turn, and the renewal gate
-//! (docs/decisions/0002-login-folders.md). Ported from the previous app's `claude-login.ts`.
+//! (docs/archive/decisions/0002-login-folders.md). Ported from the previous app's `claude-login.ts`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

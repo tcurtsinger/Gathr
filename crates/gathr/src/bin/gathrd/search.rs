@@ -1,4 +1,4 @@
-//! `GET /api/search` (plans/search.md): chat titles and message text, one event per request
+//! `GET /api/search` (0035): chat titles and message text, one event per request
 //! without the query's words, as `diag bundle` is made for sharing.
 
 use std::sync::Arc;
