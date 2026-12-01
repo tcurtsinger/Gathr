@@ -714,6 +714,17 @@
   background: var(--attention);
   box-shadow: 0 0 0 2px var(--shell);
 }
+/* The globe's ring while an agent of the chat has control of a page and the panel is closed: where the dot sits. */
+.head-button > .mark {
+  --mark: 9px;
+  position: absolute;
+  top: 1px;
+  right: 1px;
+}
+.head-button > .mark > svg {
+  width: 100%;
+  height: 100%;
+}
 /* The Needs you panel: a row per open question or approval, which goes to its card; the count beside its title. */
 .popover-panel.needs h3 {
   justify-content: flex-start;

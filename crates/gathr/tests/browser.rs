@@ -10,7 +10,8 @@ use std::path::Path;
 use std::process::Command;
 
 use common::update::events;
-use common::{TempDir, TestService, kill, until};
+use common::{TempDir, TestService, call_tool, held_recording, kill, sign_in_account, text, until};
+use serde_json::json;
 
 #[test]
 fn the_browser_keeps_its_profile_comes_back_when_it_dies_and_ends_with_the_service() {
@@ -68,22 +69,11 @@ fn a_pages_alert_waits_for_the_persons_answer_and_then_the_page_goes_on() {
         eprintln!("SKIPPED: no Edge or Chrome on this computer");
         return;
     }
-    let site = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = format!("http://{}/", site.local_addr().unwrap());
-    std::thread::spawn(move || {
-        let page = "<!doctype html><title>Before</title>\
-                    <script>alert('A made-up alert'); document.title = 'Went on';</script>";
-        for stream in site.incoming() {
-            let Ok(mut stream) = stream else { continue };
-            let mut asked = [0u8; 2048];
-            let _ = stream.read(&mut asked);
-            let answer = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
-                page.len()
-            );
-            let _ = stream.write_all(answer.as_bytes());
-        }
-    });
+    let address = serve(&[(
+        "/",
+        "<!doctype html><title>Before</title>\
+         <script>alert('A made-up alert'); document.title = 'Went on';</script>",
+    )]);
     let dir = TempDir::new();
     let service = TestService::start_with(&dir.0, &[("GATHR_BROWSER_PRIVATE", Path::new("1"))]);
     let mut socket = browser_socket(&service);
@@ -109,6 +99,104 @@ fn a_pages_alert_waits_for_the_persons_answer_and_then_the_page_goes_on() {
 
     drop(socket);
     assert!(service.stop().success());
+}
+
+/// An agent's read gives each control a ref, in a same-origin frame and an open shadow root too: a control
+/// left out is one the agent can never act on.
+#[test]
+fn an_agents_read_gives_each_control_a_ref_in_a_frame_and_a_shadow_root_too() {
+    if gathr::browser::find().is_none() {
+        eprintln!("SKIPPED: no Edge or Chrome on this computer");
+        return;
+    }
+    let address = serve(&[
+        (
+            "/",
+            "<!doctype html><title>Orders desk</title><h1>Orders desk</h1>\
+             <label for=d>Short description</label><input id=d value='Export fails'>\
+             <button>Save</button><iframe src='/frame'></iframe><div id=host></div>\
+             <ul role=listbox aria-label=Colours><li role=option>Red</li></ul>\
+             <ul role=tree><li role=treeitem>Fruit<ul role=group><li role=treeitem>Apple</li></ul></li></ul>\
+             <script>document.getElementById('host').attachShadow({mode: 'open'})\
+             .innerHTML = '<a href=\"#help\">Shadow link</a>';</script>",
+        ),
+        ("/frame", "<!doctype html><button>Frame button</button>"),
+    ]);
+    let dir = TempDir::new();
+    let (go, env) = (dir.0.join("go"), dir.0.join("env.jsonl"));
+    let service = TestService::with_engine(
+        &dir.0,
+        &[
+            ("GATHR_BROWSER_PRIVATE", Path::new("1")),
+            ("GATHR_REPLAY", &held_recording(&dir.0, "signed_in")),
+            ("GATHR_REPLAY_HOLD", &go),
+            ("GATHR_REPLAY_ENV", &env),
+        ],
+    );
+    let account = service.add_account("Kit's");
+    sign_in_account(&dir.0, &account);
+    let kit = service.send(
+        "POST",
+        "/api/agents",
+        json!({ "name": "Kit", "account": account }),
+    );
+    let kit = kit.json()["id"].as_str().unwrap().to_string();
+    let chat = service.new_chat();
+    let path = format!("/api/chats/{chat}/messages");
+    service.send("POST", &path, json!({ "text": "Read it", "agent": kit }));
+    let token: String = until(20, "the engine's token", || {
+        let text = std::fs::read_to_string(&env).ok()?;
+        let env: serde_json::Value = serde_json::from_str(text.lines().next()?).ok()?;
+        env["GATHR_AGENT_TOKEN"].as_str().map(String::from)
+    });
+
+    let port = service.info.port;
+    let opened = text(&call_tool(
+        port,
+        &token,
+        "browser_open",
+        json!({ "address": address }),
+    ));
+    assert!(opened.contains(": Orders desk"), "{opened}");
+    let read = text(&call_tool(port, &token, "browser_read", json!({})));
+    for control in [
+        "textbox \"Short description\" = \"Export fails\" [e",
+        "button \"Save\" [e",
+        "button \"Frame button\" [e",
+        "link \"Shadow link\" [e",
+        "option \"Red\" [e",
+        "treeitem \"Apple\" [e",
+    ] {
+        assert!(read.contains(control), "no {control} in:\n{read}");
+    }
+    std::fs::write(&go, "").unwrap();
+    assert!(service.stop().success());
+}
+
+/// A made-up site on this computer serving each path's page: its address.
+fn serve(pages: &[(&'static str, &'static str)]) -> String {
+    let site = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}/", site.local_addr().unwrap());
+    let pages = pages.to_vec();
+    std::thread::spawn(move || {
+        for stream in site.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut asked = [0u8; 2048];
+            let n = stream.read(&mut asked).unwrap_or_default();
+            let asked = String::from_utf8_lossy(&asked[..n]);
+            let path = asked.split(' ').nth(1).unwrap_or("/");
+            let page = pages
+                .iter()
+                .find(|(p, _)| *p == path)
+                .map_or("", |(_, page)| page);
+            let answer = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
+                page.len()
+            );
+            let _ = stream.write_all(answer.as_bytes());
+        }
+    });
+    address
 }
 
 /// The first page in a state message from the service that `found` holds for, waiting at most 60 s.

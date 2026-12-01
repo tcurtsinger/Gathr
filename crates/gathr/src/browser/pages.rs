@@ -14,6 +14,8 @@ use super::cdp::{Cdp, Heard};
 use super::{Cmd, Live, Watchers};
 use crate::writer::Writer;
 
+pub(super) mod agents;
+
 /// The shortest time between two frames of the live picture: at most about 60 a second.
 const FRAME: Duration = Duration::from_millis(16);
 /// How long the page's size stays the same before its picture is asked for again at that size.
@@ -22,6 +24,12 @@ const DOWNLOADS: &str = "Downloads aren't built yet";
 const UPLOADS: &str = "Uploads aren't built yet";
 const BLANK: &str = "about:blank";
 const ARROW: &str = "default";
+/// A page's size while no window has told one: no Browser tab was ever open.
+const UNSEEN: Size = Size {
+    width: 1280,
+    height: 800,
+    ratio: 1.0,
+};
 /// What pointer a page shows at a place: what it computes there, looking into same-origin frames and
 /// open shadow roots, which a look from the document stops at.
 const CURSOR: &str = include_str!("cursor.js");
@@ -54,7 +62,7 @@ struct Page {
     loading: bool,
     back: bool,
     forward: bool,
-    size: Option<Size>,
+    size: Size,
     /// Its own dialog, open and waiting for the person: `{"kind", "message", "value"}`. The page is
     /// stopped meanwhile and answers nothing.
     dialog: Option<Value>,
@@ -104,6 +112,7 @@ pub(crate) struct Actor {
     acked: Instant,
     /// How many times the shown page was given a new size: an older size's settling is told apart.
     resizes: u64,
+    agents: agents::Agents,
 }
 
 impl Actor {
@@ -138,6 +147,7 @@ impl Actor {
             agent: String::new(),
             acked: Instant::now(),
             resizes: 0,
+            agents: Default::default(),
         };
         actor.publish();
         actor
@@ -187,6 +197,7 @@ impl Actor {
         self.shown = None;
         self.casting = None;
         self.opening = None;
+        self.agents.forget();
         self.point(ARROW);
     }
 
@@ -238,6 +249,10 @@ impl Actor {
                     cdp.send("Page.startScreencast", cast(), Some(session));
                 }
             }
+            Cmd::Agent(by, ask, answer) => self.agent(by, ask, answer).await,
+            Cmd::Placed(placed) => self.placed(placed),
+            Cmd::TurnEnded(turn) => self.turn_ended(&turn),
+            Cmd::TookBack(agent, chat) => self.took_back(agent, chat),
             Cmd::Stop(_) | Cmd::Ended(..) => {}
         }
     }
@@ -543,6 +558,7 @@ impl Actor {
                     .position(|p| Some(p.id.as_str()) == id || Some(p.session.as_str()) == session);
                 if let Some(at) = at {
                     let gone = self.pages.remove(at);
+                    self.agents.gone(&gone.id);
                     if self.shown.as_deref() == Some(gone.id.as_str()) {
                         let next = self.pages.get(at).or(self.pages.last());
                         self.shown = next.map(|p| p.id.clone());
@@ -576,6 +592,7 @@ impl Actor {
             {
                 page.loading = method == "Page.frameStartedLoading";
                 look(cdp, &self.said, page);
+                self.agents.loading(&page.id, page.loading);
                 // What the line said, and the pointer, were of the page before.
                 if page.loading && self.shown.as_deref() == Some(page.id.as_str()) {
                     self.line = None;
@@ -583,7 +600,12 @@ impl Actor {
                 }
                 self.publish();
             }
-            "Page.navigatedWithinDocument" => look(cdp, &self.said, page),
+            "Page.navigatedWithinDocument" => {
+                look(cdp, &self.said, page);
+                if params["frameId"] == page.id.as_str() {
+                    self.agents.moved(&page.id);
+                }
+            }
             "Page.screencastFrame" => {
                 let casting = self.casting.as_deref() == Some(session);
                 if let (true, Some(frame)) =
@@ -634,8 +656,9 @@ impl Actor {
             return;
         }
         let size = self.size();
+        let id = info["targetId"].as_str().unwrap_or_default().to_string();
         let page = Page {
-            id: info["targetId"].as_str().unwrap_or_default().to_string(),
+            id: id.clone(),
             session: session.clone(),
             title: info["title"].as_str().unwrap_or_default().to_string(),
             url: info["url"].as_str().unwrap_or_default().to_string(),
@@ -658,10 +681,6 @@ impl Actor {
         // Sent at once, in this order and before the picture starts, never waiting on one: a page opened
         // by another one answers nothing until it runs.
         let on = Some(session.as_str());
-        let sized = match size {
-            Some(size) => ("Emulation.setDeviceMetricsOverride", metrics(size)),
-            None => ("Emulation.clearDeviceMetricsOverride", json!({})),
-        };
         let set_up = [
             cdp.call("Page.enable", json!({}), on),
             cdp.call(
@@ -679,9 +698,10 @@ impl Actor {
                 json!({ "userAgent": self.agent }),
                 on,
             ),
-            cdp.call(sized.0, sized.1, on),
+            cdp.call("Emulation.setDeviceMetricsOverride", metrics(size), on),
             cdp.call("Runtime.runIfWaitingForDebugger", json!({}), on),
         ];
+        self.set_up_for_agent(&id);
         let cdp = cdp.clone();
         tokio::spawn(async move {
             for answer in set_up {
@@ -696,9 +716,10 @@ impl Actor {
     }
 
     /// The size of the tab of the window that acted last, else of any window that told its size.
-    fn size(&self) -> Option<Size> {
+    fn size(&self) -> Size {
         let sizer = self.sizer.and_then(|s| self.watchers.get(&s)?.size);
-        sizer.or_else(|| self.watchers.values().find_map(|w| w.size))
+        let told = sizer.or_else(|| self.watchers.values().find_map(|w| w.size));
+        told.unwrap_or(UNSEEN)
     }
 
     /// Lays the shown page out at the tab's size, and sends its picture while a window shows it.
@@ -710,10 +731,12 @@ impl Actor {
             .pages
             .iter_mut()
             .find(|p| Some(&p.id) == shown.as_ref());
-        if let (Some(cdp), Some(page), Some(size)) = (&cdp, page, size)
-            && page.size != Some(size)
+        // Only at a size a window told: with no window left, the page keeps the size it has.
+        let told = self.watchers.values().any(|w| w.size.is_some());
+        if let (true, Some(cdp), Some(page)) = (told, &cdp, page)
+            && page.size != size
         {
-            page.size = Some(size);
+            page.size = size;
             cdp.send(
                 "Emulation.setDeviceMetricsOverride",
                 metrics(size),
@@ -727,8 +750,8 @@ impl Actor {
             });
         }
         let seen = self.watchers.values().any(|w| w.visible);
-        let want = match (seen, self.shown_page(), size) {
-            (true, Some(page), Some(_)) => Some(page.session.clone()),
+        let want = match (seen, self.shown_page()) {
+            (true, Some(page)) => Some(page.session.clone()),
             _ => None,
         };
         if want != self.casting
@@ -754,6 +777,7 @@ impl Actor {
                 json!({
                     "id": p.id, "title": p.title, "url": p.url, "loading": p.loading,
                     "back": p.back, "forward": p.forward, "dialog": p.dialog,
+                    "control": self.agents.of(&p.id),
                 })
             })
             .collect();

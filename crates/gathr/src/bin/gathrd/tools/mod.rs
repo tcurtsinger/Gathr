@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 mod add;
 mod board;
 pub mod briefing;
+mod browser;
 mod github;
 mod hook;
 mod note;

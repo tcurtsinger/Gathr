@@ -10,6 +10,8 @@ export interface BrowserPage {
   forward: boolean;
   /** The page's own dialog, waiting for the person's answer; the page is stopped meanwhile. */
   dialog: PageDialog | null;
+  /** The agent that has control of it, until its turn in that chat ends. */
+  control: { agent: string; chat: string } | null;
 }
 
 export interface PageDialog {
@@ -118,6 +120,17 @@ export function site(url: string) {
     return new URL(url).host;
   } catch {
     return '';
+  }
+}
+
+/**
+ * A page as an agent's tool answers it, `Page <id> at <address>: <title>`, from the lines of a step's answer: what the
+ * steps in the chat show and open.
+ */
+export function pageOf(answer?: string) {
+  for (const line of answer?.split('\n') ?? []) {
+    const found = /^Page (\S+) at (\S+): ?(.*)$/.exec(line);
+    if (found) return { id: found[1], url: found[2], title: found[3] };
   }
 }
 

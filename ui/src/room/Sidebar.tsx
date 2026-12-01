@@ -163,6 +163,9 @@ export function PanelShortcuts({ chat, open, onOpen }: { chat: string; open: boo
   const tabs = useSyncExternalStore(listen, () => tabsOf(chat));
   const terminals = useTerminals(chat).list;
   const mine = terminals.filter((t) => !t.agent);
+  // With the panel closed, an agent of this chat with control of a page turns a ring on the globe.
+  const { pages } = useBrowser();
+  const driven = !open && pages.some((p) => p.control?.chat === chat);
   const selected = (key: string) =>
     open && (key === 'terminal' ? mine.some((t) => termKey(t.id) === tabs.at) : tabs.at === key);
   const choose = (key: string) => {
@@ -196,6 +199,7 @@ export function PanelShortcuts({ chat, open, onOpen }: { chat: string; open: boo
           onClick={() => choose(s.key)}
         >
           {s.icon}
+          {s.key === BROWSER && driven && <StateMark state="working" size={9} spin />}
         </IconButton>
       ))}
       <DropdownMenu>
@@ -262,6 +266,12 @@ export function openTerminalTab(chat: string, id: string) {
   const tabs = tabsOf(chat);
   const terms = tabs.terms.includes(id) ? tabs.terms : [...tabs.terms, id];
   change(chat, { ...tabs, terms, at: termKey(id) });
+}
+
+/** Shows a page of the person's browser in the chat's Browser view. */
+export function openPage(chat: string, page: string) {
+  say({ type: 'show', page });
+  openView(chat, BROWSER);
 }
 
 /** Shows the chat's Changes view. */
@@ -470,11 +480,15 @@ function Panel({ chat, room, onAnswer, onNote }: PanelProps) {
   const nameOf = (f: Opened) => f.crumbs.at(-1) ?? f.path;
   const pages: Item[] = browser.pages.map((p) => ({
     key: pageKey(p.id),
-    icon: p.loading ? (
+    // An agent's page shows its face, and Working as a terminal's tab does while its command runs.
+    icon: p.control ? (
+      <Face agent={{ id: p.control.agent, name: '' }} size={16} />
+    ) : p.loading ? (
       <LoaderCircle aria-hidden="true" className="workspace-loading" />
     ) : (
       <Globe aria-hidden="true" />
     ),
+    mark: p.control ? <StateMark state="working" size={9} spin /> : undefined,
     name: pageName(p),
     where: site(p.url),
     selected: tabs.at === BROWSER && browser.shown === p.id,

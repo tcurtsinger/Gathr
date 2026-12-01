@@ -1,9 +1,12 @@
-import { ArrowLeft, ArrowRight, Globe, Lock, Plus, RotateCw, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, ArrowRight, Globe, Lock, Plus, RotateCw, Square, X } from 'lucide-react';
+import { useContext, useEffect, useRef, useState } from 'react';
+import { api, type Failure } from '../api';
+import { useCard } from '../components/Corner';
+import { Face, KnownFaces } from '../components/Face';
 import { IconButton } from '../components/IconButton';
 import { zoom } from '../zoom';
 import { PageQuestion } from './PageQuestion';
-import { onCursor, onFrame, say, selected, useBrowser } from './pages';
+import { type BrowserPage, onCursor, onFrame, pageOf, say, selected, site, useBrowser } from './pages';
 import './browser.css';
 
 /** The shortest time between two sizes sent while the tab's size changes, as a panel is dragged. */
@@ -89,6 +92,7 @@ export function BrowserView({ open }: { open: boolean }) {
             onKeyDown={(e) => e.key === 'Escape' && e.currentTarget.blur()}
           />
         </form>
+        {page?.control && <Control control={page.control} />}
         <IconButton
           aria-label="New page"
           onClick={() => {
@@ -109,6 +113,71 @@ export function BrowserView({ open }: { open: boolean }) {
         {page?.dialog && <PageQuestion key={page.id} page={page} dialog={page.dialog} back={screen} />}
       </div>
     </div>
+  );
+}
+
+/**
+ * The agent that has control of the shown page, and Stop (the owner's pick, 2026-11-30): it ends that agent's turn in
+ * its chat, and the agent hears that the person took back control.
+ */
+function Control({ control }: { control: NonNullable<BrowserPage['control']> }) {
+  const agent = useContext(KnownFaces).get(control.agent) ?? { id: control.agent, name: 'An agent' };
+  const [failure, setFailure] = useState<Failure>();
+  useCard(failure);
+  return (
+    <>
+      <span className="browser-control">
+        <Face agent={agent} size={20} />
+        <span>{agent.name} has control</span>
+      </span>
+      <IconButton
+        aria-label="Stop"
+        className="browser-stop"
+        onClick={() => api.stopAgent(control.chat, control.agent).catch(setFailure)}
+      >
+        <Square />
+      </IconButton>
+    </>
+  );
+}
+
+/** Gathr's browser tools as a turn's steps name them. */
+const STEPS: Record<string, string> = {
+  mcp__gathr__browser_open: 'Opened',
+  mcp__gathr__browser_read: 'Read',
+  mcp__gathr__browser_pages: 'Listed pages',
+};
+export const isBrowserStep = (tool: string) => tool in STEPS;
+
+/** A browser tool's step: Opened and the site, Read and the page's title; it shows that page while it is open. */
+export function BrowserStep({
+  tool,
+  answer,
+  onOpen,
+}: {
+  tool: string;
+  answer?: string;
+  onOpen?: (page: string) => void;
+}) {
+  const { pages } = useBrowser();
+  const page = tool === 'mcp__gathr__browser_pages' ? undefined : pageOf(answer);
+  const what = page && (tool === 'mcp__gathr__browser_open' ? site(page.url) : page.title || site(page.url));
+  const open = page && onOpen && pages.some((p) => p.id === page.id);
+  return (
+    <span className="room-step-name">
+      <span className="browser-step">
+        <Globe aria-hidden="true" />
+        {STEPS[tool]}
+      </span>
+      {what &&
+        (open ? (
+          <button type="button" className="room-step-term browser-step-page" onClick={() => onOpen(page.id)}>
+            {what}
+          </button>
+        ) : (
+          <span className="browser-step-page">{what}</span>
+        ))}
+    </span>
   );
 }
 

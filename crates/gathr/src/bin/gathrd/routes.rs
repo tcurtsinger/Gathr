@@ -296,13 +296,26 @@ async fn compact(
     }
 }
 
+/// With an agent, the Browser tab's Stop on a page that agent has: its turns in the chat stop, and the
+/// browser tells it the person took back control.
+#[derive(Deserialize)]
+struct Stopping {
+    agent: Option<String>,
+}
+
 async fn stop(
     Extract(s): Extract<Arc<State>>,
     Extension(t): Extension<Trace>,
     Path(chat): Path<String>,
+    body: Option<Json<Stopping>>,
 ) -> Answer {
     known(&s, &t, &chat).await?;
-    Ok(Json(json!({ "stopped": s.chats.stop(&chat).await })))
+    let agent = body.and_then(|b| b.0.agent);
+    if let Some(agent) = &agent {
+        s.chats.browser.took_back(agent, &chat);
+    }
+    let stopped = s.chats.stop(&chat, agent.as_deref()).await;
+    Ok(Json(json!({ "stopped": stopped })))
 }
 
 #[derive(Deserialize)]

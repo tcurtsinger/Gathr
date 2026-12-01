@@ -27,6 +27,7 @@ import { listen } from '../live';
 import { OpenMemory } from '../memory/Memory';
 import { OpenPlugin, type ToolNext } from '../plugins/Plugins';
 import { OpenScheduled } from '../scheduled/Scheduled';
+import { BrowserStep, isBrowserStep } from './Browser';
 import { FilesCard } from './FilesCard';
 import { type Made, notesOf, readNote } from './note';
 import { type OnAnswer, QuestionCard, waits } from './Question';
@@ -86,6 +87,8 @@ export interface Acts {
   changes?: () => void;
   /** Shows one of the chat's terminals in its tab. */
   terminal?: (id: string) => void;
+  /** Shows a page of the person's browser in the Browser tab. */
+  page?: (id: string) => void;
   /** Shows the chat's Background tab. */
   background?: () => void;
   /** Answers a question from its card; unset in an archived chat. */
@@ -442,6 +445,7 @@ function Main({ card, ctx }: { card: Card; ctx: Ctx }) {
             chat={ctx.chat}
             agent={agent}
             onTerminal={ctx.acts.terminal}
+            onPage={ctx.acts.page}
           />
         )}
         <Asks turn={card.id} agent={agent} ctx={ctx} />
@@ -574,6 +578,7 @@ function Steps(props: {
   chat: string;
   agent: string;
   onTerminal?: (id: string) => void;
+  onPage?: (id: string) => void;
 }) {
   const { steps, running, failed } = props;
   const [open, setOpen] = useState(() => !!failed && steps.some((s) => failedLine(s)));
@@ -602,6 +607,8 @@ function Steps(props: {
                     text={s.input?.text}
                     onOpen={props.onTerminal}
                   />
+                ) : isBrowserStep(s.tool) ? (
+                  <BrowserStep tool={s.tool} answer={s.result?.text} onOpen={props.onPage} />
                 ) : (
                   <span className="room-step-name">
                     <span>{s.input?.title ?? toolName(s.tool)}</span>

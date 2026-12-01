@@ -45,9 +45,11 @@ pub enum Cmd {
         trace: String,
         reply: oneshot::Sender<Result<Value, Failed>>,
     },
-    /// Stops the chat's turns: the task's queued ones, and its running one if it's the chat's.
+    /// Stops the chat's turns: the task's queued ones, and its running one if it's the chat's. With
+    /// `agent`, only that agent's task stops its turns.
     Stop {
         chat: String,
+        agent: Option<String>,
         reply: oneshot::Sender<Vec<String>>,
     },
     Approve {
@@ -146,6 +148,8 @@ pub struct Chats {
     pub live: broadcast::Sender<Value>,
     /// Each chat's state in the chat list, and what the windows were last told of it (0040).
     pub states: Arc<crate::chat_state::States>,
+    /// The person's one browser, which agents use too: a turn's end ends its agent's control of a page.
+    pub browser: gathr::browser::Browser,
     /// One renewal gate per account folder, for every start on it: chats, sign-ins, model asks.
     gates: Mutex<HashMap<PathBuf, Gate>>,
     /// Each agent's task by `agent:<id>`, and each chat's for turns to no agent by `chat:<id>`.
@@ -185,6 +189,7 @@ impl Chats {
         (live, states): (broadcast::Sender<Value>, Arc<crate::chat_state::States>),
     ) -> Arc<Chats> {
         Arc::new(Chats {
+            browser: gathr::browser::Browser::new(data.path().join("browser"), writer.clone()),
             writer,
             data,
             port,
@@ -280,12 +285,13 @@ impl Chats {
         .await;
     }
 
-    /// Stops the chat's turns, whichever agents they're for: the turns stopped. An agent busy
-    /// starting a turn stops its own once that start returns, not listed here.
-    pub async fn stop(&self, chat: &str) -> Vec<String> {
+    /// Stops the chat's turns, whichever agents they're for, or only `agent`'s: the turns stopped. An
+    /// agent busy starting a turn stops its own once that start returns, not listed here.
+    pub async fn stop(&self, chat: &str, agent: Option<&str>) -> Vec<String> {
         let chat = chat.to_string();
         let stopped = self.ask_all(false, |reply| Cmd::Stop {
             chat: chat.clone(),
+            agent: agent.map(String::from),
             reply,
         });
         stopped.await.into_iter().flatten().collect()

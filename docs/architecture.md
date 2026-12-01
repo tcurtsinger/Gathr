@@ -77,7 +77,8 @@ command with the same variables), schedule work in the chat (`schedule`,
 `unschedule`), read or update a pull request (`pr`, `ci_failures`, `update_pr`), run something that keeps running in a terminal tab of the
 chat (`terminal_run`), see and read every terminal of the chat (`terminal_list`, `terminal_read`, colours and secrets taken
 out) and type in one (`terminal_send`; run and send ask as the agent's Approvals say, as its own commands do; at most 5 of an
-agent's run at once in a chat), ask the person to run a command themselves (`ask_to_run`, one line: a card with Run, Open in terminal
+agent's run at once in a chat), open and read the person's browser's pages (`browser_pages`, `browser_read`, and
+`browser_open`, which asks as the agent's Approvals say), ask the person to run a command themselves (`ask_to_run`, one line: a card with Run, Open in terminal
 and Not now on its turn, as a push's approval is) and, the assistant in its own chat,
 send an agent it brought in back out (`send_out`) or propose a project (`propose_project`) or an agent (`propose_agent`), or a change to one (`propose_project_change`, `propose_agent_change`).
 The team checks the lead's answer in the open ([0080](archive/decisions/0080-the-team-checks-the-leads-answer-in-the-open.md)), in every chat but the assistant's.
@@ -157,7 +158,10 @@ browser itself and sync are off. The service drives it over the Chrome DevTools 
 Unix the browser's file descriptors 3 and 4, set up by `/bin/sh`; on Windows handles named on its command line,
 which `gathrd --browser-relay` passes on from its own stdin and stdout, as only an inherited handle can be named
 there. The window talks to it over `/api/browser` ([api.md](api.md)); nothing about pages is stored, and its events
-(`gathr.browser.start`, `.stop`, `.crash`) never carry a page's address or words. Agents can't drive it yet.
+(`gathr.browser.start`, `.stop`, `.crash`) never carry a page's address or words. Agents open and read its pages with Gathr's tools (`browser/pages/agents.rs`):
+a read is the page's accessibility tree, each same-origin frame read on its own and put in at its frame (`browser/read.rs`).
+Who has control of a page is kept in memory; a turn's end tells the browser, in one place (`announce_turn`), and a
+one-agent Stop on `/api/chats/<id>/stop` ends that agent's turns. Agents can't click or type yet.
 The Computer tab shows what agents do on this PC through computer use: Gathr's own copy of cua-driver, fetched once,
 checked by SHA-256 and run as the tool Computer in Plugins (`crates/gathr/src/computer.rs`; Windows x64 only), whose
 calls `gathrd` relays, keeping each agent's last 50 steps and latest picture in memory and refusing every call while the

@@ -384,8 +384,13 @@ impl Task {
             } => {
                 let _ = reply.send(self.copy(chat, (of, line, opened), trace).await);
             }
-            Cmd::Stop { chat, reply } => {
-                let _ = reply.send(self.stop(&chat).await);
+            Cmd::Stop { chat, agent, reply } => {
+                let ours = agent.is_none() || agent == self.agent;
+                let stopped = match ours {
+                    true => self.stop(&chat).await,
+                    false => Vec::new(),
+                };
+                let _ = reply.send(stopped);
             }
             Cmd::Approve {
                 chat,

@@ -708,6 +708,9 @@ export const api = {
   /** Stop on a running background command: the engine's own stop. */
   stopBackground: (chat: string, id: string) =>
     call<{ stopping: boolean }>('Stop', 'POST', `/api/chats/${chat}/background/${id}/stop`, {}),
+  /** The Browser tab's Stop: the agent's turns in the chat stop, and it hears the person took back control. */
+  stopAgent: (chat: string, agent: string) =>
+    call<{ stopped: string[] }>('Stop', 'POST', `/api/chats/${chat}/stop`, { agent }),
   /** Clear: the chat's ended background commands go. */
   clearBackground: (chat: string) =>
     call<{ cleared: boolean }>('Clear', 'DELETE', `/api/chats/${chat}/background`),

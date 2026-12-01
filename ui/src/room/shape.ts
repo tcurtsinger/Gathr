@@ -218,6 +218,8 @@ const COUNTED: Record<string, [string, string]> = {
   PowerShell: ['Ran', 'command'],
   mcp__gathr__terminal_run: ['Ran', 'command'],
   WebFetch: ['Fetched', 'page'],
+  mcp__gathr__browser_open: ['Opened', 'page'],
+  mcp__gathr__browser_read: ['Read', 'page'],
 };
 
 /**
