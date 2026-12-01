@@ -15,6 +15,7 @@ use super::{Cmd, Live, Watchers};
 use crate::writer::Writer;
 
 pub(super) mod agents;
+pub(super) mod debug;
 
 /// The shortest time between two frames of the live picture: at most about 60 a second.
 const FRAME: Duration = Duration::from_millis(16);
@@ -651,7 +652,11 @@ impl Actor {
                 self.line = Some(UPLOADS);
                 self.publish();
             }
-            _ => {}
+            _ => {
+                if let Some(kept) = self.agents.kept.get_mut(&page.id) {
+                    kept.heard(method, params);
+                }
+            }
         }
     }
 
