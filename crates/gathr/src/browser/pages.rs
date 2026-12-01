@@ -23,7 +23,6 @@ pub(super) mod size;
 const FRAME: Duration = Duration::from_millis(16);
 /// How long the page's size stays the same before its picture is asked for again at that size.
 const SETTLED: Duration = Duration::from_millis(100);
-const UPLOADS: &str = "Uploads aren't built yet";
 const BLANK: &str = "about:blank";
 const ARROW: &str = "default";
 /// A page's size while no window has told one: no Browser tab was ever open.
@@ -41,6 +40,8 @@ const CURSOR: &str = include_str!("cursor.js");
 pub enum Out {
     Text(Arc<str>),
     Frame(Bytes),
+    /// JSON for one window only, by its socket's number.
+    To(u64, Arc<str>),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -103,7 +104,6 @@ pub(crate) struct Actor {
     /// The address the next page to open goes to, shown: a new page's, or one the person opened with
     /// none open.
     pub(super) opening: Option<String>,
-    line: Option<&'static str>,
     /// The pointer the windows were last told, a CSS cursor as the page said it.
     cursor: String,
     /// The newest place the mouse moved to over a page, by its id, not yet asked about.
@@ -144,7 +144,6 @@ impl Actor {
             sizer: None,
             casting: None,
             opening: None,
-            line: None,
             cursor: ARROW.into(),
             pointing: None,
             held: false,
@@ -304,6 +303,9 @@ impl Actor {
         if kind == "answer" {
             return self.answer(&message);
         }
+        if kind == "chosen" {
+            return self.chosen(&message);
+        }
         if kind == "downloads" {
             if let Some(folder) = self.downloads.folder() {
                 let _ = crate::platform::open_folder(folder);
@@ -324,7 +326,6 @@ impl Actor {
                 return;
             }
             self.shown = Some(id.to_string());
-            self.line = None;
             self.point(ARROW);
             self.fit();
             return self.publish();
@@ -380,7 +381,6 @@ impl Actor {
             self.opening = Some(url);
             return;
         };
-        self.line = None;
         match self.shown_page().filter(|_| typed.is_some() && !new) {
             Some(page) => {
                 let (session, leaving) = (page.session.clone(), page.leaving());
@@ -605,9 +605,8 @@ impl Actor {
                 page.loading = method == "Page.frameStartedLoading";
                 look(cdp, &self.said, page);
                 self.agents.loading(&page.id, page.loading);
-                // What the line said, and the pointer, were of the page before.
+                // The pointer was of the page before.
                 if page.loading && self.shown.as_deref() == Some(page.id.as_str()) {
-                    self.line = None;
                     self.point(ARROW);
                 }
                 self.publish();
@@ -658,8 +657,8 @@ impl Actor {
                 self.publish();
             }
             "Page.fileChooserOpened" => {
-                self.line = Some(UPLOADS);
-                self.publish();
+                let id = page.id.clone();
+                self.chooser(&id, params);
             }
             _ => {
                 if let Some(kept) = self.agents.kept.get_mut(&page.id) {
@@ -827,7 +826,6 @@ impl Actor {
             "missing": self.missing.then_some(super::INSTALL),
             "pages": pages,
             "shown": self.shown,
-            "line": self.line,
             "downloads": self.downloads.listed(),
         });
         let state = Out::Text(state.to_string().into());

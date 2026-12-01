@@ -10,12 +10,23 @@ export function desktop(): Ipc | undefined {
   return (window as { __TAURI_INTERNALS__?: Ipc }).__TAURI_INTERNALS__;
 }
 
-/** The system's folder picker: the folder picked, or null when closed without one. Only in the desktop window. */
-export function pickFolder(title: string, from: string | null): Promise<string | null> {
+/** The system's Open dialog: the path picked, the paths with `multiple`, or null when closed without one. */
+function open(options: object): Promise<unknown> {
   const window = desktop();
   if (!window) return Promise.reject(new Error('No desktop window'));
-  const options = { directory: true, defaultPath: from, title, canCreateDirectories: true };
-  return window
-    .invoke('plugin:dialog|open', { options })
-    .then((picked) => (typeof picked === 'string' ? picked : null));
+  return window.invoke('plugin:dialog|open', { options });
+}
+
+/** The system's folder picker: the folder picked, or null when closed without one. Only in the desktop window. */
+export function pickFolder(title: string, from: string | null): Promise<string | null> {
+  return open({ directory: true, defaultPath: from, title, canCreateDirectories: true }).then((picked) =>
+    typeof picked === 'string' ? picked : null,
+  );
+}
+
+/** The system's file picker: the files picked, none when closed without one. Only in the desktop window. */
+export function pickFiles(several: boolean): Promise<string[]> {
+  return open({ multiple: several }).then((picked) =>
+    Array.isArray(picked) ? picked : typeof picked === 'string' ? [picked] : [],
+  );
 }

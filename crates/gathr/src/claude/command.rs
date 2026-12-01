@@ -256,6 +256,7 @@ pub const ASKED_TOOLS: &[&str] = &[
     "browser_click",
     "browser_type",
     "browser_script",
+    "browser_attach",
 ];
 
 /// Gathr's tools (`tools`, by name) at `url` with the engine's token, allowed without asking but

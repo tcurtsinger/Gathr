@@ -107,6 +107,10 @@ mod tests {
                 "mcp__gathr__browser_script",
                 json!({ "script": "1", "page": "p1" }),
             ),
+            (
+                "mcp__gathr__browser_attach",
+                json!({ "ref": "e5", "file": "C:\\made-up\\list.pdf", "page": "p1" }),
+            ),
         ] {
             assert_eq!(
                 asked(tool, &input),
