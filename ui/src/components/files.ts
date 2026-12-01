@@ -7,6 +7,12 @@ import { createContext } from 'react';
 export const OpenFile = createContext<((path: string, agent?: string) => void) | undefined>(undefined);
 
 /**
+ * Opens a web link in the chat's Browser tab, and says whether it did: not with the setting off or with no browser to
+ * start. Unset outside a chat, where a link leaves for the person's browser.
+ */
+export const OpenLink = createContext<((url: string) => boolean) | undefined>(undefined);
+
+/**
  * The file a link's address names: a full path (`C:\…`, `C:/…`, `/Users/…`), a `file://` address, or a path in the
  * agent's folder, without a line (`:42`, `#L42`). None for a web address or a place in the page.
  */
