@@ -24,6 +24,8 @@ export const engines: [string, string][] = [
   ['codex', 'Codex'],
 ];
 export const engineName = (engine: string) => engines.find(([id]) => id === engine)?.[1] ?? engine;
+/** An account with its engine: "Claude Code · Personal". */
+export const accountName = (a: { engine: string; name: string }) => `${engineName(a.engine)} · ${a.name}`;
 
 /** The engines whose program is still downloading: none can sign in or list models until it is there. Looked at
  * again every few seconds while one is, as a download sends no live event. */

@@ -9,9 +9,9 @@ export function host(link: string): string {
   }
 }
 
-/** Where a tool is, as a row shows it: its link's host, or On this PC. */
+/** Where a tool is, as a row shows it: its link's host, or On this computer. */
 export function where(tool: WebTool): string {
-  return tool.kind === 'pc' ? 'On this PC' : host(tool.link);
+  return tool.kind === 'pc' ? 'On this computer' : host(tool.link);
 }
 
 /** A tool's state in a word or two, and its tone: muted, attention or danger. */

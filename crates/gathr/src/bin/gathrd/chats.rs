@@ -101,7 +101,7 @@ pub enum Cmd {
     /// A pause or a usage hold changed: what it held may start, or now waits.
     Kick,
     /// The person's Stop now (0010): the turns in the scope are interrupted, their background
-    /// commands ended, and a carry-on per agent waits for Restart.
+    /// commands ended, and a carry-on per agent waits for Resume.
     StopNow {
         scope: String,
         target: String,

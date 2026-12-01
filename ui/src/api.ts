@@ -157,7 +157,7 @@ export type PauseScope = { scope: 'app' } | { scope: 'chat'; target: string };
 
 /**
  * A pause (0010): pausing while a turn, background command or wait's check in it still runs, paused once quiet,
- * stopped after Stop now until Restart (its resume).
+ * stopped after Stop now until Resume.
  */
 export interface Pause {
   scope: 'app' | 'chat';
@@ -752,7 +752,7 @@ export const api = {
   // Each answers every pause as it is then.
   pause: (scope: PauseScope) => call<Pauses>('Pause', 'POST', '/api/pauses', scope),
   resume: (scope: PauseScope) => call<Pauses>('Resume', 'POST', '/api/pauses/resume', scope),
-  /** Stop now: ends the scope's turns and the commands they started; carry-ons wait for Restart. */
+  /** Stop now: ends the scope's turns and the commands they started; carry-ons wait for Resume. */
   stop: (scope: PauseScope) => call<Pauses>('Stop', 'POST', '/api/pauses/stop', scope),
   approve: (chat: string, request: string, allow: boolean) =>
     call<unknown>('Answer', 'POST', `/api/chats/${chat}/approvals/${request}`, { allow }),
@@ -809,7 +809,7 @@ export const api = {
   enableSkill: (name: string, enabled: boolean) =>
     call<Skill>('Save', 'PATCH', `/api/skills/${encodeURIComponent(name)}`, { enabled }),
   /** Deletes its folder. */
-  removeSkill: (name: string) => call<unknown>('Remove', 'DELETE', `/api/skills/${encodeURIComponent(name)}`),
+  removeSkill: (name: string) => call<unknown>('Delete', 'DELETE', `/api/skills/${encodeURIComponent(name)}`),
   newSkill: (skill: { name: string; description: string; text: string }) =>
     call<Skill>('Add', 'POST', '/api/skills', skill),
   /** One Markdown file as a skill of its own: named by its front matter, else by the file's name. */

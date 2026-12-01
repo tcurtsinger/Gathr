@@ -90,7 +90,7 @@ export function AddPcTool({ onBack, onDone, changing }: Props) {
         <ChevronLeft aria-hidden="true" />
         Plugins
       </button>
-      <h1>{changing ? `Change ${changing.name}` : 'Add tool on this PC'}</h1>
+      <h1>{changing ? `Change ${changing.name}` : 'Add tool on this computer'}</h1>
       <p className="muted">Paste the command or JSON from the tool’s instructions.</p>
       <label className="agent-field">
         Command

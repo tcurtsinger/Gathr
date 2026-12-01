@@ -1,5 +1,5 @@
 //! Pause, resume and Stop now for the person (0010, F10): the whole app or one chat.
-//! Restart is the resume of a stopped scope: its carry-ons start in the same sessions.
+//! Resume of a stopped scope starts its carry-ons in the same sessions.
 
 use std::sync::Arc;
 

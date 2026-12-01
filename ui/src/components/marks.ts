@@ -29,6 +29,11 @@ export function ago(time: number, now: number) {
   return new Date(time).toLocaleDateString([], { day: 'numeric', month: 'short' });
 }
 
+/** "9:21", in the person's own clock. */
+export function clock(iso?: string | null) {
+  return iso ? new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+}
+
 /** How long: "40s", "5m", "1m 12s" while it works, "2h 5m", "3d". */
 export function since(ms: number, exact = false): string {
   const s = Math.max(0, Math.floor(ms / 1000));

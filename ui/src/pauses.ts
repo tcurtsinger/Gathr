@@ -3,7 +3,7 @@ import { api, type PauseScope, type Pauses } from './api';
 import { listen } from './live';
 import { useNewestWins } from './newest';
 
-/** What the person can do to a scope (0010): Restart is the resume of a stopped one. */
+/** What the person can do to a scope (0010): Resume also carries on a stopped one. */
 export type PauseAction = 'pause' | 'resume' | 'stop';
 
 /** How a chat runs, as its header, quiet line and composer show it. */

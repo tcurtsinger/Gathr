@@ -31,7 +31,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Archived with Restore; paused or stopped with Resume or Restart. */
+/* Archived with Restore; paused or stopped with Resume. */
 .room-archived,
 .room-run {
   display: flex;

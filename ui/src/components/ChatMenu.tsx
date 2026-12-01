@@ -12,13 +12,13 @@ import { IconButton } from './IconButton';
 
 interface Props {
   label?: string;
-  /** The pause item: Pause; Resume once paused; Restart once stopped. None for a sidebar row. */
+  /** The pause item: Pause; Resume once paused or stopped. None for a sidebar row. */
   pause?: {
     state: Run['state'];
     /** Held by the whole app's pause: Resume resumes everything. */
     all?: boolean;
     onPause: () => void;
-    /** Resume, which is Restart after Stop now. */
+    /** Resume, after a pause or Stop now. */
     onResume: () => void;
   };
   /** An archived chat offers Restore where a listed one offers Archive (F11). */
@@ -60,7 +60,7 @@ export function ChatMenu({
       'pause',
       <DropdownMenuItem key="pause" onSelect={running ? pause.onPause : pause.onResume}>
         {running ? <Pause /> : <Play />}
-        {running ? 'Pause' : pause.state === 'stopped' ? 'Restart' : 'Resume'}
+        {running ? 'Pause' : 'Resume'}
         {pause.all && !running && ' all'}
       </DropdownMenuItem>,
     ]);

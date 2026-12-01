@@ -1,16 +1,11 @@
 import { useEffect, useState } from 'react';
 import { api, type Failure, type FrictionReport } from '../api';
 import { useCard } from '../components/Corner';
+import { clock } from '../components/marks';
 import { Page, Row } from './Row';
 
 const when = (time: string) =>
-  new Date(time).toLocaleString([], {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  });
+  `${new Date(time).toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${clock(time)}`;
 
 /** Who reported it, on which task, in which chat, when and where: what there is of each. */
 const facts = (f: FrictionReport) =>

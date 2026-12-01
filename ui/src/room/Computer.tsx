@@ -4,8 +4,8 @@ import { Button } from '@/components/ui/button';
 import type { Failure } from '../api';
 import { useCard } from '../components/Corner';
 import { Face } from '../components/Face';
+import { clock } from '../components/marks';
 import { OpenPlugin } from '../plugins/Plugins';
-import { clock } from './Room';
 import { type ComputerStep, type ComputerUser, pauseComputer, useComputer, useShot } from './useComputer';
 import './computer.css';
 
@@ -47,7 +47,7 @@ export function ComputerView({ chat, nameOf }: { chat: string; nameOf: (agent: s
       <div className="filetab-none">
         <Monitor aria-hidden="true" />
         <strong>{computer.on ? "Computer use didn't start" : 'Computer use is off'}</strong>
-        <span>{computer.why ?? 'Agents can use this PC once it is on in Plugins.'}</span>
+        <span>{computer.why ?? 'Agents can use this computer once it is on in Plugins.'}</span>
         {plugins}
       </div>
     );
@@ -66,7 +66,7 @@ export function ComputerView({ chat, nameOf }: { chat: string; nameOf: (agent: s
       <div className="cu-bar" data-paused={computer.paused || undefined}>
         {computer.paused ? <Pause aria-hidden="true" /> : <span className="cu-live" />}
         <p>
-          {computer.paused ? 'Paused' : 'Agents can use this PC'}
+          {computer.paused ? 'Paused' : 'Agents can use this computer'}
           <small>
             {computer.paused
               ? 'No agent uses it until you resume.'

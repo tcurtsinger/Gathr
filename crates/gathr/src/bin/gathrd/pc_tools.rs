@@ -382,7 +382,9 @@ async fn try_again(
         match (tool.kind, tool.enabled) {
             ("pc", true) => Ok(Value::Null),
             ("pc", false) => Err(gathr::Error::Refused("It's disabled.".into())),
-            _ => Err(gathr::Error::Refused(format!("{find} isn't on this PC"))),
+            _ => Err(gathr::Error::Refused(format!(
+                "{find} isn't on this computer"
+            ))),
         }
     })
     .await?;

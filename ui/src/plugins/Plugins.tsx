@@ -391,17 +391,17 @@ export function Plugins({ at }: { at?: PluginAt }) {
       </Screen>
       {removing && (
         <Confirm
-          question={`Remove ${'skill' in removing ? removing.skill.name : removing.tool.name}?`}
+          question={'skill' in removing ? `Delete ${removing.skill.name}?` : `Remove ${removing.tool.name}?`}
           body={
             'skill' in removing
               ? `Deletes its folder and files: ${removing.skill.path}`
               : removing.tool.kind === 'pc'
-                ? 'Gathr stops and forgets it. The program stays on this PC.'
+                ? 'Gathr stops and forgets it. The program stays on this computer.'
                 : removing.tool.signed_in
                   ? 'Its sign-in is deleted too.'
                   : 'Its key is deleted too.'
           }
-          verb="Remove"
+          verb={'skill' in removing ? 'Delete' : 'Remove'}
           danger
           opener={removing.opener}
           onCancel={() => setRemoving(null)}
@@ -454,7 +454,7 @@ function AddMenu({ onTool, onPc, onFolder, onZip, onFile, onNew }: AddProps) {
         <DropdownMenuContent align="end" sideOffset={6} className="plugins-add-menu">
           <DropdownMenuLabel>Tool</DropdownMenuLabel>
           <DropdownMenuItem onSelect={onTool}>Web</DropdownMenuItem>
-          <DropdownMenuItem onSelect={onPc}>This PC</DropdownMenuItem>
+          <DropdownMenuItem onSelect={onPc}>This computer</DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuLabel>Skill</DropdownMenuLabel>
           <DropdownMenuItem onSelect={() => folder.current?.click()}>Folder</DropdownMenuItem>
