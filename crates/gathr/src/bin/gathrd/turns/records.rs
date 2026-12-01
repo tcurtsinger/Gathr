@@ -172,6 +172,10 @@ impl Task {
 
     /// Sends a turn's status live, once it's saved: what pauses wait on may have changed with it.
     pub(super) async fn announce_turn(&self, ids: &Ids, status: &str, why: Option<&str>) {
+        // Every way a turn ends comes here: done, failed, stopped, or back to wait for a sign-in.
+        if status != "running" {
+            self.chats.browser.turn_ended(&ids.turn);
+        }
         self.chats.settle_pauses(false).await;
         let reference = gathr::ids::reference(&ids.trace);
         let update = json!({ "type": "turn", "turn": ids.turn, "status": status,

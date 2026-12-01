@@ -21,7 +21,7 @@ pub fn routes() -> Router<Arc<State>> {
 }
 
 async fn socket(Extract(s): Extract<Arc<State>>, upgrade: WebSocketUpgrade) -> Response {
-    let browser = s.browser.clone();
+    let browser = s.chats.browser.clone();
     upgrade.on_upgrade(move |socket| serve(socket, browser))
 }
 

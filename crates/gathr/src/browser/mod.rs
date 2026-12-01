@@ -2,10 +2,11 @@
 //! window and with a profile of its own under the data folder, so its sign-ins stay. Gathr drives it
 //! over its debugging pipe, never a port any program on the PC could reach. The window's Browser tab
 //! shows the page being shown live, its pointer and its own dialogs, and sends the person's mouse, keys and
-//! answers back (`pages`).
+//! answers back (`pages`). Agents open and read its pages with Gathr's tools (`pages::agents`).
 
 mod cdp;
 mod pages;
+mod read;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -20,6 +21,7 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use crate::event::Event;
 use crate::writer::Writer;
 
+pub use pages::agents::{Ask, By, Go};
 pub use pages::{Out, decode};
 
 /// The argument that makes `gathrd` the browser's relay on Windows (`relay`).
@@ -54,6 +56,14 @@ enum Cmd {
     Pointed(String, Option<String>),
     /// A while after the shown page got its nth size: unless a newer one came, its picture is sent again.
     Settled(u64),
+    /// An agent's call to one of Gathr's browser tools, and where it is answered.
+    Agent(By, Ask, pages::agents::Answer),
+    /// The browser gave the new page an agent asked for its id.
+    Placed(pages::agents::Placed),
+    /// A turn ended, by its id.
+    TurnEnded(String),
+    /// The person's Stop on a page an agent had: the agent and its chat.
+    TookBack(String, String),
 }
 
 impl Browser {
@@ -95,6 +105,28 @@ impl Browser {
 
     pub fn left(&self, client: u64) {
         let _ = self.said.send(Cmd::Left(client));
+    }
+
+    /// An agent's call to `browser_pages`, `browser_open` or `browser_read`: its answer, or why it failed.
+    pub async fn agent(&self, by: By, ask: Ask) -> Result<String, String> {
+        let (answer, answered) = oneshot::channel();
+        let _ = self.said.send(Cmd::Agent(by, ask, answer));
+        answered
+            .await
+            .unwrap_or_else(|_| Err("The browser stopped".into()))
+    }
+
+    /// The turn ended: its agent's control of any page ends.
+    pub fn turn_ended(&self, turn: &str) {
+        let _ = self.said.send(Cmd::TurnEnded(turn.to_string()));
+    }
+
+    /// The person's Stop on a page `agent` had in `chat`: its control there ends, and its next browser
+    /// tool answer in that chat begins by saying so, once.
+    pub fn took_back(&self, agent: &str, chat: &str) {
+        let _ = self
+            .said
+            .send(Cmd::TookBack(agent.to_string(), chat.to_string()));
     }
 
     /// Closes the browser, letting it write its profile first, and stops it if it doesn't close.

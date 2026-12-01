@@ -201,6 +201,7 @@ const TITLES: Record<string, string> = {
   WebFetch: 'Fetch a page?',
   mcp__gathr__terminal_run: 'Run in a terminal?',
   mcp__gathr__terminal_send: 'Type in a terminal?',
+  mcp__gathr__browser_open: 'Open a page?',
   'Run this yourself': 'Run this yourself?',
 };
 export const titleOf = (tool: string) => TITLES[tool] ?? `Allow ${tool}?`;
@@ -235,6 +236,6 @@ export function asked(a: Approval): { tool: string; command?: string } {
     const typed = input?.stop ? 'Ctrl+C' : input?.text;
     return { tool: a.tool, command: typeof typed === 'string' ? typed : undefined };
   }
-  const command = input?.command ?? input?.file_path ?? input?.notebook_path ?? input?.path;
+  const command = input?.command ?? input?.file_path ?? input?.notebook_path ?? input?.path ?? input?.address;
   return { tool: a.tool, command: typeof command === 'string' ? command : undefined };
 }

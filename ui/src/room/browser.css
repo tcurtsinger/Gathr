@@ -25,10 +25,61 @@
 }
 .browser-address {
   flex: 1;
-  min-width: 0;
+  min-width: 96px;
   height: 36px;
   margin-left: 4px;
   background: var(--background);
+}
+/* The agent that has control of the page: its face and "Kit has control" on one line, cut once the address is
+   as narrow as it goes, then Stop, red at rest (the owner's pick). */
+.browser-control {
+  display: flex;
+  flex: 0 1 auto;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+  margin-left: 8px;
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 500;
+}
+.browser-control > .face {
+  flex: none;
+}
+.browser-control > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.browser-bar > .browser-stop {
+  color: var(--destructive);
+}
+.browser-bar > .browser-stop:hover {
+  background: var(--danger-surface);
+  color: var(--destructive);
+}
+/* A browser step in the chat: the globe before what it did, then the site or the page's title, which opens the page
+   while it is open. */
+.browser-step {
+  white-space: nowrap;
+}
+.browser-step-page {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+button.browser-step-page {
+  text-decoration: underline;
+  text-decoration-color: var(--border);
+  text-underline-offset: 3px;
+}
+.browser-step > svg {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  margin-right: 6px;
+  vertical-align: -2px;
 }
 /* Over the page's foot, so the page keeps its size. */
 .browser-line {

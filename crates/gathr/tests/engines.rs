@@ -431,6 +431,45 @@ fn an_engine_that_doesnt_answer_stop_is_closed_and_the_next_turn_resumes() {
     );
 }
 
+/// The Browser tab's Stop names one agent: only its turn stops, and another agent's turn in the same chat
+/// runs on.
+#[test]
+fn stopping_one_agent_leaves_another_agents_turn_in_the_chat_running() {
+    let data = TempDir::new();
+    let go = data.0.join("go");
+    let service = TestService::with_engine(
+        &data.0,
+        &[
+            ("GATHR_REPLAY", &held_recording(&data.0)),
+            ("GATHR_REPLAY_HOLD", &go),
+            ("GATHR_STOP_WAIT_MS", Path::new("300")),
+        ],
+    );
+    let (kit, orin) = (
+        agent(&service, &data.0, "Kit"),
+        agent(&service, &data.0, "Orin"),
+    );
+    let chat = service.new_chat();
+    let kits = send(&service, &chat, &kit)["turn"].clone();
+    let orins = send(&service, &chat, &orin)["turn"].clone();
+
+    let body = json!({ "agent": kit });
+    let stopped = service.send("POST", &format!("/api/chats/{chat}/stop"), body);
+    assert_eq!(stopped.status, 200, "{}", stopped.body);
+    assert_eq!(stopped.json()["stopped"], json!([kits]), "{}", stopped.body);
+    let history = service.wait_for(&chat, 10, "Kit's turn to stop", |h| {
+        h["turns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["id"] == kits && t["status"] == "stopped")
+    });
+    let turns = history["turns"].as_array().unwrap();
+    let orins = turns.iter().find(|t| t["id"] == orins).unwrap();
+    assert_eq!(orins["status"], "running", "{history}");
+    std::fs::write(&go, "").unwrap();
+}
+
 /// One agent busy starting holds up nobody else's chat: while Orin's start waits on the account's
 /// renewal gate (Cass's start is renewing the login, up to 30 s), another chat opens, and Stop and
 /// Stop now there answer, all before Orin's start goes on.

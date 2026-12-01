@@ -35,6 +35,7 @@ import { useBackground } from './Running';
 import {
   openBackground,
   openChanges,
+  openPage,
   openTab,
   openTerminalTab,
   PanelShortcuts,
@@ -207,6 +208,10 @@ export function RoomView(props: Props) {
       terminal: (terminal: string) => {
         latest.current.onSidebar(true);
         openTerminalTab(id, terminal);
+      },
+      page: (page: string) => {
+        latest.current.onSidebar(true);
+        openPage(id, page);
       },
       background: () => {
         latest.current.onSidebar(true);

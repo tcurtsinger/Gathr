@@ -239,7 +239,6 @@ async fn serve(
         codex_updates: codex_updates.clone(),
         app: app.clone(),
         sign_ins: sign_ins.clone(),
-        browser: gathr::browser::Browser::new(data.path().join("browser"), writer.clone()),
         terminals: gathr::terminal::Terminals::load(data.path().join("terminals")),
         models: Default::default(),
         stopping: Default::default(),
@@ -314,7 +313,7 @@ async fn serve(
     tokio::join!(
         chats.close_all(),
         state.models.closed(),
-        state.browser.stop()
+        chats.browser.stop()
     );
     writer
         .record_now(

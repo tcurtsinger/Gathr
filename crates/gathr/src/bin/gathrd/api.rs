@@ -30,7 +30,6 @@ pub struct State {
     pub codex_updates: Arc<crate::updates::Updates>,
     pub app: Arc<crate::app_update::AppUpdates>,
     pub sign_ins: Arc<crate::sign_in::SignIns>,
-    pub browser: gathr::browser::Browser,
     pub terminals: gathr::terminal::Terminals,
     pub models: crate::models::Models,
     /// Set once shutdown starts, before the server waits on its requests: a request waiting on

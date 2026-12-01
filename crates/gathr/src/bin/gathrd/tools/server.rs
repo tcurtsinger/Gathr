@@ -78,6 +78,7 @@ impl Tools {
             + Tools::propose_change_router()
             + Tools::terminal_router()
             + Tools::ask_run_router()
+            + Tools::browser_router()
     }
 }
 
