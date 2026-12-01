@@ -357,9 +357,7 @@ impl pages::Actor {
                 // A browser left running on this profile, by a service that ended without it or by hand,
                 // takes each new one's start and closes it: it is ended, and the start tried again now.
                 let profile = self.profile.clone();
-                let ended = tokio::task::spawn_blocking(move || end_strays(&profile, pid))
-                    .await
-                    .unwrap_or_default();
+                let ended = end_strays(&profile, pid).await;
                 if ended > 0 {
                     self.writer.record(
                         Event::point("gathr.browser.stray")
@@ -440,9 +438,11 @@ pub(crate) type Watchers = HashMap<u64, pages::Watcher>;
 
 /// Ends every browser left running on `profile` other than `ours`, the one just started: the main
 /// process of each, which takes its helpers with it. How many were ended.
-fn end_strays(profile: &Path, ours: u32) -> usize {
+async fn end_strays(profile: &Path, ours: u32) -> usize {
     let profile = profile.to_string_lossy().to_lowercase();
-    let strays: Vec<u32> = processes()
+    let env = std::env::vars_os().collect();
+    let strays: Vec<u32> = processes(&env)
+        .await
         .into_iter()
         .filter(|(pid, line)| {
             let line = line.to_lowercase();
@@ -454,38 +454,36 @@ fn end_strays(profile: &Path, ours: u32) -> usize {
         .map(|(pid, _)| pid)
         .collect();
     for pid in &strays {
-        let mut kill = if cfg!(windows) {
-            let mut kill = std::process::Command::new("taskkill");
-            kill.args(["/F", "/T", "/PID", &pid.to_string()]);
-            kill
-        } else {
-            let mut kill = std::process::Command::new("kill");
-            kill.args(["-9", &pid.to_string()]);
-            kill
+        let pid = pid.to_string();
+        let (kill, args) = match cfg!(windows) {
+            true => ("taskkill", vec!["/F", "/T", "/PID", pid.as_str()]),
+            false => ("kill", vec!["-9", pid.as_str()]),
         };
-        crate::platform::no_window(&mut kill);
-        let _ = kill.stdout(Stdio::null()).stderr(Stdio::null()).status();
+        let _ = crate::run::run(Path::new(kill), &args, Path::new("."), &env, LIST_WAIT).await;
     }
     strays.len()
 }
 
+/// How long listing or ending processes may take: as long as a `gh` call (`run::gh`).
+const LIST_WAIT: Duration = Duration::from_secs(60);
+
 /// Every running process's id and command line.
-fn processes() -> Vec<(u32, String)> {
-    let mut list = if cfg!(windows) {
-        let mut list = std::process::Command::new("powershell");
-        let script = "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }";
-        list.args(["-NoProfile", "-NonInteractive", "-Command", script]);
-        list
-    } else {
-        let mut list = std::process::Command::new("ps");
-        list.args(["-axww", "-o", "pid=,command="]);
-        list
+async fn processes(env: &crate::platform::env::Vars) -> Vec<(u32, String)> {
+    let script =
+        "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }";
+    let (list, args) = match cfg!(windows) {
+        true => (
+            "powershell",
+            vec!["-NoProfile", "-NonInteractive", "-Command", script],
+        ),
+        false => ("ps", vec!["-axww", "-o", "pid=,command="]),
     };
-    crate::platform::no_window(&mut list);
-    let Ok(listed) = list.stdin(Stdio::null()).stderr(Stdio::null()).output() else {
+    let listed = crate::run::run(Path::new(list), &args, Path::new("."), env, LIST_WAIT).await;
+    let Ok(listed) = listed else {
         return Vec::new();
     };
-    String::from_utf8_lossy(&listed.stdout)
+    listed
+        .out
         .lines()
         .filter_map(|line| {
             let (pid, rest) = line.trim().split_once(' ')?;

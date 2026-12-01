@@ -101,14 +101,19 @@ fn keychain_item(folder: &Path) -> Login {
     let hash = sha2::Sha256::digest(folder.to_string_lossy().as_bytes());
     let hex: String = hash.iter().take(4).map(|b| format!("{b:02x}")).collect();
     let item = format!("Claude Code-credentials-{hex}");
-    let found = std::process::Command::new("/usr/bin/security")
-        .args(["find-generic-password", "-s", &item])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+    let (security, env) = (
+        Path::new("/usr/bin/security"),
+        std::env::vars_os().collect(),
+    );
+    let (args, limit) = (
+        ["find-generic-password", "-s", &item],
+        Duration::from_secs(5),
+    );
+    // Without `-g` or `-w` it prints the item's attributes, never its secret. A check past its
+    // limit is Unknown, as one that didn't start: never signed out.
+    let found = crate::run::blocking(security, &args, Path::new("."), &env, limit);
     // 44: no such item.
-    match found.map(|s| s.code()) {
+    match found.map(|ran| ran.code) {
         Ok(Some(0)) => Login::SignedIn,
         Ok(Some(44)) => Login::SignedOut,
         _ => Login::Unknown,
@@ -117,6 +122,7 @@ fn keychain_item(folder: &Path) -> Login {
 
 /// `claude auth status` in the account's folder: exits 0 signed in, 1 signed out. Never
 /// killed: it may be renewing.
+// Not `run::run`, which kills a program past its time limit.
 fn probe(program: &Path, folder: &Path) -> Login {
     let mut command = std::process::Command::new(program);
     command

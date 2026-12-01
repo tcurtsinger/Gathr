@@ -142,7 +142,10 @@ fn a_claude_code_that_never_answers_its_version_fails_the_send_in_seconds() {
     assert_eq!(sent.status, 500, "{}", sent.body);
     let answer = sent.json();
     assert!(
-        answer["why"].as_str().unwrap().contains("didn't answer"),
+        answer["why"]
+            .as_str()
+            .unwrap()
+            .contains("didn't finish in 5 s"),
         "{answer}"
     );
     let (ok, trace) = gathr(&data.0, &["diag", "trace", answer["ref"].as_str().unwrap()]);
@@ -246,7 +249,7 @@ fn a_version_that_wasnt_read_is_asked_again_at_the_next_start() {
     let sent = service.send("POST", &path, json!({ "text": "Say hi" }));
     assert_eq!(sent.status, 500, "{}", sent.body);
     let why = sent.json()["why"].as_str().unwrap_or_default().to_string();
-    assert!(why.ends_with("it didn't answer in 5 s"), "{why}");
+    assert!(why.ends_with("didn't finish in 5 s"), "{why}");
     std::fs::remove_file(&hold).unwrap();
     started(&service, &chat, 2);
     assert_eq!(version_runs(&versions), 2);

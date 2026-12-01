@@ -1,5 +1,6 @@
-//! The one way the service runs a short program and reads what it printed: git, gh and a wait's
-//! check. Never asks for a password, has no window, and is stopped past its time limit.
+//! The one way Gathr runs a short program and reads what it printed: git, gh, a wait's check, tar,
+//! `reg`, a version or Keychain probe. Never asks for a password, has no window, and is stopped
+//! past its time limit.
 
 use std::io::Read;
 use std::path::Path;
@@ -32,6 +33,12 @@ impl Ran {
         found.or(lines.last()).copied().unwrap_or("")
     }
 
+    /// How it ended, as an error says it: `exit code: 1`.
+    pub fn ended(&self) -> String {
+        self.code
+            .map_or("no exit code".into(), |c| format!("exit code: {c}"))
+    }
+
     fn trimmed(mut self) -> Self {
         self.out = self.out.trim().to_string();
         self
@@ -49,6 +56,22 @@ pub async fn run(
     started(program, args, dir, env, limit, false)
         .await
         .map(Ran::trimmed)
+}
+
+/// `run` for code that blocks (a blocking thread, a test, the CLI), on a runtime of its own; never
+/// from the runtime's async threads.
+pub fn blocking(
+    program: &Path,
+    args: &[&str],
+    dir: &Path,
+    env: &Vars,
+    limit: Duration,
+) -> Result<Ran, String> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| format!("{} didn't start: {e}", program.display()))?;
+    runtime.block_on(run(program, args, dir, env, limit))
 }
 
 /// `run`, with what the program printed kept as it printed it: a diff's last line can be blank.

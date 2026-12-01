@@ -367,49 +367,15 @@ pub fn version(program: &Path) -> (Option<String>, Result<(), String>) {
 
 /// What `<program> --version` printed, or why it wasn't read.
 fn read_version(program: &Path) -> Result<String, String> {
-    let mut command = std::process::Command::new(program);
-    command
-        .arg("--version")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null());
-    crate::platform::no_window(&mut command);
-    let unread = |e: String| {
-        Err(format!(
+    let env = std::env::vars_os().collect();
+    // Safe to kill past its limit: `--version` only prints, it never renews a login.
+    let ran = crate::run::blocking(program, &["--version"], Path::new("."), &env, VERSION_WAIT);
+    ran.map(|ran| ran.out).map_err(|e| {
+        format!(
             "Claude Code's version wasn't read from {}: {e}",
             program.display()
-        ))
-    };
-    let mut child = match command.spawn() {
-        Ok(child) => child,
-        Err(e) => return unread(e.to_string()),
-    };
-    let mut stdout = child.stdout.take().expect("stdout is piped");
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut answer = String::new();
-        let _ = std::io::Read::read_to_string(&mut stdout, &mut answer);
-        let _ = tx.send(answer);
-    });
-    // The deadline is on its exit, not its output: a launcher can close its output and hang.
-    let deadline = std::time::Instant::now() + VERSION_WAIT;
-    let timed_out = || unread(format!("it didn't answer in {} s", VERSION_WAIT.as_secs()));
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-            // Safe to kill: `--version` only prints, it never renews a login.
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return timed_out();
-            }
-        }
-    }
-    let left = deadline.saturating_duration_since(std::time::Instant::now());
-    rx.recv_timeout(left).or_else(|_| timed_out())
+        )
+    })
 }
 
 /// An engine file as it is now: its path, size and modified time.
