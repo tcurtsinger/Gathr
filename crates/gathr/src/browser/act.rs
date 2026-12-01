@@ -5,6 +5,7 @@
 //! (`Watch`).
 
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -105,6 +106,9 @@ pub(crate) enum Seen {
     Asking,
     /// Its main frame's load event, by the loader that loaded it (`Page.lifecycleEvent` "load").
     Loaded(String),
+    /// A download began from it, by its id, to this file; then it was done, there. It makes no move.
+    Downloading(String, PathBuf),
+    Downloaded(String, PathBuf),
 }
 
 /// What an act did, in one line, and whether the page then asked the person something.
@@ -167,28 +171,54 @@ impl Watch {
     }
 
     /// What follows an act on `page`: a load that starts within `SOON`, or a page the act opened, is waited
-    /// for until it has loaded, at most `LOAD`. The page it ends on, and whether it asks the person something.
-    pub async fn after(mut self, mut page: String) -> (String, bool) {
+    /// for until it has loaded, at most `LOAD`. A load that ends with no page loaded became a download (or
+    /// failed): the download begins after it, so `SOON` more is waited for one. The page it ends on, whether it
+    /// asks the person something, and a line for each download begun meanwhile: `Downloaded orders.csv to <path>.`
+    /// once done, else `Downloading`.
+    pub async fn after(mut self, mut page: String) -> (String, bool, Vec<String>) {
         let mut until = Instant::now() + SOON;
-        let mut started = false;
-        loop {
-            match self.next(until).await {
-                None => return (page, false),
-                Some(Seen::Asking) => return (page, true),
+        let (mut started, mut loaded, mut asking) = (false, false, false);
+        let mut downloads: Vec<(String, PathBuf, bool)> = Vec::new();
+        while let Some(seen) = self.next(until).await {
+            match seen {
+                Seen::Asking => {
+                    asking = true;
+                    break;
+                }
                 // A page opened this way is loading already when it is told of: its load's end is waited for.
-                Some(Seen::Opened(id)) => {
-                    (page, started) = (id, true);
+                Seen::Opened(id) => {
+                    (page, started, loaded) = (id, true, false);
                     until = Instant::now() + LOAD;
                 }
-                Some(Seen::Started) if !started => {
-                    started = true;
+                Seen::Started if !started => {
+                    (started, loaded) = (true, false);
                     until = Instant::now() + LOAD;
                 }
-                Some(Seen::Ended) if started => return (page, false),
-                Some(Seen::Moved) if !started => return (page, false),
-                Some(_) => {}
+                Seen::Loaded(_) => loaded = true,
+                Seen::Ended if started && loaded => break,
+                Seen::Ended if started => {
+                    started = false;
+                    until = Instant::now() + SOON;
+                }
+                Seen::Moved if !started => break,
+                Seen::Downloading(id, path) => downloads.push((id, path, false)),
+                Seen::Downloaded(id, path) => {
+                    for d in downloads.iter_mut().filter(|d| d.0 == id) {
+                        (d.1, d.2) = (path.clone(), true);
+                    }
+                    if !started && downloads.iter().all(|d| d.2) {
+                        break;
+                    }
+                }
+                _ => {}
             }
         }
+        let told = downloads.iter().map(|(_, path, done)| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let how = if *done { "Downloaded" } else { "Downloading" };
+            format!("{how} {name} to {}.", path.display())
+        });
+        (page, asking, told.collect())
     }
 
     /// Until the load of `loader`, the move's own: a page's other loads (a new page's own blank first one)

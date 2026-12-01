@@ -180,3 +180,33 @@ button.browser-step-page {
   outline-offset: 3px;
   pointer-events: none;
 }
+/* Downloads: the button carries the Working ring at its corner while one is under way, as the top line's buttons do;
+   its list is a row a file: the file, its name, then when, the ring while under way, or Failed. */
+.browser-bar > .browser-downloads {
+  position: relative;
+}
+.browser-downloads > .mark {
+  --mark: 9px;
+  position: absolute;
+  top: 1px;
+  right: 1px;
+}
+:is(.browser-downloads, .browser-download-when) > .mark > svg {
+  width: 100%;
+  height: 100%;
+}
+.browser-downloads-list {
+  max-width: 320px;
+}
+.browser-download-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.browser-download-when {
+  margin-left: auto;
+  padding-left: 16px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}

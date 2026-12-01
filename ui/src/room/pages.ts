@@ -31,9 +31,28 @@ export interface BrowserState {
   shown: string | null;
   /** One plain line about what the page tried and isn't built yet. */
   line: string | null;
+  /** This session's downloads, newest first. */
+  downloads: BrowserDownload[];
 }
 
-const NONE: BrowserState = { running: false, missing: null, pages: [], shown: null, line: null };
+/** A file the browser downloaded into the Downloads folder, or is downloading. */
+export interface BrowserDownload {
+  id: string;
+  name: string;
+  path: string;
+  /** When it began. */
+  at: string;
+  state: 'going' | 'done' | 'failed';
+}
+
+const NONE: BrowserState = {
+  running: false,
+  missing: null,
+  pages: [],
+  shown: null,
+  line: null,
+  downloads: [],
+};
 let state = NONE;
 const heard = new Set<() => void>();
 const drawn = new Set<(frame: Blob) => void>();
