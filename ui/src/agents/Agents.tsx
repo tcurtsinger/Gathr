@@ -21,13 +21,15 @@ interface Props {
   at?: AgentsAt;
   /** The assistant was changed here: a new chat's greeting names it. */
   onAssistant: () => void;
+  /** The chats an agent's delete takes, while its confirm is open. */
+  onGoes?: (chats: string[], yes?: boolean) => void;
 }
 
 /**
  * The Agents screen (agents/v1, 0026), in place of the chat list and the chat, as Plugins is: every agent in its
  * sidebar, the assistant tagged, with Add; each agent's page with its account, model, effort and approvals.
  */
-export function Agents({ at, onAssistant }: Props) {
+export function Agents({ at, onAssistant, onGoes }: Props) {
   const [agents, setAgents] = useState<Agent[] | null>(null);
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -153,6 +155,7 @@ export function Agents({ at, onAssistant }: Props) {
             setFailure(left);
             show(null);
           }}
+          onGoes={onGoes}
         />
       )}
       {ready && agents.length === 0 && current !== NEW && (

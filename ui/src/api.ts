@@ -112,6 +112,8 @@ export interface Turn {
   why: string | null;
   /** A stopped turn's: who or what stopped it. */
   end?: TurnEnd | null;
+  /** Ended by its agent's delete: said quietly, not as a failure. */
+  agent_deleted?: boolean;
   ref: string;
   /** The agent it was sent to; null for a turn sent to no agent. */
   agent: string | null;
@@ -782,7 +784,8 @@ export const api = {
   /** Update: installs the ready release now; what runs is stopped and carries on after. */
   updateApp: () => call<unknown>('Update', 'POST', '/api/app/update', { install: true }),
   checkApp: () => call<unknown>('Update', 'POST', '/api/app/update'),
-  startup: () => call<{ on: boolean }>('Open at login', 'GET', '/api/startup').then((s) => s.on),
+  /** Null where there's no window to start, as beside a dev build. */
+  startup: () => call<{ on: boolean | null }>('Open at login', 'GET', '/api/startup').then((s) => s.on),
   setStartup: (on: boolean) =>
     call<{ on: boolean }>('Change', 'PUT', '/api/startup', { on }).then((s) => s.on),
   /** The agents, and the removed ones apart, for their old messages (0069). */

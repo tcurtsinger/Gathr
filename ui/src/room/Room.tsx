@@ -505,8 +505,11 @@ const short = (card: Card) => !!card.turn.why && !working(card) && card.turn.sta
  */
 function Why({ card, ctx }: { card: Card; ctx: Ctx }) {
   if (!short(card)) return null;
-  const opener = ctx.openers.get(card.id);
   const agent = card.turn.agent;
+  // Its agent's delete ended it (the owner's pick, 2026-11-30): a quiet grey line, not a failure.
+  if (card.turn.agent_deleted)
+    return <p className="room-body room-why">{ctx.people.name(agent ?? '')} was deleted</p>;
+  const opener = ctx.openers.get(card.id);
   const retry = ctx.acts.retry;
   const again =
     card.turn.status === 'failed' &&

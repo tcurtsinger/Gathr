@@ -1,8 +1,8 @@
 //! Another agent's message to this one, `@Name` in its words (0081): it wakes the agent at most once.
 //! Into the turn the agent runs in the chat, read as the person's message sent into a turn is;
-//! else into its turn queued there that hasn't started, unless the team's check opened that one; else one turn of
-//! its own, answering the
-//! sender's, which a pause holds as it holds every turn Gathr queues.
+//! else into its turn queued there that hasn't started; else one turn of its own, answering the
+//! sender's, which a pause holds as it holds every turn Gathr queues. Never into a turn the team's
+//! check opened, running or queued: its last words are its verdict.
 
 use gathr::event::Event;
 use gathr::store::Start;
@@ -19,11 +19,12 @@ impl Task {
         answers: String,
         copy_of: String,
     ) -> &'static str {
+        let checks = self.checks(&chat).await;
         let running = self
             .turn
             .as_ref()
             .filter(|t| !t.stopping && t.ids.chat == chat)
-            .filter(|t| !self.compactions.contains(&t.ids.turn));
+            .filter(|t| !self.compactions.contains(&t.ids.turn) && !checks.contains(&t.ids.turn));
         if let Some(ids) = running.map(|t| t.ids.clone()) {
             let Ok(mut message) = self.db_message(&ids, "gathr", "text", &ask).await else {
                 return "failed";
@@ -37,7 +38,6 @@ impl Task {
             self.publish(&ids.chat, json!({ "type": "message", "message": message }));
             return "in_turn";
         }
-        let checks = self.checks(&chat).await;
         let compactions = &self.compactions;
         let waiting = self.queue.iter_mut().find(|q| {
             q.ids.chat == chat
@@ -99,16 +99,17 @@ impl Task {
         held
     }
 
-    /// The turns queued in `chat` that the team's check opened: a message never joins one, as its last words are
-    /// its verdict. All of them when that can't be read.
+    /// The turns running or queued in `chat` that the team's check opened: a message never goes into one, as its
+    /// last words are its verdict. All of them when that can't be read.
     async fn checks(&self, chat: &str) -> Vec<String> {
-        let queued: Vec<String> = self
-            .queue
-            .iter()
-            .filter(|q| q.ids.chat == chat)
-            .map(|q| q.ids.turn.clone())
+        let running = self.turn.as_ref().map(|t| &t.ids);
+        let turns: Vec<String> = running
+            .into_iter()
+            .chain(self.queue.iter().map(|q| &q.ids))
+            .filter(|ids| ids.chat == chat)
+            .map(|ids| ids.turn.clone())
             .collect();
-        let ids = serde_json::to_string(&queued).unwrap_or_default();
+        let ids = serde_json::to_string(&turns).unwrap_or_default();
         let read = self
             .chats
             .writer
@@ -122,7 +123,7 @@ impl Task {
             .await;
         match read {
             Some(Ok(checks)) => checks,
-            _ => queued,
+            _ => turns,
         }
     }
 

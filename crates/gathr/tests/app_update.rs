@@ -638,8 +638,8 @@ fn open_at_login_finds_the_installed_window_from_the_folders_copy() {
     assert_eq!(startup.json()["on"], false, "{}", startup.body);
 
     std::fs::remove_file(&window).unwrap();
+    // With no window to start, the setting isn't there: no failure.
     let gone = http::call(found.info.port, &found.info.token, "GET", "/api/startup").unwrap();
-    assert_eq!(gone.status, 500, "{}", gone.body);
-    let why = gone.json()["why"].as_str().unwrap_or_default().to_string();
-    assert!(why.contains(&window.display().to_string()), "{why}");
+    assert_eq!(gone.status, 200, "{}", gone.body);
+    assert!(gone.json()["on"].is_null(), "{}", gone.body);
 }

@@ -30,6 +30,8 @@ pub struct Plan {
 #[derive(Debug, Serialize)]
 pub struct Counts {
     pub chats: usize,
+    /// The chats deleted, by id: the window never moves the open chat to one of them.
+    pub chat_ids: Vec<String>,
     pub projects: usize,
     pub leads: Vec<String>,
 }
@@ -38,6 +40,7 @@ impl Plan {
     pub fn counts(&self) -> Counts {
         Counts {
             chats: self.chats.len(),
+            chat_ids: self.chats.clone(),
             projects: self.projects.len(),
             leads: self.leads.clone(),
         }
