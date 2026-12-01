@@ -515,7 +515,11 @@ impl Actor {
                 let picture = Some(picture);
                 Ok(Said { text, picture })
             };
-            reply.answer(looked.await);
+            // A browser that never draws the page (seen on a Mac CI runner) must not hold the agent's
+            // call open for as long as its engine waits.
+            let looked = tokio::time::timeout(LOAD, looked).await;
+            let none = || Err("The browser gave no picture in 15 seconds.".to_string());
+            reply.answer(looked.unwrap_or_else(|_| none()));
         });
     }
 
