@@ -188,7 +188,9 @@ export const isBrowserStep = (tool: string) => tool in STEPS;
  */
 function actOf(answer = ''): [string, string | undefined] | undefined {
   const first =
-    answer.split('\n').find((line) => /^(Clicked|Hovered|Dragged|Typed|Chose|Pressed|Attached) /.test(line)) ?? '';
+    answer
+      .split('\n')
+      .find((line) => /^(Clicked|Hovered|Dragged|Typed|Chose|Pressed|Attached) /.test(line)) ?? '';
   const found =
     /^(Attached) (.+?) to [a-z]+(?: ".*")?\.$/.exec(first) ??
     /^(Clicked|Hovered) .*?"(.*)"\.$/.exec(first) ??
