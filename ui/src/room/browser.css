@@ -81,23 +81,6 @@ button.browser-step-page {
   margin-right: 6px;
   vertical-align: -2px;
 }
-/* Over the page's foot, so the page keeps its size. */
-.browser-line {
-  position: absolute;
-  bottom: 30px;
-  left: 50%;
-  z-index: 1;
-  max-width: calc(100% - 64px);
-  margin: 0;
-  padding: 5px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--popover);
-  color: var(--popover-foreground);
-  font-size: 12.5px;
-  translate: -50% 0;
-  pointer-events: none;
-}
 /* The page and its own dialog over it. */
 .browser-stage {
   position: relative;
@@ -179,4 +162,34 @@ button.browser-step-page {
   outline: 2px solid var(--attention);
   outline-offset: 3px;
   pointer-events: none;
+}
+/* Downloads: the button carries the Working ring at its corner while one is under way, as the top line's buttons do;
+   its list is a row a file: the file, its name, then when, the ring while under way, or Failed. */
+.browser-bar > .browser-downloads {
+  position: relative;
+}
+.browser-downloads > .mark {
+  --mark: 9px;
+  position: absolute;
+  top: 1px;
+  right: 1px;
+}
+:is(.browser-downloads, .browser-download-when) > .mark > svg {
+  width: 100%;
+  height: 100%;
+}
+.browser-downloads-list {
+  max-width: 320px;
+}
+.browser-download-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.browser-download-when {
+  margin-left: auto;
+  padding-left: 16px;
+  color: var(--muted-foreground);
+  font-size: 12px;
 }

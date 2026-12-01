@@ -1,12 +1,33 @@
-import { ArrowLeft, ArrowRight, ExternalLink, Globe, Lock, Plus, RotateCw, Square, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Download,
+  ExternalLink,
+  File as FileIcon,
+  Globe,
+  Lock,
+  Plus,
+  RotateCw,
+  Square,
+  X,
+} from 'lucide-react';
 import { useContext, useEffect, useRef, useState } from 'react';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { api, type Failure } from '../api';
 import { useCard } from '../components/Corner';
 import { Face, KnownFaces } from '../components/Face';
 import { IconButton } from '../components/IconButton';
+import { clock } from '../components/marks';
+import { StateMark } from '../components/StateMark';
 import { zoom } from '../zoom';
 import { PageQuestion } from './PageQuestion';
 import {
+  type BrowserDownload,
   type BrowserPage,
   onCursor,
   onFrame,
@@ -34,7 +55,7 @@ const CURSORS = new Set(
 
 /** The Browser tab: the address row, then the shown page live, used with the mouse and keys. */
 export function BrowserView({ open }: { open: boolean }) {
-  const { missing, pages, shown, line } = useBrowser();
+  const { missing, pages, shown, downloads } = useBrowser();
   const page = pages.find((p) => p.id === shown);
   const [typed, setTyped] = useState<string>();
   const screen = useRef<HTMLDivElement>(null);
@@ -113,6 +134,7 @@ export function BrowserView({ open }: { open: boolean }) {
         >
           <ExternalLink />
         </IconButton>
+        {downloads.length > 0 && <Downloads downloads={downloads} />}
         {page?.control && <Control control={page.control} />}
         <IconButton
           aria-label="New page"
@@ -124,16 +146,48 @@ export function BrowserView({ open }: { open: boolean }) {
           <Plus />
         </IconButton>
       </div>
-      {line && (
-        <p className="browser-line" role="status">
-          {line}
-        </p>
-      )}
       <div className="browser-stage">
         <Screen open={open} page={page?.id} sized={page?.size} stopped={!!page?.dialog} box={screen} />
         {page?.dialog && <PageQuestion key={page.id} page={page} dialog={page.dialog} back={screen} />}
       </div>
     </div>
+  );
+}
+
+/**
+ * This session's downloads (the owner's pick, 2026-12-01): the button, turning the Working ring while one is under way,
+ * opens a list, newest first; a row opens the Downloads folder, a failed one does nothing.
+ */
+function Downloads({ downloads }: { downloads: BrowserDownload[] }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <IconButton aria-label="Downloads" className="browser-downloads">
+          <Download />
+          {downloads.some((d) => d.state === 'going') && <StateMark state="working" size={9} spin />}
+        </IconButton>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="browser-downloads-list">
+        {downloads.map((d) => (
+          <DropdownMenuItem
+            key={d.id}
+            onSelect={(e) => (d.state === 'failed' ? e.preventDefault() : say({ type: 'downloads' }))}
+          >
+            <FileIcon aria-hidden="true" />
+            <span className="browser-download-name">{d.name}</span>
+            <span className="browser-download-when">
+              {d.state === 'going' ? (
+                <StateMark state="working" size={9} spin />
+              ) : d.state === 'failed' ? (
+                'Failed'
+              ) : (
+                clock(d.at)
+              )}
+            </span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

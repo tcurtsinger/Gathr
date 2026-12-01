@@ -6,6 +6,7 @@
 //! run in a task of their own that answers the call.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -267,6 +268,20 @@ impl Agents {
     /// The page's main frame fired its load event, for the load of `loader`.
     pub(super) fn loaded(&mut self, page: &str, loader: &str) {
         self.tell(page, || Seen::Loaded(loader.to_string()));
+    }
+
+    /// A download began from the page, to `path`.
+    pub(super) fn downloading(&mut self, page: &str, id: &str, path: &Path) {
+        self.tell(page, || {
+            Seen::Downloading(id.to_string(), path.to_path_buf())
+        });
+    }
+
+    /// A download from the page is done, at `path`.
+    pub(super) fn downloaded(&mut self, page: &str, id: &str, path: &Path) {
+        self.tell(page, || {
+            Seen::Downloaded(id.to_string(), path.to_path_buf())
+        });
     }
 
     /// `opener` opened `page`: an act watching it watches the new page from now on.
@@ -715,7 +730,8 @@ enum Act {
 /// What a click that opened a page's file chooser adds: an agent gives a file with its own tool.
 const FILE: &str = "The page asks for a file: give it with browser_attach.";
 
-/// Does the act, and follows it: its line, then the page's, a new page's if it opened one.
+/// Does the act, and follows it: its line, a line for each download it started, then the page's, a new page's if it
+/// opened one. A script is followed as a click is, so a download it starts is told.
 async fn acted(
     cdp: &Cdp,
     (id, session): (String, &str),
@@ -726,7 +742,12 @@ async fn acted(
     let (done, follow) = match act {
         Act::Script(script) => {
             let value = act::script(cdp, on, &script).await?;
-            return Ok(format!("{}\n{value}", info(cdp, &id).await?));
+            let (page, _, downloads) = watch.after(id).await;
+            let mut said = format!("{}\n{value}", info(cdp, &page).await?);
+            for line in downloads {
+                said = format!("{said}\n{line}");
+            }
+            return Ok(said);
         }
         Act::Click(spot, hand) => (
             act::click(cdp, on, &spot, &hand, (ring, &mut watch)).await?,
@@ -745,9 +766,9 @@ async fn acted(
             true,
         ),
     };
-    let (page, asking) = match (done.asking, follow) {
+    let (page, asking, downloads) = match (done.asking, follow) {
         (false, true) => watch.after(id).await,
-        _ => (id, done.asking),
+        _ => (id, done.asking, Vec::new()),
     };
     let mut said = done.said;
     if watch.chose() {
@@ -755,6 +776,9 @@ async fn acted(
     }
     if asking {
         said = format!("{said} {ASKING}");
+    }
+    for line in downloads {
+        said = format!("{said}\n{line}");
     }
     Ok(match info(cdp, &page).await {
         Ok(line) => format!("{said}\n{line}"),
@@ -772,7 +796,8 @@ async fn info(cdp: &Cdp, id: &str) -> Result<String, String> {
 }
 
 /// Makes the move, waits for the page to load, at most `LOAD`, and says where the page is then. A page
-/// asking whether to leave stays, as for the person's own move.
+/// asking whether to leave stays, as for the person's own move. An address that is a download loads nothing: the
+/// page stays, and the download is told.
 async fn went(
     cdp: &Cdp,
     (id, session, leaving): (&str, &str, bool),
@@ -781,11 +806,16 @@ async fn went(
 ) -> Result<String, String> {
     let on = Some(session);
     let mut failed = None;
+    let mut downloads = Vec::new();
     let moved = async {
         stay(cdp, session, leaving).await;
         match how {
             How::To(url) => {
                 let went = cdp.call("Page.navigate", json!({ "url": url }), on).await?;
+                if went["isDownload"] == true {
+                    downloads = watch.after(id.to_string()).await.2;
+                    return Ok(());
+                }
                 failed = went["errorText"]
                     .as_str()
                     .filter(|e| !e.is_empty())
@@ -811,9 +841,12 @@ async fn went(
     if let Ok(Err(why)) = tokio::time::timeout(LOAD, moved).await {
         return Err(why);
     }
-    let at = info(cdp, id).await?;
-    Ok(match failed {
-        Some(why) => format!("{at}\nIt didn't load: {why}"),
-        None => at,
-    })
+    let mut at = info(cdp, id).await?;
+    if let Some(why) = failed {
+        at = format!("{at}\nIt didn't load: {why}");
+    }
+    for line in downloads {
+        at = format!("{at}\n{line}");
+    }
+    Ok(at)
 }
