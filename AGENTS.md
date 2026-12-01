@@ -48,7 +48,7 @@ Gathr is an open-source desktop app for working with your own AI agents, from di
 
 - **The smallest code that gives the result.** Before writing: does it need to exist, is it already here, does the standard library, the platform or a dependency we have do it. No abstraction with one user, no config for a value that never changes, nothing "for later".
 - **One of each.** One button, one input, one menu, one dialog; one error type per crate, one HTTP client, one way to start a process. A second version of something that exists is a bug.
-- **Registry files stay as published:** `ui/src/registry` holds assistant-ui and shadcn files unchanged; Gathr's code wraps them from outside.
+- **Registry files stay as published:** `ui/src/registry` holds assistant-ui and shadcn files unchanged; Gathr's code wraps them from outside. The one exception is a change the owner picked, recorded with its reason in `ui/registry.json`.
 - **Small files, readable lines:** CI fails a source file over 1,000 lines or a line over 200 characters.
 - **Comments only where they earn it:** why, a constraint, a lesson. Never what the next line plainly does.
 - `rustfmt` and `clippy -D warnings` for Rust; Biome and `tsc` for the UI. No dead code.
