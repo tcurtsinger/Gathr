@@ -15,7 +15,10 @@ export function where(tool: WebTool): string {
 }
 
 /** A tool's state in a word or two, and its tone: muted, attention or danger. */
-export function stateOf(tool: WebTool): { words: string; tone?: 'attention' | 'danger' } {
+export function stateOf(tool: Pick<WebTool, 'enabled' | 'state' | 'signed_in' | 'kind'>): {
+  words: string;
+  tone?: 'attention' | 'danger';
+} {
   if (!tool.enabled) return { words: 'Disabled' };
   switch (tool.state) {
     case 'key_refused':

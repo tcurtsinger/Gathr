@@ -23,6 +23,8 @@ use crate::api::State;
 
 /// What an agent's call to a tool whose sign-in has ended is told.
 const SIGN_IN_AGAIN: &str = "This tool needs to be signed in again, in Gathr's Plugins.";
+/// What an agent's call to an action of an app switched off is told.
+const APP_OFF: &str = "This app is disabled";
 
 /// Where each tool is served, `{id}` its id.
 pub const PATH: &str = "/mcp/tools/{id}";
@@ -53,15 +55,42 @@ fn disconnect(id: &str) {
     }
 }
 
+/// The id of the tool the request's path names.
+fn tool_id(context: &RequestContext<RoleServer>) -> &str {
+    let parts = context.extensions.get::<Parts>();
+    let path = parts.map(|p| p.uri.path()).unwrap_or_default();
+    path.rsplit('/').next().unwrap_or_default()
+}
+
+/// Whether the action belongs to one of the apps switched off.
+fn off(action: &str, apps_off: &[String]) -> bool {
+    gathr::apps::app_of(action).is_some_and(|app| apps_off.iter().any(|a| a == app))
+}
+
 #[derive(Clone)]
 pub struct Relay(Arc<State>);
 
 impl Relay {
+    /// The apps switched off in the tool the request's path names: read at each request, so a switch
+    /// counts at once.
+    async fn apps_off(
+        &self,
+        context: &RequestContext<RoleServer>,
+    ) -> Result<Vec<String>, ErrorData> {
+        let id = tool_id(context).to_string();
+        let read = self
+            .0
+            .writer
+            .call(move |conn| web_tools::apps_off(conn, &id));
+        match read.await {
+            Some(Ok(off)) => Ok(off),
+            _ => Err(ErrorData::invalid_request("There's no such tool", None)),
+        }
+    }
+
     /// The tool the request's path names, connected.
     async fn remote(&self, context: &RequestContext<RoleServer>) -> Result<Arc<Remote>, ErrorData> {
-        let parts = context.extensions.get::<Parts>();
-        let path = parts.map(|p| p.uri.path()).unwrap_or_default();
-        let id = path.rsplit('/').next().unwrap_or_default().to_string();
+        let id = tool_id(context).to_string();
         let known = {
             let remotes = REMOTES.lock().unwrap_or_else(|e| e.into_inner());
             remotes.as_ref().and_then(|r| r.get(&id)).cloned()
@@ -117,9 +146,7 @@ fn kept<T>(
     done: Result<T, ErrorData>,
 ) -> Result<T, ErrorData> {
     if done.is_err() {
-        let parts = context.extensions.get::<Parts>();
-        let path = parts.map(|p| p.uri.path()).unwrap_or_default();
-        disconnect(path.rsplit('/').next().unwrap_or_default());
+        disconnect(tool_id(context));
     }
     done
 }
@@ -134,8 +161,11 @@ impl ServerHandler for Relay {
         request: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
+        let apps_off = self.apps_off(&context).await?;
         let remote = self.remote(&context).await?;
-        kept(&context, web_tools::list_page(&remote, request).await)
+        let mut page = kept(&context, web_tools::list_page(&remote, request).await)?;
+        page.tools.retain(|action| !off(&action.name, &apps_off));
+        Ok(page)
     }
 
     async fn call_tool(
@@ -143,15 +173,13 @@ impl ServerHandler for Relay {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        if off(&request.name, &self.apps_off(&context).await?) {
+            return Err(ErrorData::invalid_request(APP_OFF, None));
+        }
         let remote = self.remote(&context).await?;
         let parts = context.extensions.get::<Parts>();
-        let called = match parts
-            .map(|p| p.uri.path())
-            .unwrap_or_default()
-            .rsplit('/')
-            .next()
-        {
-            Some(gathr::computer::ID) => {
+        let called = match tool_id(&context) {
+            gathr::computer::ID => {
                 let caller = parts.and_then(|p| p.extensions.get::<crate::tools::Caller>());
                 crate::computer::call(&self.0, caller, &remote, request).await
             }

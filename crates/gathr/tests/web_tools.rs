@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 
 const KEY: &str = "made-up-key-for-Ledger-5521";
 
-/// A made-up tool, "Ledger", with one action.
+/// A made-up tool, "Ledger", with an action of its own and one of an app, "books", named as Pipedream names them.
 #[derive(Clone)]
 struct Ledger {
     tool_router: ToolRouter<Self>,
@@ -33,6 +33,11 @@ impl Ledger {
         Ok(CallToolResult::success(vec![ContentBlock::text(
             "Record 7: Mira, paid",
         )]))
+    }
+
+    #[tool(name = "books-add-entry", description = "Add an entry.")]
+    async fn add_entry(&self) -> Result<CallToolResult, ErrorData> {
+        Ok(CallToolResult::success(vec![ContentBlock::text("Added")]))
     }
 }
 
@@ -148,7 +153,10 @@ fn an_engine_lists_and_calls_a_tool_through_gathr_and_never_holds_its_key() {
     assert_eq!(shown["state"], "connected", "{shown}");
     assert_eq!(
         shown["actions"],
-        json!([{ "name": "find_record", "description": "Find a record by its number." }])
+        json!([
+            { "name": "books-add-entry", "description": "Add an entry." },
+            { "name": "find_record", "description": "Find a record by its number." }
+        ])
     );
 
     let account = service.add_account("Mira's");
@@ -181,6 +189,7 @@ fn an_engine_lists_and_calls_a_tool_through_gathr_and_never_holds_its_key() {
 
     let listed = relay(port, relayed, &token, "tools/list", json!({}));
     assert!(listed.contains("find_record"), "{}", listed);
+    assert!(listed.contains("books-add-entry"), "{}", listed);
     let called = relay(
         port,
         relayed,
@@ -196,6 +205,30 @@ fn an_engine_lists_and_calls_a_tool_through_gathr_and_never_holds_its_key() {
         seen.lock().unwrap().contains(&bearer),
         "the tool never got its key"
     );
+
+    // An app switched off is listed to no engine, and a call to its action is refused.
+    let tool_path = format!("/api/tools/{id}");
+    let off = service.send(
+        "PATCH",
+        &tool_path,
+        json!({ "app": "books", "enabled": false }),
+    );
+    assert_eq!(off.status, 200, "{}", off.body);
+    let listed = relay(port, relayed, &token, "tools/list", json!({}));
+    assert!(listed.contains("find_record"), "{}", listed);
+    assert!(!listed.contains("books-add-entry"), "{}", listed);
+    let call = json!({ "name": "books-add-entry", "arguments": {} });
+    let refused = relay(port, relayed, &token, "tools/call", call.clone());
+    assert!(refused.contains("This app is disabled"), "{}", refused);
+    assert!(!refused.contains("Added"), "{}", refused);
+    let on = service.send(
+        "PATCH",
+        &tool_path,
+        json!({ "app": "books", "enabled": true }),
+    );
+    assert_eq!(on.status, 200, "{}", on.body);
+    let called_on = relay(port, relayed, &token, "tools/call", call);
+    assert!(called_on.contains("Added"), "{}", called_on);
 
     let listed = service.call("GET", "/api/tools").body;
     let (ok, events) = gathr(&data.0, &["diag", "query", "SELECT * FROM event_log"]);

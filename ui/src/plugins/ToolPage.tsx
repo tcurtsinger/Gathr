@@ -61,9 +61,9 @@ export function ToolPage({
   const remove = useRef<HTMLButtonElement>(null);
   /** Change Client ID open, with the address the admin's app must have. */
   const [changing, setChanging] = useState<{ redirect: string; opener: HTMLElement | null } | null>(null);
-  // Signed in again: the list's `tools` change asks the page again.
+  // Signed in again: asked again, since a sign-in changes nothing in the tool's row.
   const signIn = useToolSignIn(
-    useCallback(() => {}, []),
+    useCallback(() => api.tool(tool.id).then(setAsked, onFailure), [tool.id, onFailure]),
     useCallback((redirect: string) => setChanging({ redirect, opener: null }), []),
   );
   // Asked again each time the list changes: a new key or a tool back up comes with one.

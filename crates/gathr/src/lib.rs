@@ -6,6 +6,7 @@ pub mod added_by;
 pub mod agents;
 pub mod app;
 pub mod approvals;
+pub mod apps;
 pub mod archive;
 pub mod assistant;
 pub mod awake;

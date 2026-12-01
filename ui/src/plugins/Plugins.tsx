@@ -1,5 +1,5 @@
-import { BookOpen, Plug, Plus, Search } from 'lucide-react';
-import { createContext, useCallback, useEffect, useRef, useState } from 'react';
+import { BookOpen, LayoutGrid, Plug, Plus, Search } from 'lucide-react';
+import { createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -9,7 +9,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { api, type Failure, type Skill, type WebTool } from '../api';
+import { type App, type Apps, api, type Failure, type Skill, type WebTool } from '../api';
 import { Confirm } from '../components/Confirm';
 import { useCard, useLoads } from '../components/Corner';
 import { IconButton } from '../components/IconButton';
@@ -18,6 +18,9 @@ import { listen } from '../live';
 import { Screen } from '../Screen';
 import { AddPcTool } from './AddPcTool';
 import { AddTool } from './AddTool';
+import { AppMark } from './AppMark';
+import { AppPage } from './AppPage';
+import { AppsView } from './AppsView';
 import { ChangeKey } from './ChangeKey';
 import { NewSkill } from './NewSkill';
 import { SkillMenu } from './SkillMenu';
@@ -39,12 +42,13 @@ type View =
   | { page: 'list' }
   | { page: 'skill'; name: string }
   | { page: 'tool'; id: string; next?: ToolNext }
+  | { page: 'app'; app: string }
   | { page: 'new' }
   | { page: 'add-tool' }
   | { page: 'add-pc' }
   | { page: 'change-pc'; id: string; name: string; text: string };
-/** The list's choice: both kinds, or one; the sidebar's Tools and Skills set it too. */
-type Kind = 'all' | 'tools' | 'skills';
+/** The list's choice: every kind, or one; the sidebar's Apps, Tools and Skills set it too. */
+type Kind = 'all' | 'apps' | 'tools' | 'skills';
 
 type Removing = { skill: Skill; opener: HTMLElement | null } | { tool: WebTool; opener: HTMLElement | null };
 
@@ -55,6 +59,7 @@ type Removing = { skill: Skill; opener: HTMLElement | null } | { tool: WebTool; 
 export function Plugins({ at }: { at?: PluginAt }) {
   const [skills, setSkills] = useState<Skill[] | null>(null);
   const [tools, setTools] = useState<WebTool[] | null>(null);
+  const [apps, setApps] = useState<Apps | null>(null);
   const [view, setView] = useState<View>({ page: 'list' });
   useEffect(() => {
     if (at)
@@ -73,20 +78,35 @@ export function Plugins({ at }: { at?: PluginAt }) {
   const loaded = useLoads(setFailure);
   const loadSkills = useCallback(() => loaded('skills', api.skills(), (s) => setSkills(s.skills)), [loaded]);
   const loadTools = useCallback(() => loaded('tools', api.tools(), setTools), [loaded]);
+  const loadApps = useCallback(() => loaded('apps', api.apps(), setApps), [loaded]);
   useEffect(() => {
     loadSkills();
     loadTools();
+    loadApps();
     return listen((event) => {
       if (event.type === 'skills' || event.type === 'lagged') loadSkills();
-      if (event.type === 'tools' || event.type === 'lagged') loadTools();
+      if (event.type === 'tools' || event.type === 'lagged') {
+        loadTools();
+        loadApps();
+      }
     });
-  }, [loadSkills, loadTools]);
+  }, [loadSkills, loadTools, loadApps]);
 
   const words = query.trim().toLowerCase();
   const found = (text: string) => !words || text.toLowerCase().includes(words);
+  // Pipedream shows only as its apps, never as a tool.
+  const listedTools = useMemo(() => tools?.filter((t) => t.kind !== 'apps'), [tools]);
   const shownSkills =
-    kind === 'tools' ? [] : (skills ?? []).filter((s) => found(`${s.name} ${s.description ?? ''}`));
-  const shownTools = kind === 'skills' ? [] : (tools ?? []).filter((t) => found(`${t.name} ${host(t.link)}`));
+    kind === 'tools' || kind === 'apps'
+      ? []
+      : (skills ?? []).filter((s) => found(`${s.name} ${s.description ?? ''}`));
+  const shownTools =
+    kind === 'skills' || kind === 'apps'
+      ? []
+      : (listedTools ?? []).filter((t) => found(`${t.name} ${host(t.link)}`));
+  const pipedream = apps?.pipedream.id;
+  const shownApps =
+    kind === 'tools' || kind === 'skills' ? [] : (apps?.apps ?? []).filter((a) => a.picked && found(a.name));
   const nothing = skills?.length === 0 && tools?.length === 0;
   const openSkill = (name: string) => {
     setFailure(null);
@@ -102,6 +122,12 @@ export function Plugins({ at }: { at?: PluginAt }) {
   };
   const enableSkill = (skill: Skill, on: boolean) => acted(api.enableSkill(skill.name, on));
   const enableTool = (tool: WebTool, on: boolean) => acted(api.changeTool(tool.id, { enabled: on }));
+  const switchApp = (app: App, on: boolean) =>
+    pipedream && acted(api.changeTool(pipedream, { app: app.app, enabled: on }));
+  const openApp = (app: string) => {
+    setFailure(null);
+    setView({ page: 'app', app });
+  };
   const changeKey = (tool: WebTool, opener: HTMLElement | null) => setChangingKey({ tool, opener });
   const added = (done: Promise<string>) => {
     setFailure(null);
@@ -155,6 +181,17 @@ export function Plugins({ at }: { at?: PluginAt }) {
       </li>
     );
   };
+  const appRow = (a: App) => (
+    <li key={`a-${a.app}`} className="screen-row" data-disabled={!a.enabled || undefined}>
+      <button type="button" className="screen-open" onClick={() => openApp(a.app)}>
+        <AppMark app={a} />
+        <span className="screen-words">
+          <strong>{a.name}</strong>
+          <span>Pipedream · {a.enabled ? 'Connected' : 'Disabled'}</span>
+        </span>
+      </button>
+    </li>
+  );
   const group = (title: string, rows: React.ReactNode[]) =>
     rows.length > 0 && (
       <section className="screen-group">
@@ -166,16 +203,19 @@ export function Plugins({ at }: { at?: PluginAt }) {
     );
   const pickedSkill = view.page === 'skill' ? view.name : null;
   const pickedTool = view.page === 'tool' ? view.id : null;
+  const pickedApp = view.page === 'app' ? view.app : null;
   // The page open, as listed: one gone (removed here, or a skill's folder by hand) goes back to the list.
   const skillPage = skills?.find((s) => s.name === pickedSkill);
-  const toolPage = tools?.find((t) => t.id === pickedTool);
+  const toolPage = listedTools?.find((t) => t.id === pickedTool);
+  const appPage = apps?.apps.find((a) => a.app === pickedApp);
   useEffect(() => {
     const goneSkill = pickedSkill && skills && !skills.some((s) => s.name === pickedSkill);
-    const goneTool = pickedTool && tools && !tools.some((t) => t.id === pickedTool);
-    if (goneSkill || goneTool) setView({ page: 'list' });
+    const goneTool = pickedTool && listedTools && !listedTools.some((t) => t.id === pickedTool);
+    const goneApp = pickedApp && apps && !apps.apps.some((a) => a.app === pickedApp);
+    if (goneSkill || goneTool || goneApp) setView({ page: 'list' });
     // A removed tool's Change draft goes.
     if (tools) dropDrafts('change-pc:', tools);
-  }, [pickedSkill, skills, pickedTool, tools]);
+  }, [pickedSkill, skills, pickedTool, listedTools, tools, pickedApp, apps]);
 
   const dot = (tone: 'attention' | 'danger', label: string) => (
     <i className="plugins-dot" data-tone={tone} role="img" aria-label={label} />
@@ -185,7 +225,7 @@ export function Plugins({ at }: { at?: PluginAt }) {
     const state = stateOf(t);
     return state.tone && dot(state.tone, state.words);
   };
-  const title = { all: 'Tools and skills', tools: 'Tools', skills: 'Skills' }[kind];
+  const title = { all: 'Plugins', apps: 'Apps', tools: 'Tools', skills: 'Skills' }[kind];
   const addMenu = (
     <AddMenu
       onTool={() => setView({ page: 'add-tool' })}
@@ -219,6 +259,15 @@ export function Plugins({ at }: { at?: PluginAt }) {
               <button
                 type="button"
                 className="navbutton"
+                aria-current={kind === 'apps' ? 'page' : undefined}
+                onClick={() => pick('apps')}
+              >
+                <LayoutGrid aria-hidden="true" />
+                Apps
+              </button>
+              <button
+                type="button"
+                className="navbutton"
                 aria-current={kind === 'tools' ? 'page' : undefined}
                 onClick={() => pick('tools')}
               >
@@ -240,6 +289,24 @@ export function Plugins({ at }: { at?: PluginAt }) {
               <div className="chatlist">
                 <section>
                   <h2>Installed</h2>
+                  {shownApps.map((a) => (
+                    <div
+                      key={`a-${a.app}`}
+                      className="chatrow"
+                      data-current={a.app === pickedApp || undefined}
+                      data-disabled={!a.enabled || undefined}
+                    >
+                      <button
+                        type="button"
+                        className="chat-link"
+                        aria-current={a.app === pickedApp ? 'page' : undefined}
+                        onClick={() => openApp(a.app)}
+                      >
+                        <LayoutGrid aria-hidden="true" className="plugins-nav-icon" />
+                        <span>{a.name}</span>
+                      </button>
+                    </div>
+                  ))}
                   {shownTools.map((t) => (
                     <div
                       key={`t-${t.id}`}
@@ -294,6 +361,16 @@ export function Plugins({ at }: { at?: PluginAt }) {
             onRemove={(skill, opener) => setRemoving({ skill, opener })}
           />
         )}
+        {appPage && pipedream && (
+          <AppPage
+            key={appPage.app}
+            app={appPage}
+            pipedream={pipedream}
+            onBack={() => setView({ page: 'list' })}
+            onFailure={setFailure}
+            onSwitch={switchApp}
+          />
+        )}
         {toolPage && (
           <ToolPage
             key={toolPage.id}
@@ -335,7 +412,7 @@ export function Plugins({ at }: { at?: PluginAt }) {
         )}
         {view.page === 'list' && (
           <>
-            {!nothing && (
+            {(!nothing || kind === 'apps') && (
               <>
                 <h1>{title}</h1>
                 <div className="screen-bar">
@@ -351,9 +428,9 @@ export function Plugins({ at }: { at?: PluginAt }) {
                     />
                   </label>
                   <fieldset className="plugins-kind" aria-label="Show">
-                    {(['all', 'tools', 'skills'] as const).map((k) => (
+                    {(['all', 'apps', 'tools', 'skills'] as const).map((k) => (
                       <button key={k} type="button" aria-pressed={kind === k} onClick={() => pick(k)}>
-                        {{ all: 'All', tools: 'Tools', skills: 'Skills' }[k]}
+                        {{ all: 'All', apps: 'Apps', tools: 'Tools', skills: 'Skills' }[k]}
                       </button>
                     ))}
                   </fieldset>
@@ -361,7 +438,9 @@ export function Plugins({ at }: { at?: PluginAt }) {
                 </div>
               </>
             )}
-            {nothing ? (
+            {kind === 'apps' ? (
+              <AppsView apps={apps} found={found} onOpen={openApp} onSwitch={switchApp} />
+            ) : nothing ? (
               // The same empty block as Designs' and Scheduled', at the same height, with the way to fill it.
               <div className="screen-empty">
                 <h2>Nothing installed</h2>
@@ -378,9 +457,11 @@ export function Plugins({ at }: { at?: PluginAt }) {
               </div>
             ) : (
               <>
+                {group('Apps', shownApps.filter((a) => a.enabled).map(appRow))}
                 {group('Tools', shownTools.filter((t) => t.enabled).map(toolRow))}
                 {group('Skills', shownSkills.filter((s) => s.enabled).map(skillRow))}
                 {group('Disabled', [
+                  ...shownApps.filter((a) => !a.enabled).map(appRow),
                   ...shownTools.filter((t) => !t.enabled).map(toolRow),
                   ...shownSkills.filter((s) => !s.enabled).map(skillRow),
                 ])}
