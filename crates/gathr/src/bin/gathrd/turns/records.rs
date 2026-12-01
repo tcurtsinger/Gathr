@@ -176,7 +176,7 @@ impl Task {
         let reference = gathr::ids::reference(&ids.trace);
         let update = json!({ "type": "turn", "turn": ids.turn, "status": status,
             "agent": ids.agent, "why": why, "end": gathr::ends::word(status, why), "ref": reference,
-            "answers": ids.answers });
+            "answers": ids.answers, "agent_deleted": why == Some(gathr::deleting::WHY) });
         self.publish_turn(ids, update).await;
         self.chat_state(ids).await;
     }

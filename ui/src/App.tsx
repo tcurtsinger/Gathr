@@ -219,11 +219,6 @@ export function App() {
 
   const current = useRef(fresh);
   current.current = fresh;
-  // Made, archived, restored or deleted here or elsewhere: both lists as the service has them.
-  const reloadLists = useCallback(
-    () => Promise.all([loadChats().then(setChats), api.archivedChats().then(setArchived)]),
-    [loadChats],
-  );
   // The open chat, deleted here or in another window, gives way to its neighbour in the sidebar, else New.
   const lists = useRef({ chats, archived, selected });
   lists.current = { chats, archived, selected };
@@ -240,6 +235,20 @@ export function App() {
     setSelected(next?.id ?? null);
     if (!next) setFresh({});
   }, []);
+  // Made, archived, restored or deleted here or elsewhere: both lists as the service has them. A reload during a
+  // delete of several may come back without the open chat before its own delete is told: it gives way then, while
+  // the lists still hold it to find its neighbour.
+  const reloadLists = useCallback(
+    () =>
+      Promise.all([loadChats(), api.archivedChats()]).then(([chats, archived]) => {
+        const { selected } = lists.current;
+        const kept = [...chats, ...archived].some((c) => c.id === selected);
+        if (selected && going.current.has(selected) && !kept) leave(selected);
+        setChats(chats);
+        setArchived(archived);
+      }),
+    [loadChats, leave],
+  );
   useEffect(() => {
     api.archivedChats().then(setArchived, quiet);
     return listen((event) => {
@@ -354,6 +363,10 @@ export function App() {
     for (const c of [...chats, ...archived])
       if (c.project === project) going.current[yes ? 'add' : 'delete'](c.id);
   };
+  // An agent's delete: the service names its chats, as it counts them for the confirm.
+  const chatsGo = useCallback((ids: string[], yes = true) => {
+    for (const id of ids) going.current[yes ? 'add' : 'delete'](id);
+  }, []);
   const askDelete = (project: Project, opener: HTMLElement | null) => {
     goes(project.id);
     setDeleting({ project, opener });
@@ -451,7 +464,7 @@ export function App() {
           onUpdate: appUpdate.update,
         }}
       />
-      {opened === 'agents' && <Agents at={agentsAt} onAssistant={loadYou} />}
+      {opened === 'agents' && <Agents at={agentsAt} onAssistant={loadYou} onGoes={chatsGo} />}
       {opened === 'plugins' && <Plugins at={pluginAt} />}
       {opened === 'memory' && <Memory at={remembered} onAt={setRemembered} />}
       {opened === 'scheduled' && (

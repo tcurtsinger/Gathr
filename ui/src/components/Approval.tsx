@@ -92,9 +92,7 @@ export function AskApproval({
         icon={Icon && <Icon className="size-4" />}
         command={change ? undefined : command}
         data-approval={a.request}
-        description={
-          tool === 'wait check' ? 'Runs in sh (Git Bash on Windows), outside the sandbox.' : gathrsWhy(a.why)
-        }
+        description={gathrsWhy(a.why)}
         style={{ overflowWrap: 'anywhere' }}
         subtitle={agent}
         allowOnceLabel="Allow"
@@ -237,10 +235,6 @@ export function asked(a: Approval): { tool: string; command?: string } {
     const typed = input?.stop ? 'Ctrl+C' : input?.text;
     return { tool: a.tool, command: typeof typed === 'string' ? typed : undefined };
   }
-  // Claude's hook asks for a wait check under the tool's name, with the command as `check`.
-  const claudeCheck = a.tool === 'mcp__gathr__wait' ? input?.check : undefined;
-  const tool = typeof claudeCheck === 'string' ? 'wait check' : a.tool;
-  const file = input?.file_path ?? input?.notebook_path ?? input?.path;
-  const command = tool === a.tool ? (input?.command ?? file) : claudeCheck;
-  return { tool, command: typeof command === 'string' ? command : undefined };
+  const command = input?.command ?? input?.file_path ?? input?.notebook_path ?? input?.path;
+  return { tool: a.tool, command: typeof command === 'string' ? command : undefined };
 }

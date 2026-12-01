@@ -121,7 +121,7 @@ impl Task {
             .await;
         let found = match read {
             Some(Ok(Some(found))) => found,
-            Some(Ok(None)) => return Err("its agent was deleted".into()),
+            Some(Ok(None)) => return Err(gathr::deleting::WHY.into()),
             Some(Err(e)) => return Err(format!("the agent's folder wasn't read: {e}")),
             None => return Err("the agent's folder wasn't read: the database didn't answer".into()),
         };

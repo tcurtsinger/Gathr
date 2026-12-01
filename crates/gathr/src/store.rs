@@ -191,6 +191,8 @@ pub fn history(conn: &Connection, chat: &str) -> Result<Value, Error> {
                 "id": r.get::<_, String>(0)?,
                 // Who or what stopped it (0051): the person, a restart, or Gathr for a reason of its own.
                 "end": crate::ends::word(&status, why.as_deref()),
+                // Ended by its agent's delete: the window says so quietly, not as a failure.
+                "agent_deleted": why.as_deref() == Some(crate::deleting::WHY),
                 "status": status,
                 "why": why,
                 "ref": r.get::<_, String>(3)?,

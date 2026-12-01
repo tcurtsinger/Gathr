@@ -41,9 +41,13 @@ fn item(s: &State) -> Result<Item, String> {
 
 async fn read(Extract(s): Extract<Arc<State>>, Extension(t): Extension<Trace>) -> Answer {
     let state = s.clone();
-    let on = tokio::task::spawn_blocking(move || login::is_on(&item(&state)?))
-        .await
-        .unwrap_or_else(|e| Err(e.to_string()));
+    let on = tokio::task::spawn_blocking(move || match item(&state) {
+        Ok(item) => login::is_on(&item).map(Some),
+        // No window to start, as beside a dev build: the setting isn't there, so Settings shows no row.
+        Err(_) => Ok(None),
+    })
+    .await
+    .unwrap_or_else(|e| Err(e.to_string()));
     match on {
         Ok(on) => Ok(Json(json!({ "on": on }))),
         Err(why) => Err(fail(
