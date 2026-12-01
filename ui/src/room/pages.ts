@@ -12,6 +12,8 @@ export interface BrowserPage {
   dialog: PageDialog | null;
   /** The agent that has control of it, until its turn in that chat ends. */
   control: { agent: string; chat: string } | null;
+  /** The size an agent set it to, in CSS pixels, while an agent has control of it; else it is the tab's size. */
+  size: { width: number; height: number } | null;
 }
 
 export interface PageDialog {

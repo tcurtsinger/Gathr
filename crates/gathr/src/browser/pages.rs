@@ -1,5 +1,5 @@
 //! The browser's pages as the windows see them: its tabs, the one shown, its live picture at the
-//! tab's size, its pointer and its own dialogs, and the person's mouse, keys and answers. Nothing of a
+//! tab's size or an agent's, its pointer and its own dialogs, and the person's mouse, keys and answers. Nothing of a
 //! page (its address, title, words or a dialog's) is recorded or stored: it goes only to the windows.
 
 use std::path::PathBuf;
@@ -16,6 +16,7 @@ use crate::writer::Writer;
 
 pub(super) mod agents;
 pub(super) mod debug;
+pub(super) mod size;
 
 /// The shortest time between two frames of the live picture: at most about 60 a second.
 const FRAME: Duration = Duration::from_millis(16);
@@ -743,33 +744,19 @@ impl Actor {
         told.unwrap_or(UNSEEN)
     }
 
-    /// Lays the shown page out at the tab's size, and sends its picture while a window shows it.
+    /// Lays the shown page out at the tab's size, or the one an agent set, and sends its picture while a window
+    /// shows it.
     pub(super) fn fit(&mut self) {
-        let size = self.size();
-        let cdp = self.cdp();
-        let shown = self.shown.clone();
-        let page = self
-            .pages
-            .iter_mut()
-            .find(|p| Some(&p.id) == shown.as_ref());
         // Only at a size a window told: with no window left, the page keeps the size it has.
         let told = self.watchers.values().any(|w| w.size.is_some());
-        if let (true, Some(cdp), Some(page)) = (told, &cdp, page)
-            && page.size != size
-        {
-            page.size = size;
-            cdp.send(
-                "Emulation.setDeviceMetricsOverride",
-                metrics(size),
-                Some(&page.session),
-            );
-            self.resizes += 1;
-            let (said, n) = (self.said.clone(), self.resizes);
-            tokio::spawn(async move {
-                tokio::time::sleep(SETTLED).await;
-                let _ = said.send(Cmd::Settled(n));
-            });
+        if let Some(shown) = self.shown.clone() {
+            match self.set_size(&shown) {
+                Some(set) => self.lay_out(&shown, set),
+                None if told => self.lay_out(&shown, self.size()),
+                None => {}
+            }
         }
+        let cdp = self.cdp();
         let seen = self.watchers.values().any(|w| w.visible);
         let want = match (seen, self.shown_page()) {
             (true, Some(page)) => Some(page.session.clone()),
@@ -789,6 +776,28 @@ impl Actor {
         self.publish();
     }
 
+    /// Lays the page out at `size`; its picture is asked for again once that settles.
+    pub(super) fn lay_out(&mut self, id: &str, size: Size) {
+        let Some(cdp) = self.cdp() else {
+            return;
+        };
+        let Some(page) = self.pages.iter_mut().find(|p| p.id == id) else {
+            return;
+        };
+        if page.size == size {
+            return;
+        }
+        page.size = size;
+        let on = Some(page.session.as_str());
+        cdp.send("Emulation.setDeviceMetricsOverride", metrics(size), on);
+        self.resizes += 1;
+        let (said, n) = (self.said.clone(), self.resizes);
+        tokio::spawn(async move {
+            tokio::time::sleep(SETTLED).await;
+            let _ = said.send(Cmd::Settled(n));
+        });
+    }
+
     /// The tabs' state, to every window and kept for the next to connect.
     pub(super) fn publish(&self) {
         let pages: Vec<Value> = self
@@ -799,6 +808,7 @@ impl Actor {
                     "id": p.id, "title": p.title, "url": p.url, "loading": p.loading,
                     "back": p.back, "forward": p.forward, "dialog": p.dialog,
                     "control": self.agents.of(&p.id),
+                    "size": self.set_size(&p.id).map(|s| json!({ "width": s.width, "height": s.height })),
                 })
             })
             .collect();
