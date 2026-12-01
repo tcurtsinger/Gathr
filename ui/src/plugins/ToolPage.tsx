@@ -1,10 +1,11 @@
 import { ChevronLeft, Plug } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { api, type Failure, type PcRuns, type ToolAction, type WebTool } from '../api';
+import { type App, api, type Failure, type PcRuns, type ToolAction, type WebTool } from '../api';
 import { AddedBy } from '../components/AddedBy';
 import { danger } from '../components/Confirm';
 import { Switch } from '../components/Switch';
+import { AppMark } from './AppMark';
 import { ChangeClientId, given } from './ClientId';
 import type { ToolNext } from './Plugins';
 import { Runs } from './Runs';
@@ -14,6 +15,8 @@ import { stateOf } from './tool';
 interface Props {
   /** As the list has it now. */
   tool: WebTool;
+  /** The direct app it is, whose mark its tile shows. */
+  app?: Pick<App, 'name' | 'logo'>;
   /** Where the page goes on to once it's asked of the tool: a chat's line for it opened it so. */
   next?: ToolNext;
   onBack: () => void;
@@ -45,6 +48,7 @@ function asJson(name: string, runs: PcRuns): string {
  */
 export function ToolPage({
   tool,
+  app,
   next,
   onBack,
   onFailure,
@@ -100,9 +104,13 @@ export function ToolPage({
         Plugins
       </button>
       <header className="screen-head">
-        <span className="plugin-tile" aria-hidden="true">
-          <Plug />
-        </span>
+        {app ? (
+          <AppMark app={app} />
+        ) : (
+          <span className="plugin-tile" aria-hidden="true">
+            <Plug />
+          </span>
+        )}
         <div className="screen-title">
           <h1>{tool.name}</h1>
           <p className="tool-line">

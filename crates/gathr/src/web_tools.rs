@@ -50,8 +50,8 @@ pub struct Tool {
     /// secret. Never its Client secret.
     pub client_id: Option<String>,
     pub added_ts: i64,
-    /// `web`, `pc` for a program Gathr runs on this PC (`pc_tools`), whose link is empty, or `apps` for
-    /// Pipedream (`apps`).
+    /// `web`, `pc` for a program Gathr runs on this PC (`pc_tools`), whose link is empty, `apps` for
+    /// Pipedream (`apps`), or `app` for one of the apps connected straight (`apps::DIRECT`).
     pub kind: &'static str,
     /// The AI app outside Gathr that added it, if one did.
     pub added_by: Option<String>,
@@ -82,10 +82,11 @@ const COLUMNS: &str = "id, name, link, enabled, key IS NOT NULL, sign_in IS NOT 
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Tool> {
     let link: String = r.get(2)?;
-    let kind = match (r.get(8)?, crate::apps::is_pipedream(&link)) {
-        (true, _) => "pc",
-        (false, true) => "apps",
-        (false, false) => "web",
+    let kind = match r.get(8)? {
+        true => "pc",
+        false if crate::apps::is_pipedream(&link) => "apps",
+        false if crate::apps::is_direct(&link) => "app",
+        false => "web",
     };
     Ok(Tool {
         id: r.get(0)?,

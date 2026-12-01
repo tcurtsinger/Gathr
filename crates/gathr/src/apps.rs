@@ -1,6 +1,7 @@
 //! Apps through Pipedream: one web tool whose actions are named `<app>-<action>`. An app's name uses
 //! underscores and never a hyphen, so the text before an action's first hyphen is its app, and the apps a
-//! person picked on Pipedream's page are the apps found in the tool's list of actions.
+//! person picked on Pipedream's page are the apps found in the tool's list of actions. A few apps are
+//! instead connected straight (`DIRECT`), each an ordinary web tool at the vendor's own link.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -11,9 +12,49 @@ use crate::fetch;
 /// The Pipedream tool's link.
 pub const PIPEDREAM: &str = "https://mcp.pipedream.net/v2";
 
+/// Whether `link` is the link `known`, a trailing slash aside.
+pub fn same_link(link: &str, known: &str) -> bool {
+    link.trim().trim_end_matches('/') == known
+}
+
 /// Whether a tool at `link` is Pipedream.
 pub fn is_pipedream(link: &str) -> bool {
-    link.trim().trim_end_matches('/') == PIPEDREAM
+    same_link(link, PIPEDREAM)
+}
+
+/// Apps Gathr connects to straight, at the vendor's own tool server, with no Pipedream: each app's
+/// name, its name in the window, its link and its logo, Pipedream's, shown only while Pipedream is
+/// connected.
+pub const DIRECT: [(&str, &str, &str, &str); 4] = [
+    (
+        "dropbox",
+        "Dropbox",
+        "https://mcp.dropbox.com/mcp",
+        "https://assets.pipedream.net/s.v0/app_XGehk1/logo/orig",
+    ),
+    (
+        "jira",
+        "Jira",
+        "https://mcp.atlassian.com/v1/mcp",
+        "https://assets.pipedream.net/s.v0/app_mArhw1/logo/orig",
+    ),
+    (
+        "linear",
+        "Linear",
+        "https://mcp.linear.app/mcp",
+        "https://assets.pipedream.net/s.v0/app_X7Lh0L/logo/orig",
+    ),
+    (
+        "notion",
+        "Notion",
+        "https://mcp.notion.com/mcp",
+        "https://assets.pipedream.net/s.v0/app_X7Lhxr/logo/orig",
+    ),
+];
+
+/// Whether a tool at `link` is one of the direct apps.
+pub fn is_direct(link: &str) -> bool {
+    DIRECT.iter().any(|(_, _, known, _)| same_link(link, known))
 }
 
 /// Gathr's list of apps, in the order cards show them: each app's name at Pipedream, its name in the

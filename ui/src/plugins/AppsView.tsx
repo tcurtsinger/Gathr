@@ -7,7 +7,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { type App, type Apps, api } from '../api';
+import { type App, type Apps, api, type DirectApp } from '../api';
 import { Confirm } from '../components/Confirm';
 import { IconButton } from '../components/IconButton';
 import { Switch } from '../components/Switch';
@@ -26,19 +26,22 @@ interface Props {
   found: (text: string) => boolean;
   onOpen: (app: string) => void;
   onSwitch: (app: App, on: boolean) => void;
+  /** A direct app's tool: its page, and its switch. */
+  onOpenTool: (id: string) => void;
+  onSwitchTool: (id: string, on: boolean) => void;
 }
 
 /**
- * The Apps view: while Pipedream is signed in, a card per app in Enabled, Disabled and More; then the Pipedream row, with
- * Sign in, or Sign in again and Sign out in its menu. Enable on a card signs in again, for the person to pick the app on
- * Pipedream's page.
+ * The Apps view: a card per app in Enabled, Disabled and More (the direct apps' under Direct while Pipedream isn't
+ * connected); then the Pipedream row, with Sign in, or Sign in again and Sign out in its menu. Enable on a Pipedream
+ * card signs in again, for the person to pick the app on Pipedream's page; on a direct card it signs in at the app.
  */
-export function AppsView({ apps, found, onOpen, onSwitch }: Props) {
+export function AppsView({ apps, found, onOpen, onSwitch, onOpenTool, onSwitchTool }: Props) {
   const signIn = useToolSignIn(
     useCallback(() => {}, []),
     useCallback(() => {}, []),
   );
-  /** The app whose Enable is waiting for the browser; none for the row's own sign-in. */
+  /** The Pipedream app, or the direct app's link, whose card's sign-in waits for the browser; none for the row's. */
   const [enabling, setEnabling] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState<HTMLElement | null | false>(false);
   const more = useRef<HTMLButtonElement>(null);
@@ -52,59 +55,111 @@ export function AppsView({ apps, found, onOpen, onSwitch }: Props) {
     signIn.start(id ? { tool: id, app: app?.app } : { link: PIPEDREAM, name: 'Pipedream' });
   };
   const on = apps.apps.filter((a) => a.enabled).length;
+  const direct = apps.direct.filter((d) => found(d.name));
+  /** A direct app's sign-in: a first one, or again for its tool. */
+  const startDirect = (d: DirectApp) => {
+    setEnabling(d.link);
+    signIn.start(d.tool ? { tool: d.tool } : { link: d.link, name: d.name });
+  };
 
-  const card = (a: App) => {
-    const busy = waiting && enabling === a.app;
-    return (
-      <li key={a.app} className="app-card">
-        <div className="app-card-head">
-          <AppMark app={a} />
-          <span className="screen-words">
-            {a.picked ? (
-              <button
-                type="button"
-                className="app-card-name"
-                id={`app-${a.app}`}
-                onClick={() => onOpen(a.app)}
-              >
-                {a.name}
-              </button>
-            ) : (
-              <strong id={`app-${a.app}`}>{a.name}</strong>
-            )}
-            {busy ? (
-              <span className="busy" role="status">
-                <LoaderCircle aria-hidden="true" className="tool-spinner" />
-                Add {a.name} in your browser
-              </span>
-            ) : (
-              <span>Pipedream</span>
-            )}
-          </span>
-        </div>
-        <div className="app-card-foot">
-          {busy ? (
-            <Button type="button" size="sm" variant="outline" onClick={signIn.cancel}>
-              Cancel
-            </Button>
-          ) : a.picked ? (
-            <Switch on={a.enabled} labelledBy={`app-${a.app}`} onChange={(next) => onSwitch(a, next)} />
+  /** One card: the app's mark and name (a button to its page when it has one), its line, and its foot. */
+  const card = (
+    key: string,
+    mark: Pick<App, 'name' | 'logo'>,
+    open: (() => void) | null,
+    line: React.ReactNode,
+    foot: React.ReactNode,
+  ) => (
+    <li key={key} className="app-card">
+      <div className="app-card-head">
+        <AppMark app={mark} />
+        <span className="screen-words">
+          {open ? (
+            <button type="button" className="app-card-name" id={key} onClick={open}>
+              {mark.name}
+            </button>
           ) : (
-            <Button type="button" size="sm" variant="outline" disabled={!!waiting} onClick={() => start(a)}>
-              Enable
-            </Button>
+            <strong id={key}>{mark.name}</strong>
           )}
-        </div>
-      </li>
+          {line}
+        </span>
+      </div>
+      <div className="app-card-foot">{foot}</div>
+    </li>
+  );
+  const busyLine = (words: string) => (
+    <span className="busy" role="status">
+      <LoaderCircle aria-hidden="true" className="tool-spinner" />
+      {words}
+    </span>
+  );
+  const cancel = (
+    <Button type="button" size="sm" variant="outline" onClick={signIn.cancel}>
+      Cancel
+    </Button>
+  );
+  const pipedreamCard = (a: App) => {
+    const busy = waiting && enabling === a.app;
+    return card(
+      `app-${a.app}`,
+      a,
+      a.picked ? () => onOpen(a.app) : null,
+      busy ? busyLine(`Add ${a.name} in your browser`) : <span>Pipedream</span>,
+      busy ? (
+        cancel
+      ) : a.picked ? (
+        <Switch on={a.enabled} labelledBy={`app-${a.app}`} onChange={(next) => onSwitch(a, next)} />
+      ) : (
+        <Button type="button" size="sm" variant="outline" disabled={!!waiting} onClick={() => start(a)}>
+          Enable
+        </Button>
+      ),
     );
   };
-  const group = (title: string, shown: App[]) =>
+  const directCard = (d: DirectApp) => {
+    const busy = waiting && enabling === d.link;
+    const { tool } = d;
+    const again = d.state === 'sign_in';
+    return card(
+      `direct-${d.app}`,
+      d,
+      tool ? () => onOpenTool(tool) : null,
+      busy ? (
+        busyLine('Finish in your browser')
+      ) : d.state === 'not_reachable' ? (
+        <span data-tone="danger">Not reachable</span>
+      ) : (
+        <span>Direct</span>
+      ),
+      busy ? (
+        cancel
+      ) : !tool || again ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          data-tone={again ? 'attention' : undefined}
+          disabled={!!waiting}
+          onClick={() => startDirect(d)}
+        >
+          {again ? 'Sign in again' : 'Enable'}
+        </Button>
+      ) : (
+        <Switch
+          on={!!d.enabled}
+          labelledBy={`direct-${d.app}`}
+          onChange={(next) => onSwitchTool(tool, next)}
+        />
+      ),
+    );
+  };
+  const group = (title: string, shown: React.ReactNode[]) =>
     shown.length > 0 && (
       <section className="screen-group">
         <h2>
           {title} <span className="nav-count">{shown.length}</span>
         </h2>
-        <ul className="app-grid">{shown.map(card)}</ul>
+        <ul className="app-grid">{shown}</ul>
       </section>
     );
 
@@ -112,18 +167,19 @@ export function AppsView({ apps, found, onOpen, onSwitch }: Props) {
   const rowWaiting = waiting && !enabling;
   return (
     <>
-      {group(
-        'Enabled',
-        cards.filter((a) => a.enabled),
-      )}
-      {group(
-        'Disabled',
-        cards.filter((a) => a.picked && !a.enabled),
-      )}
-      {group(
-        'More',
-        cards.filter((a) => a.listed && !a.picked),
-      )}
+      {group('Enabled', [
+        ...cards.filter((a) => a.enabled).map(pipedreamCard),
+        ...direct.filter((d) => d.tool && d.enabled).map(directCard),
+      ])}
+      {group('Disabled', [
+        ...cards.filter((a) => a.picked && !a.enabled).map(pipedreamCard),
+        ...direct.filter((d) => d.tool && !d.enabled).map(directCard),
+      ])}
+      {/* Pipedream's More is empty while it isn't connected: the direct apps then stand on their own. */}
+      {group(state === 'connected' ? 'More' : 'Direct', [
+        ...cards.filter((a) => a.listed && !a.picked).map(pipedreamCard),
+        ...direct.filter((d) => !d.tool).map(directCard),
+      ])}
       <ul className="app-pipedream">
         <li className="screen-row">
           <div className="screen-open">
