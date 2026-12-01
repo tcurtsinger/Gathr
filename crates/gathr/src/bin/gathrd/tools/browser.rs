@@ -1,15 +1,16 @@
 //! The person's browser for agents (`gathr::browser`): `browser_pages` lists its pages and closes one,
-//! `browser_open` goes to an address or back, forward or reload, and `browser_read` gives a page as lines
-//! with a ref on each control. Open asks as the agent's Approvals say (`ASKED_TOOLS`); the others never
-//! ask. Nothing of a page goes into the call's event: only its answer's length, as for every tool. The
-//! answer's first lines (the page's id, address and title, and a read's first words) are kept with the
-//! step in the chat, as every tool's are: the step's row reads the page from them.
+//! `browser_open` goes to an address or back, forward or reload, `browser_read` gives a page as lines
+//! with a ref on each control, and `browser_click`, `browser_type` and `browser_script` act in a page.
+//! Open and the acts ask as the agent's Approvals say (`ASKED_TOOLS`); the others never ask. Nothing of a
+//! page goes into the call's event: only its answer's length, as for every tool, and no failure's words.
+//! The answer's first lines (the page's id, address and title, and a read's first words) are kept with
+//! the step in the chat, as every tool's are: the step's row reads the page from them.
 
 use std::collections::HashMap;
 use std::time::Instant;
 
 use axum::http::request::Parts;
-use gathr::browser::{Ask, By, Go};
+use gathr::browser::{Ask, By, Go, Place};
 use rmcp::handler::server::tool::Extension;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::CallToolResult;
@@ -52,6 +53,56 @@ pub struct Read {
     find: Option<String>,
     /// True: the page's words only, without controls' refs.
     text: Option<bool>,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+pub struct Click {
+    /// The page, by its id: the page you used last unless set.
+    page: Option<String>,
+    /// The control's ref from the page's last browser_read, as e12.
+    #[serde(rename = "ref")]
+    control: Option<String>,
+    /// Or a place in the page: its x, in CSS pixels from the left of the view.
+    x: Option<f64>,
+    /// And its y, from the top of the view.
+    y: Option<f64>,
+    /// True: a double click.
+    double: Option<bool>,
+    /// True: with the right button.
+    right: Option<bool>,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+pub struct Type {
+    /// The page, by its id: the page you used last unless set.
+    page: Option<String>,
+    /// The field's ref from the page's last browser_read, as e13.
+    #[serde(rename = "ref")]
+    field: Option<String>,
+    /// What to type; for a choice, the choice's words.
+    text: Option<String>,
+    /// True: add to what the field holds, instead of replacing it.
+    add: Option<bool>,
+    /// Keys to press after the text, or alone: Enter, Tab, Escape, Backspace, Delete, ArrowUp, ArrowDown,
+    /// ArrowLeft, ArrowRight, PageUp, PageDown, Home, End, each may have Ctrl+, Shift+ or Alt+ before it.
+    /// Several split by spaces.
+    keys: Option<String>,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+pub struct Script {
+    /// The page, by its id: the page you used last unless set.
+    page: Option<String>,
+    /// JavaScript: an expression, or statements whose last value is the answer. A promise is awaited.
+    script: String,
+}
+
+/// What every tool that acts in a page says, from the owner's earlier app.
+macro_rules! careful {
+    () => {
+        " Never pay, buy, or enter card, bank or ID numbers. Never type a password or a code: ask the person \
+         to do it in the Browser tab."
+    };
 }
 
 #[tool_router(router = browser_router, vis = "pub(super)")]
@@ -132,6 +183,89 @@ impl Tools {
         };
         let said = self.call(&caller, read).await;
         Ok(self.respond(&caller, "browser_read", started, said).await)
+    }
+
+    #[tool(
+        description = concat!(
+            "Click a control in a page of the person's browser by its ref from browser_read, or a place in the \
+             page by x and y. Nothing is clicked when something else is on top of it. Answers what was clicked \
+             and where the page is then.",
+            careful!()
+        )
+    )]
+    async fn browser_click(
+        &self,
+        Parameters(ask): Parameters<Click>,
+        Extension(parts): Extension<Parts>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let caller = caller_of(&parts)?;
+        let started = Instant::now();
+        let on = match (ask.control, ask.x, ask.y) {
+            (Some(control), ..) => Ok(Place::Ref(control)),
+            (None, Some(x), Some(y)) => Ok(Place::At(x, y)),
+            _ => Err("Give a ref, or x and y.".to_string()),
+        };
+        let said = match on {
+            Ok(on) => {
+                let click = Ask::Click {
+                    page: ask.page,
+                    on,
+                    double: ask.double == Some(true),
+                    right: ask.right == Some(true),
+                };
+                self.call(&caller, click).await
+            }
+            Err(why) => Err(why),
+        };
+        Ok(self.respond(&caller, "browser_click", started, said).await)
+    }
+
+    #[tool(
+        description = concat!(
+            "Type in a field of a page of the person's browser, by its ref from browser_read: it replaces what \
+             the field holds unless add. In a choice, text is the choice to pick. Keys are pressed after, or \
+             alone.",
+            careful!()
+        )
+    )]
+    async fn browser_type(
+        &self,
+        Parameters(ask): Parameters<Type>,
+        Extension(parts): Extension<Parts>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let caller = caller_of(&parts)?;
+        let started = Instant::now();
+        let typed = Ask::Type {
+            page: ask.page,
+            field: ask.field.filter(|f| !f.trim().is_empty()),
+            text: ask.text,
+            add: ask.add == Some(true),
+            keys: ask.keys,
+        };
+        let said = self.call(&caller, typed).await;
+        Ok(self.respond(&caller, "browser_type", started, said).await)
+    }
+
+    #[tool(
+        description = concat!(
+            "Run JavaScript in a page of the person's browser and answer its value as JSON: an expression, or \
+             statements whose last value is the answer. A promise is awaited, at most 15 seconds.",
+            careful!()
+        )
+    )]
+    async fn browser_script(
+        &self,
+        Parameters(ask): Parameters<Script>,
+        Extension(parts): Extension<Parts>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let caller = caller_of(&parts)?;
+        let started = Instant::now();
+        let script = Ask::Script {
+            page: ask.page,
+            script: ask.script,
+        };
+        let said = self.call(&caller, script).await;
+        Ok(self.respond(&caller, "browser_script", started, said).await)
     }
 }
 

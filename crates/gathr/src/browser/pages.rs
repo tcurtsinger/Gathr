@@ -633,6 +633,7 @@ impl Actor {
                 page.dialog = Some(json!({
                     "kind": kind, "message": message, "value": params["defaultPrompt"],
                 }));
+                self.agents.asking(&page.id);
                 self.publish();
             }
             "Page.javascriptDialogClosed" => {
@@ -679,6 +680,9 @@ impl Actor {
             self.point(ARROW);
         }
         self.pages.push(page);
+        if let Some(opener) = info["openerId"].as_str() {
+            self.agents.opened(opener, &id);
+        }
         // Sent at once, in this order and before the picture starts, never waiting on one: a page opened
         // by another one answers nothing until it runs.
         let on = Some(session.as_str());

@@ -138,7 +138,12 @@ impl Tools {
                 CallToolResult::success(vec![ContentBlock::text(text)])
             }
             Err(why) => {
-                let event = event.error(tool).attr("why", why.clone());
+                let mut event = event.error(tool);
+                // A browser tool's failure can carry the page's words (what covers a control, a
+                // script's error): nothing of a page is recorded.
+                if !tool.starts_with("browser_") {
+                    event = event.attr("why", why.clone());
+                }
                 self.chats.writer.record_now(event).await;
                 let reference = gathr::ids::reference(&trace);
                 let said = format!("{tool} failed: {why} (ref {reference})");

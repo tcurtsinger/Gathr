@@ -36,6 +36,7 @@ let state = NONE;
 const heard = new Set<() => void>();
 const drawn = new Set<(frame: Blob) => void>();
 const pointed = new Set<(cursor: string) => void>();
+const ringed = new Set<(ring: Ring) => void>();
 const emptied = new Set<() => void>();
 let socket: WebSocket | null = null;
 let retryMs = 250;
@@ -60,6 +61,7 @@ function connect() {
     const said = JSON.parse(m.data);
     if (said.type === 'selection') selection = said.text;
     if (said.type === 'cursor') for (const point of pointed) point(said.value);
+    if (said.type === 'ring') for (const ring of ringed) ring(said);
     if (said.type !== 'state') return;
     const closed = state.pages.length > 0 && said.pages.length === 0;
     state = said;
@@ -111,6 +113,20 @@ export function onCursor(point: (cursor: string) => void) {
   pointed.add(point);
   return () => {
     pointed.delete(point);
+  };
+}
+
+/** The control an agent acts on in a page, by its box in the page's CSS pixels: ringed for a moment. */
+export interface Ring {
+  page: string;
+  box: { x: number; y: number; width: number; height: number };
+}
+
+/** Calls `ring` with each control an agent clicks or types in, in whichever page. */
+export function onRing(ring: (ring: Ring) => void) {
+  ringed.add(ring);
+  return () => {
+    ringed.delete(ring);
   };
 }
 

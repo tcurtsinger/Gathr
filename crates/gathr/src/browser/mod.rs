@@ -2,8 +2,9 @@
 //! window and with a profile of its own under the data folder, so its sign-ins stay. Gathr drives it
 //! over its debugging pipe, never a port any program on the PC could reach. The window's Browser tab
 //! shows the page being shown live, its pointer and its own dialogs, and sends the person's mouse, keys and
-//! answers back (`pages`). Agents open and read its pages with Gathr's tools (`pages::agents`).
+//! answers back (`pages`). Agents open, read and act in its pages with Gathr's tools (`pages::agents`).
 
+mod act;
 mod cdp;
 mod pages;
 mod read;
@@ -22,7 +23,7 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use crate::event::Event;
 use crate::writer::Writer;
 
-pub use pages::agents::{Ask, By, Go};
+pub use pages::agents::{Ask, By, Go, Place};
 pub use pages::{Out, decode};
 pub use site::{Step, asked, site};
 
@@ -111,7 +112,7 @@ impl Browser {
         let _ = self.said.send(Cmd::Left(client));
     }
 
-    /// An agent's call to `browser_pages`, `browser_open` or `browser_read`: its answer, or why it failed.
+    /// An agent's call to one of Gathr's browser tools: its answer, or why it failed.
     pub async fn agent(&self, by: By, ask: Ask) -> Result<String, String> {
         let (answer, answered) = oneshot::channel();
         let _ = self.said.send(Cmd::Agent(by, ask, answer));

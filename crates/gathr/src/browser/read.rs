@@ -42,6 +42,28 @@ pub(crate) struct Asked {
     pub text: bool,
 }
 
+/// A control a read gave a ref: its node (`backendDOMNodeId`), its role and its name, for acting on it.
+#[derive(Clone)]
+pub(crate) struct Ref {
+    pub node: i64,
+    pub role: String,
+    pub name: String,
+}
+
+impl Ref {
+    /// `button "Save"`, or the role alone for a control with no name.
+    pub fn named(&self) -> String {
+        match self.name.is_empty() {
+            true => self.role.clone(),
+            false => format!(
+                "{} \"{}\"",
+                self.role,
+                crate::text::cut(&self.name, NAME, false)
+            ),
+        }
+    }
+}
+
 enum Line {
     Words(String),
     Heading(String),
@@ -49,14 +71,13 @@ enum Line {
     Control(String, String),
 }
 
-/// The page on `session` under `head`, its first line, and each ref's node (`backendDOMNodeId`), the
-/// first ref's at 0.
+/// The page on `session` under `head`, its first line, and each ref's control, the first ref's at 0.
 pub(crate) async fn read(
     cdp: &Cdp,
     session: &str,
     head: String,
     asked: &Asked,
-) -> Result<(String, Vec<i64>), String> {
+) -> Result<(String, Vec<Ref>), String> {
     let on = Some(session);
     let main = cdp
         .call("Accessibility.getFullAXTree", json!({}), on)
@@ -90,8 +111,8 @@ fn children(tree: &Value, ids: &mut Vec<String>) {
     }
 }
 
-/// The page's lines in its order, and each control's node.
-fn walk(main: &Value, held: &HashMap<i64, Value>) -> (Vec<Line>, Vec<i64>) {
+/// The page's lines in its order, and each control.
+fn walk(main: &Value, held: &HashMap<i64, Value>) -> (Vec<Line>, Vec<Ref>) {
     let tree = |nodes: &Value| -> HashMap<String, Value> {
         let all = nodes.as_array().into_iter().flatten();
         all.filter_map(|n| Some((n["nodeId"].as_str()?.to_string(), n.clone())))
@@ -117,7 +138,11 @@ fn walk(main: &Value, held: &HashMap<i64, Value>) -> (Vec<Line>, Vec<i64>) {
         let name = plain(node["name"]["value"].as_str().unwrap_or_default());
         let ignored = node["ignored"].as_bool().unwrap_or(false);
         if !ignored && CONTROLS.contains(&role) {
-            refs.push(node["backendDOMNodeId"].as_i64().unwrap_or_default());
+            refs.push(Ref {
+                node: node["backendDOMNodeId"].as_i64().unwrap_or_default(),
+                role: role.to_string(),
+                name: name.clone(),
+            });
             // A label just before its control names it too: said once, by the control.
             if matches!(lines.last(), Some(Line::Words(w)) if *w == name) {
                 lines.pop();

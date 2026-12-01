@@ -93,6 +93,27 @@ mod tests {
         let back = json!({ "address": "orders.example.com", "go": "back", "page": " p1 " });
         assert_eq!(at(back), Some(Step::Page(Some("p1".into()))));
         assert_eq!(at(json!({ "go": "reload" })), Some(Step::Page(None)));
+        // The steps that act are in a page, with no address of their own.
+        for (tool, input) in [
+            (
+                "mcp__gathr__browser_click",
+                json!({ "ref": "e3", "page": "p1" }),
+            ),
+            (
+                "mcp__gathr__browser_type",
+                json!({ "ref": "e4", "text": "x", "page": "p1" }),
+            ),
+            (
+                "mcp__gathr__browser_script",
+                json!({ "script": "1", "page": "p1" }),
+            ),
+        ] {
+            assert_eq!(
+                asked(tool, &input),
+                Some(Step::Page(Some("p1".into()))),
+                "{tool}"
+            );
+        }
         let never = [
             ("mcp__gathr__browser_read", json!({})),
             ("mcp__gathr__terminal_run", json!({})),

@@ -1,0 +1,567 @@
+//! What an agent does in a page (`browser_click`, `browser_type`, `browser_script`), as the person's own
+//! mouse and keys do it: a control by its ref from the page's last read is scrolled into view and pressed at
+//! its centre, a field is focused and typed in, a choice is picked so the page hears it. What follows an act,
+//! a page going somewhere or asking the person something, is watched (`Watch`).
+
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+
+use super::cdp::Cdp;
+use super::read::Ref;
+
+/// How soon after an act a load must start to be waited for.
+const SOON: Duration = Duration::from_millis(500);
+/// How long a load is waited for, as `browser_open` waits.
+const LOAD: Duration = Duration::from_secs(15);
+/// How long a script may run.
+const SCRIPT: Duration = Duration::from_secs(15);
+/// A script's answer at most.
+const MOST: usize = 20_000;
+/// Roles typed in, or chosen in: any other control is clicked.
+const TYPED: &[&str] = &["textbox", "searchbox", "combobox", "spinbutton", "listbox"];
+/// The keys an agent may press, with their key codes.
+const KEYS: &[(&str, i64)] = &[
+    ("Enter", 13),
+    ("Tab", 9),
+    ("Escape", 27),
+    ("Backspace", 8),
+    ("Delete", 46),
+    ("ArrowUp", 38),
+    ("ArrowDown", 40),
+    ("ArrowLeft", 37),
+    ("ArrowRight", 39),
+    ("PageUp", 33),
+    ("PageDown", 34),
+    ("Home", 36),
+    ("End", 35),
+];
+const KEYS_ARE: &str = "Keys can be Enter, Tab, Escape, Backspace, Delete, ArrowUp, ArrowDown, ArrowLeft, \
+                        ArrowRight, PageUp, PageDown, Home and End, each with Ctrl+, Shift+ or Alt+ before it.";
+
+/// Nothing when the node at the place is `t` or inside it (up through shadow roots' hosts), else what that node
+/// is, by its role or tag and its first words. With no `t`, always what it is.
+const AT: &str = "function (t) {
+  for (let n = this; t && n; n = n.parentNode || n.host) if (n === t) return '';
+  const e = this.nodeType === 1 ? this : this.parentElement;
+  if (!e) return this.nodeName.toLowerCase();
+  const words = (e.innerText || e.value || e.getAttribute('aria-label') || '').trim().split(/\\s+/).slice(0, 8).join(' ');
+  const what = e.getAttribute('role') || e.localName;
+  return words ? what + ' \"' + words + '\"' : what;
+}";
+/// A choice's options by their words: the option `want` names picked, so the page hears `input` and `change` as
+/// from the person, or the options' words when none matches. A list of the page's own (not a select) has its
+/// option clicked: its index. Null for a combobox that is a field to type in.
+const CHOOSE: &str = "function (want) {
+  const own = this.localName === 'select';
+  if (!own && this.getAttribute('role') !== 'listbox') return null;
+  const options = own ? [...this.options] : [...this.querySelectorAll('[role=option]')];
+  const words = (o) => ((own ? o.text : o.innerText || o.textContent) || '').trim();
+  const at = options.findIndex((o) => words(o).toLowerCase() === want.trim().toLowerCase());
+  if (at < 0) return { choices: options.map(words) };
+  if (own) {
+    options[at].selected = true;
+    this.dispatchEvent(new Event('input', { bubbles: true }));
+    this.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  return { chose: words(options[at]), at: own ? -1 : at };
+}";
+const OPTION: &str = "function (at) { return this.querySelectorAll('[role=option]')[at]; }";
+/// What a field holds selected, so typing replaces it; with `add`, nothing, and the caret at its end.
+const SELECT: &str = "function (add) {
+  if (typeof this.select === 'function' && typeof this.value === 'string') {
+    if (!add) return this.select();
+    try { this.setSelectionRange(this.value.length, this.value.length); } catch {}
+    return;
+  }
+  const range = this.ownerDocument.createRange();
+  range.selectNodeContents(this);
+  if (add) range.collapse(false);
+  const selection = this.ownerDocument.getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+}";
+
+/// What the page does after an act, as the browser tells it.
+pub(crate) enum Seen {
+    Started,
+    Ended,
+    /// It moved within its document: no load follows.
+    Moved,
+    /// It opened a new page, by its id: what follows is that page's.
+    Opened(String),
+    /// Its own dialog opened: the page waits for the person.
+    Asking,
+}
+
+/// What an act did, in one line, and whether the page then asked the person something.
+pub(crate) struct Acted {
+    pub said: String,
+    pub asking: bool,
+}
+
+/// A control by the ref the agent gave (`e12`), or a place in the page in CSS pixels.
+pub(crate) enum Spot {
+    Ref(String, Ref),
+    At(f64, f64),
+}
+
+/// A key to press, as named.
+pub(crate) struct Key {
+    name: &'static str,
+    code: i64,
+    modifiers: i64,
+    said: String,
+}
+
+/// What the page does, from just before an act until what follows it has been seen.
+pub(crate) struct Watch {
+    seen: mpsc::UnboundedReceiver<Seen>,
+    early: VecDeque<Seen>,
+}
+
+impl Watch {
+    pub fn new(seen: mpsc::UnboundedReceiver<Seen>) -> Watch {
+        let early = VecDeque::new();
+        Watch { seen, early }
+    }
+
+    /// Runs `act`, unless the page asks the person something meanwhile (None): the page then waits for them,
+    /// and so would the act.
+    async fn during<T>(
+        &mut self,
+        act: impl Future<Output = Result<T, String>>,
+    ) -> Result<Option<T>, String> {
+        tokio::pin!(act);
+        loop {
+            tokio::select! {
+                done = &mut act => return done.map(Some),
+                seen = self.seen.recv() => match seen {
+                    Some(Seen::Asking) => return Ok(None),
+                    Some(seen) => self.early.push_back(seen),
+                    None => return act.await.map(Some),
+                },
+            }
+        }
+    }
+
+    async fn next(&mut self, until: Instant) -> Option<Seen> {
+        if let Some(seen) = self.early.pop_front() {
+            return Some(seen);
+        }
+        let next = tokio::time::timeout_at(until.into(), self.seen.recv()).await;
+        next.ok().flatten()
+    }
+
+    /// What follows an act on `page`: a load that starts within `SOON`, or a page the act opened, is waited
+    /// for until it has loaded, at most `LOAD`. The page it ends on, and whether it asks the person something.
+    pub async fn after(mut self, mut page: String) -> (String, bool) {
+        let mut until = Instant::now() + SOON;
+        let mut started = false;
+        loop {
+            match self.next(until).await {
+                None => return (page, false),
+                Some(Seen::Asking) => return (page, true),
+                // A page opened this way is loading already when it is told of: its load's end is waited for.
+                Some(Seen::Opened(id)) => {
+                    (page, started) = (id, true);
+                    until = Instant::now() + LOAD;
+                }
+                Some(Seen::Started) if !started => {
+                    started = true;
+                    until = Instant::now() + LOAD;
+                }
+                Some(Seen::Ended) if started => return (page, false),
+                Some(Seen::Moved) if !started => return (page, false),
+                Some(_) => {}
+            }
+        }
+    }
+
+    /// Until the load the move started has ended, or the page moved within its document.
+    pub async fn loaded(mut self) {
+        let mut started = false;
+        while let Some(seen) = self.seen.recv().await {
+            match seen {
+                Seen::Started => started = true,
+                Seen::Ended if started => return,
+                Seen::Moved => return,
+                _ => {}
+            }
+        }
+    }
+}
+
+/// The keys as an agent names them, `Enter`, `Ctrl+Home`, several split by spaces or commas; anything else is
+/// refused with the keys there are.
+pub(crate) fn keys(said: &str) -> Result<Vec<Key>, String> {
+    let named = said.split([' ', ',']).filter(|k| !k.is_empty());
+    let key = |typed: &str| {
+        let mut parts: Vec<&str> = typed.split('+').collect();
+        let last = parts.pop().unwrap_or_default();
+        let found = KEYS.iter().find(|(n, _)| n.eq_ignore_ascii_case(last));
+        let &(name, code) = found.ok_or(KEYS_ARE)?;
+        let (mut modifiers, mut said) = (0, String::new());
+        for part in parts {
+            let (bit, word) = match part.to_ascii_lowercase().as_str() {
+                "alt" => (1, "Alt+"),
+                "ctrl" => (2, "Ctrl+"),
+                "shift" => (8, "Shift+"),
+                _ => return Err(KEYS_ARE),
+            };
+            modifiers |= bit;
+            said.push_str(word);
+        }
+        said.push_str(name);
+        Ok(Key {
+            name,
+            code,
+            modifiers,
+            said,
+        })
+    };
+    named
+        .map(key)
+        .collect::<Result<_, _>>()
+        .map_err(String::from)
+}
+
+/// Clicks a control, unless something else is on top of it, or a place. The control is ringed in the window.
+pub(crate) async fn click(
+    cdp: &Cdp,
+    on: Option<&str>,
+    spot: &Spot,
+    (double, right): (bool, bool),
+    (ring, watch): (&(dyn Fn(Value) + Sync), &mut Watch),
+) -> Result<Acted, String> {
+    let (at, what) = match spot {
+        Spot::Ref(n, control) => {
+            let (at, edges) = place(cdp, on, n, control).await?;
+            if let Some(what) = at_place(cdp, on, at, Some(control.node)).await? {
+                return Err(format!("Covered by {what}. Nothing was clicked."));
+            }
+            ring(edges);
+            (at, control.named())
+        }
+        Spot::At(x, y) => (
+            (*x, *y),
+            at_place(cdp, on, (*x, *y), None).await?.unwrap_or_default(),
+        ),
+    };
+    let pressed = watch.during(press(cdp, on, at, double, right)).await?;
+    let said = format!("Clicked {what}.");
+    let asking = pressed.is_none();
+    Ok(Acted { said, asking })
+}
+
+/// Types `text` in a field, replacing what it holds unless `add`, or chooses it in a choice; then presses
+/// `keys`, with no field at the one that has the keys. The field is ringed in the window.
+pub(crate) async fn type_in(
+    cdp: &Cdp,
+    on: Option<&str>,
+    (field, text, add): (Option<&(String, Ref)>, Option<&str>, bool),
+    keys: &[Key],
+    (ring, watch): (&(dyn Fn(Value) + Sync), &mut Watch),
+) -> Result<Acted, String> {
+    let mut said = Vec::new();
+    match (field, text) {
+        (None, Some(_)) => return Err("Give the ref of the field to type in.".into()),
+        (None, None) if keys.is_empty() => {
+            return Err("Give text and a field's ref, or keys to press.".into());
+        }
+        (None, None) => {}
+        (Some((_, control)), _) if !TYPED.contains(&control.role.as_str()) => {
+            return Err(format!("{} isn't typed in: click it.", control.named()));
+        }
+        (Some((n, control)), text) => {
+            let (_, edges) = place(cdp, on, n, control).await?;
+            ring(edges);
+            let node = json!({ "backendNodeId": control.node });
+            let chose = match text {
+                Some(text) => choose(cdp, on, control, text, watch).await?,
+                None => None,
+            };
+            if let Some(chose) = chose {
+                said.push(chose);
+            } else {
+                cdp.call("DOM.focus", node, on).await?;
+                if let Some(text) = text {
+                    fill(cdp, on, control.node, text, add).await?;
+                }
+                said.push(format!("Typed in {}", control.named()));
+            }
+        }
+    }
+    if !keys.is_empty() {
+        let pressing = async {
+            for key in keys {
+                press_key(cdp, on, key).await?;
+            }
+            Ok(())
+        };
+        let pressed = keys
+            .iter()
+            .map(|k| k.said.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        said.push(format!(
+            "{}ressed {pressed}",
+            if said.is_empty() { "P" } else { "p" }
+        ));
+        if watch.during(pressing).await?.is_none() {
+            let said = format!("{}.", said.join(" and "));
+            return Ok(Acted { said, asking: true });
+        }
+    }
+    let said = format!("{}.", said.join(" and "));
+    Ok(Acted {
+        said,
+        asking: false,
+    })
+}
+
+/// Runs an agent's script in the page's main frame: its last value, as JSON, cut at `MOST`. A thrown error
+/// fails with its own first line.
+pub(crate) async fn script(cdp: &Cdp, on: Option<&str>, script: &str) -> Result<String, String> {
+    let run = json!({
+        "expression": script, "returnByValue": true, "awaitPromise": true, "userGesture": false,
+        "timeout": SCRIPT.as_millis() as u64,
+    });
+    let ran = tokio::time::timeout(SCRIPT, cdp.call("Runtime.evaluate", run, on)).await;
+    let ran = ran.map_err(|_| "The script didn't finish in 15 seconds.".to_string())??;
+    if let Some(thrown) = ran.get("exceptionDetails") {
+        let error = &thrown["exception"];
+        let why = match (&error["description"], &error["value"]) {
+            (Value::String(said), _) => said.clone(),
+            (_, Value::String(value)) => value.clone(),
+            (_, Value::Null) => thrown["text"].as_str().unwrap_or("It threw").to_string(),
+            (_, value) => value.to_string(),
+        };
+        return Err(crate::text::first_line(&why)
+            .unwrap_or("It threw")
+            .to_string());
+    }
+    let result = &ran["result"];
+    let text = match result.get("value") {
+        Some(value) => value.to_string(),
+        None => {
+            let other = result["unserializableValue"].as_str();
+            let other = other.or(result["description"].as_str());
+            other
+                .or(result["type"].as_str())
+                .unwrap_or("undefined")
+                .to_string()
+        }
+    };
+    if text.chars().count() <= MOST {
+        return Ok(text);
+    }
+    let kept: String = text.chars().take(MOST).collect();
+    Ok(format!("{kept}\nThe answer was cut at 20,000 characters."))
+}
+
+/// A control scrolled into view: the centre of its first box, and that box, in the page's CSS pixels. A
+/// control the page no longer has, as after it moved on, answers so.
+async fn place(
+    cdp: &Cdp,
+    on: Option<&str>,
+    n: &str,
+    control: &Ref,
+) -> Result<((f64, f64), Value), String> {
+    let node = json!({ "backendNodeId": control.node });
+    let gone = ["No node", "does not belong", "detached"];
+    let failed = |why: String| match gone.iter().any(|g| why.contains(g)) {
+        true => format!("No {n} on this page now. Read it again."),
+        false => format!("{} isn't shown on the page now.", control.named()),
+    };
+    // A node of a document the page has left still answers where it was: it must be the page's now.
+    object(cdp, on, control.node).await.map_err(failed)?;
+    cdp.call("DOM.scrollIntoViewIfNeeded", node.clone(), on)
+        .await
+        .map_err(failed)?;
+    let quads = cdp
+        .call("DOM.getContentQuads", node, on)
+        .await
+        .map_err(failed)?;
+    let corners: Vec<f64> = quads["quads"][0]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_f64)
+        .collect();
+    if corners.len() != 8 {
+        return Err(failed(String::new()));
+    }
+    let xs = [corners[0], corners[2], corners[4], corners[6]];
+    let ys = [corners[1], corners[3], corners[5], corners[7]];
+    let low = |v: [f64; 4]| v.into_iter().fold(f64::MAX, f64::min);
+    let high = |v: [f64; 4]| v.into_iter().fold(f64::MIN, f64::max);
+    let centre = (xs.iter().sum::<f64>() / 4.0, ys.iter().sum::<f64>() / 4.0);
+    let edges = json!({
+        "x": low(xs), "y": low(ys), "width": high(xs) - low(xs), "height": high(ys) - low(ys),
+    });
+    Ok((centre, edges))
+}
+
+/// What is at a place in the page's view, as a click there would find it: nothing when it is `target` or
+/// inside it. The browser asks for the place in the document, the view's place plus its scroll.
+async fn at_place(
+    cdp: &Cdp,
+    on: Option<&str>,
+    (x, y): (f64, f64),
+    target: Option<i64>,
+) -> Result<Option<String>, String> {
+    let metrics = cdp.call("Page.getLayoutMetrics", json!({}), on).await?;
+    let view = &metrics["cssVisualViewport"];
+    let scroll = |key: &str| view[key].as_f64().unwrap_or_default();
+    let place = json!({
+        "x": (x + scroll("pageX")).round() as i64, "y": (y + scroll("pageY")).round() as i64,
+        "includeUserAgentShadowDOM": false, "ignorePointerEventsNone": true,
+    });
+    let hit = cdp.call("DOM.getNodeForLocation", place, on).await?;
+    let hit = object(cdp, on, hit["backendNodeId"].as_i64().unwrap_or_default()).await?;
+    let mut given = Vec::new();
+    if let Some(target) = target {
+        given.push(json!({ "objectId": object(cdp, on, target).await? }));
+    }
+    let ask = |given: Vec<Value>| json!({ "objectId": hit, "functionDeclaration": AT, "arguments": given, "returnByValue": true });
+    // A target in another frame than what is on top can't be handed to it: it isn't there, so it is covered.
+    let said = match cdp.call("Runtime.callFunctionOn", ask(given), on).await {
+        Ok(said) => said,
+        Err(_) => {
+            cdp.call("Runtime.callFunctionOn", ask(Vec::new()), on)
+                .await?
+        }
+    };
+    let what = said["result"]["value"].as_str().unwrap_or_default();
+    Ok((!what.is_empty()).then(|| what.to_string()))
+}
+
+/// The page's own handle on a node, to run a function on.
+async fn object(cdp: &Cdp, on: Option<&str>, node: i64) -> Result<String, String> {
+    let resolved = cdp
+        .call("DOM.resolveNode", json!({ "backendNodeId": node }), on)
+        .await?;
+    let id = resolved["object"]["objectId"].as_str();
+    id.map(String::from)
+        .ok_or_else(|| "The page didn't give the control".into())
+}
+
+/// The mouse as the person's: a move, then a press and a release, twice for a double click.
+async fn press(
+    cdp: &Cdp,
+    on: Option<&str>,
+    (x, y): (f64, f64),
+    double: bool,
+    right: bool,
+) -> Result<(), String> {
+    let (button, held) = if right { ("right", 2) } else { ("left", 1) };
+    let mouse = |kind: &str, button: &str, buttons: u8, count: u8| json!({ "type": kind, "x": x, "y": y, "button": button, "buttons": buttons, "clickCount": count });
+    cdp.call(
+        "Input.dispatchMouseEvent",
+        mouse("mouseMoved", "none", 0, 0),
+        on,
+    )
+    .await?;
+    for count in 1..=(1 + u8::from(double)) {
+        let down = mouse("mousePressed", button, held, count);
+        cdp.call("Input.dispatchMouseEvent", down, on).await?;
+        let up = mouse("mouseReleased", button, 0, count);
+        cdp.call("Input.dispatchMouseEvent", up, on).await?;
+    }
+    Ok(())
+}
+
+/// `text` chosen in a choice: `Chose "In Progress" in combobox "State"`. None for a field to type in; an
+/// option that isn't there fails with the choices there are, as a read doesn't list a closed select's.
+async fn choose(
+    cdp: &Cdp,
+    on: Option<&str>,
+    control: &Ref,
+    text: &str,
+    watch: &mut Watch,
+) -> Result<Option<String>, String> {
+    let object = object(cdp, on, control.node).await?;
+    let ask = json!({
+        "objectId": object, "functionDeclaration": CHOOSE, "arguments": [{ "value": text }], "returnByValue": true,
+    });
+    let said = cdp.call("Runtime.callFunctionOn", ask, on).await?;
+    let said = &said["result"]["value"];
+    if let Some(choices) = said["choices"].as_array() {
+        let choices: Vec<String> = choices
+            .iter()
+            .map(|c| format!("\"{}\"", c.as_str().unwrap_or_default()))
+            .collect();
+        let named = control.named();
+        return Err(format!(
+            "No choice \"{text}\" in {named}. Its choices: {}.",
+            choices.join(", ")
+        ));
+    }
+    let Some(chose) = said["chose"].as_str() else {
+        return Ok(None);
+    };
+    // A list of the page's own hears its option clicked, as from the person.
+    if let Some(at) = said["at"].as_i64().filter(|at| *at >= 0) {
+        let ask = json!({ "objectId": object, "functionDeclaration": OPTION, "arguments": [{ "value": at }] });
+        let option = cdp.call("Runtime.callFunctionOn", ask, on).await?;
+        let option = json!({ "objectId": option["result"]["objectId"] });
+        let node = cdp.call("DOM.describeNode", option, on).await?;
+        let option = Ref {
+            node: node["node"]["backendNodeId"].as_i64().unwrap_or_default(),
+            role: "option".into(),
+            name: chose.to_string(),
+        };
+        let (at, _) = place(cdp, on, "option", &option).await?;
+        watch.during(press(cdp, on, at, false, false)).await?;
+    }
+    Ok(Some(format!("Chose \"{chose}\" in {}", control.named())))
+}
+
+/// Focused already: what the field holds selected unless `add`, then `text` in its place, as the person's
+/// typing, so the page's own `input` handling runs. No text clears it.
+async fn fill(cdp: &Cdp, on: Option<&str>, node: i64, text: &str, add: bool) -> Result<(), String> {
+    let object = object(cdp, on, node).await?;
+    let select = json!({ "objectId": object, "functionDeclaration": SELECT, "arguments": [{ "value": add }] });
+    cdp.call("Runtime.callFunctionOn", select, on).await?;
+    if !text.is_empty() {
+        cdp.call("Input.insertText", json!({ "text": text }), on)
+            .await?;
+    } else if !add {
+        let delete = Key {
+            name: "Delete",
+            code: 46,
+            modifiers: 0,
+            said: String::new(),
+        };
+        press_key(cdp, on, &delete).await?;
+    }
+    Ok(())
+}
+
+/// A key pressed and let go, as the person's; Enter with its text, so a form hears it.
+async fn press_key(cdp: &Cdp, on: Option<&str>, key: &Key) -> Result<(), String> {
+    let text = if key.name == "Enter" && key.modifiers & 3 == 0 {
+        "\r"
+    } else {
+        ""
+    };
+    let event = |kind: &str, text: &str| {
+        json!({
+            "type": kind, "key": key.name, "code": key.name, "modifiers": key.modifiers, "text": text,
+            "unmodifiedText": text, "windowsVirtualKeyCode": key.code, "nativeVirtualKeyCode": key.code,
+        })
+    };
+    let down = if text.is_empty() {
+        "rawKeyDown"
+    } else {
+        "keyDown"
+    };
+    cdp.call("Input.dispatchKeyEvent", event(down, text), on)
+        .await?;
+    cdp.call("Input.dispatchKeyEvent", event("keyUp", ""), on)
+        .await?;
+    Ok(())
+}
