@@ -18,7 +18,7 @@ use super::{Actor, BLANK, Out, address, stay};
 use crate::browser::act::{self, Seen, Spot, Watch};
 use crate::browser::cdp::Cdp;
 use crate::browser::look::{self, Picture};
-use crate::browser::read::{self, Asked, Ref};
+use crate::browser::read::{self, Asked, Frames, Ref};
 use crate::browser::{Cmd, INSTALL};
 
 /// How long `browser_open` waits for the page to load before it answers with what it has.
@@ -195,6 +195,8 @@ pub(crate) struct Agents {
     took: HashSet<(String, String)>,
     /// Each page's refs from its last read, the first ref's at 0.
     refs: Arc<Mutex<HashMap<String, Vec<Ref>>>>,
+    /// The frames from other sites in every page, for a read.
+    pub(super) frames: Frames,
     loads: Vec<Load>,
     placed: Vec<Placed>,
     /// What each page an agent has had control of said and fetched since, by the page's id.
@@ -228,6 +230,7 @@ impl Agents {
         self.sizes.clear();
         self.loads.clear();
         self.placed.clear();
+        self.frames.clear();
         if let Ok(mut refs) = self.refs.lock() {
             refs.clear();
         }
@@ -529,11 +532,11 @@ impl Actor {
             return reply.send(Err(missing(&id)));
         };
         let head = line(&page.id, &page.url, &page.title);
-        let session = page.session.clone();
+        let (session, frames) = (page.session.clone(), self.agents.frames.clone());
         self.take(&by, &id);
         let refs = self.agents.refs.clone();
         tokio::spawn(async move {
-            let read = read::read(&cdp, &session, head, &asked).await;
+            let read = read::read(&cdp, &session, head, &asked, &frames).await;
             reply.send(read.map(|(text, found)| {
                 if let Ok(mut refs) = refs.lock() {
                     refs.insert(id, found);

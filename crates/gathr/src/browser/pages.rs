@@ -189,8 +189,7 @@ impl Actor {
             None,
         )
         .await?;
-        let attach = json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true });
-        cdp.call("Target.setAutoAttach", attach, None).await?;
+        cdp.call("Target.setAutoAttach", attach(), None).await?;
         Ok(())
     }
 
@@ -544,7 +543,7 @@ impl Actor {
             return;
         };
         match method.as_str() {
-            "Target.attachedToTarget" => self.attached(&cdp, &params),
+            "Target.attachedToTarget" => self.attached(&cdp, &params, session),
             "Target.targetInfoChanged" => {
                 let id = params["targetInfo"]["targetId"]
                     .as_str()
@@ -556,6 +555,8 @@ impl Actor {
             "Target.targetDestroyed" | "Target.detachedFromTarget" => {
                 let id = params["targetId"].as_str();
                 let session = params["sessionId"].as_str();
+                let frames = &mut self.agents.frames;
+                frames.retain(|_, (own, _)| Some(own.as_str()) != session);
                 let at = self
                     .pages
                     .iter()
@@ -662,10 +663,16 @@ impl Actor {
     }
 
     /// A new page, or another kind of target, waiting to run: a page is set up first, at the size
-    /// of the tab, so it never shows at another size.
-    fn attached(&mut self, cdp: &Arc<Cdp>, params: &Value) {
+    /// of the tab, so it never shows at another size. A frame from another site, in the document on
+    /// `above`, is kept for agents' reads.
+    fn attached(&mut self, cdp: &Arc<Cdp>, params: &Value, above: Option<String>) {
         let session = params["sessionId"].as_str().unwrap_or_default().to_string();
         let info = &params["targetInfo"];
+        if let (Some(above), "iframe") = (above, info["type"].as_str().unwrap_or_default()) {
+            let id = info["targetId"].as_str().unwrap_or_default().to_string();
+            cdp.send("Target.setAutoAttach", attach(), Some(&session));
+            self.agents.frames.insert(id, (session.clone(), above));
+        }
         if info["type"] != "page" {
             cdp.send("Runtime.runIfWaitingForDebugger", json!({}), Some(&session));
             return;
@@ -722,6 +729,7 @@ impl Actor {
                 on,
             ),
             cdp.call("Emulation.setDeviceMetricsOverride", metrics(size), on),
+            cdp.call("Target.setAutoAttach", attach(), on),
             cdp.call("Runtime.runIfWaitingForDebugger", json!({}), on),
         ];
         self.set_up_for_agent(&id);
@@ -889,6 +897,12 @@ pub(crate) struct Looked {
 /// up while the size changes without being started again.
 fn cast() -> Value {
     json!({ "format": "jpeg", "quality": 90, "everyNthFrame": 1 })
+}
+
+/// Every new page, and each frame from another site in a page or in such a frame, is attached on its own session
+/// and waits until it is set up.
+fn attach() -> Value {
+    json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true })
 }
 
 fn metrics(size: Size) -> Value {
