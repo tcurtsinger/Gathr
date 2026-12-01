@@ -286,6 +286,78 @@ fn an_agents_look_is_the_pages_view_at_one_pixel_a_css_pixel_after_its_line() {
     assert!(service.stop().success());
 }
 
+/// What a page an agent opened said and fetched is there by its kind and status, a response's body on ask; and
+/// the cookie the site set and the `Authorization` its fetch sent are in no answer: handed to an agent, they are
+/// the person's sign-in.
+#[test]
+fn an_agent_reads_a_pages_console_and_network_but_never_its_cookies_or_sign_in() {
+    if gathr::browser::find().is_none() {
+        eprintln!("SKIPPED: no Edge or Chrome on this computer");
+        return;
+    }
+    let address = serve(&[
+        (
+            "/",
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nSet-Cookie: session=made-up-cookie-value; Path=/\r\n\r\n\
+             <!doctype html><title>Debug desk</title><script>\
+             console.log('A made-up line'); console.warn('A made-up warning'); console.error('A made-up error');\
+             fetch('/data.json', { headers: { Authorization: 'Bearer made-up-sign-in-value' } })\
+             .then((r) => r.text()).then(() => fetch('/missing.json'));\
+             setTimeout(() => { throw new Error('A made-up throw'); });</script>",
+        ),
+        (
+            "/data.json",
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"orders\": 3}",
+        ),
+        (
+            "/missing.json",
+            "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\n\r\n{\"error\": \"none\"}",
+        ),
+    ]);
+    let dir = TempDir::new();
+    let (service, token, go) = held_agent(&dir.0);
+    let port = service.info.port;
+    let call = |tool: &str, arguments| text(&call_tool(port, &token, tool, arguments));
+    let mut answers = vec![call("browser_open", json!({ "address": address }))];
+
+    let console = until(30, "the page's console", || {
+        let said = call("browser_console", json!({}));
+        said.contains("A made-up throw").then_some(said)
+    });
+    for line in [
+        "log: A made-up line",
+        "warning: A made-up warning",
+        "error: A made-up error",
+        "error: Uncaught Error: A made-up throw",
+    ] {
+        assert!(console.contains(line), "no {line} in:\n{console}");
+    }
+    let network = until(30, "the page's fetches", || {
+        let said = call("browser_network", json!({}));
+        let done = |path: &str, status: &str| {
+            said.lines()
+                .any(|l| l.ends_with(path) && l.contains(&format!(" {status} fetch ")))
+        };
+        (done("/data.json", "200") && done("/missing.json", "404")).then_some(said)
+    });
+    let data = network.lines().find(|l| l.ends_with("/data.json")).unwrap();
+    let id = data.split(' ').next().unwrap();
+    let one = call("browser_network", json!({ "request": id }));
+    assert!(one.contains("content-type: application/json"), "{one}");
+    assert!(one.ends_with("{\"orders\": 3}"), "{one}");
+    answers.extend([console, network, one]);
+    for answer in &answers {
+        for secret in ["made-up-cookie-value", "made-up-sign-in-value"] {
+            assert!(
+                !answer.contains(secret),
+                "{secret} handed over in:\n{answer}"
+            );
+        }
+    }
+    std::fs::write(&go, "").unwrap();
+    assert!(service.stop().success());
+}
+
 /// A service whose agent Kit has a turn held open in a chat: the service, the engine's token for Gathr's tools,
 /// and the file that lets the turn end.
 fn held_agent(dir: &Path) -> (TestService, String, std::path::PathBuf) {
@@ -338,9 +410,14 @@ fn serve(pages: &[(&'static str, &'static str)]) -> String {
                     .iter()
                     .find(|(p, _)| *p == path)
                     .map_or("", |(_, page)| page);
+                // A page may give its own status line and headers, a blank line before its body.
+                let (head, body) = match page.starts_with("HTTP/1.1 ") {
+                    true => page.split_once("\r\n\r\n").unwrap(),
+                    false => ("HTTP/1.1 200 OK\r\nContent-Type: text/html", page),
+                };
                 let answer = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
-                    page.len()
+                    "{head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
                 );
                 let _ = stream.write_all(answer.as_bytes());
             });

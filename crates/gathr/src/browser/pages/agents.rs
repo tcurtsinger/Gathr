@@ -12,6 +12,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
+use super::debug::{Filter, Kept, Ready};
 use super::{Actor, BLANK, Out, address, stay};
 use crate::browser::act::{self, Seen, Spot, Watch};
 use crate::browser::cdp::Cdp;
@@ -24,7 +25,7 @@ const LOAD: Duration = Duration::from_secs(15);
 /// What the agent whose control the person took back hears first, once.
 const TOOK: &str = "The person took back control of the browser and stopped your last turn.";
 const STARTING: &str = "The browser didn't start. Try again in a moment.";
-const NAME_ONE: &str = "Name a page: browser_pages lists them.";
+pub(super) const NAME_ONE: &str = "Name a page: browser_pages lists them.";
 const ASKING: &str = "The page is asking the person something.";
 
 /// Who calls: the agent, its chat, and the turn the call is in.
@@ -83,6 +84,17 @@ pub enum Ask {
         page: Option<String>,
         control: Option<String>,
     },
+    /// What the page said in its console, as `only` (errors and warnings) and the rest of `Filter` ask.
+    Console {
+        page: Option<String>,
+        filter: Filter,
+    },
+    /// What the page fetched, `only` the failed; with `request` (an id from a list), that one's body.
+    Network {
+        page: Option<String>,
+        filter: Filter,
+        request: Option<String>,
+    },
 }
 
 /// What a click is on: a control by its ref from the page's last read, or a place in the page in CSS pixels.
@@ -106,7 +118,7 @@ pub(crate) struct Reply {
 }
 
 impl Reply {
-    fn send(self, said: Result<String, String>) {
+    pub(super) fn send(self, said: Result<String, String>) {
         self.answer(said.map(|text| Said {
             text,
             picture: None,
@@ -162,6 +174,8 @@ pub(crate) struct Agents {
     refs: Arc<Mutex<HashMap<String, Vec<Ref>>>>,
     loads: Vec<Load>,
     placed: Vec<Placed>,
+    /// What each page an agent has had control of said and fetched since, by the page's id.
+    pub(super) kept: HashMap<String, Kept>,
 }
 
 impl Agents {
@@ -174,6 +188,7 @@ impl Agents {
     /// The page closed.
     pub(super) fn gone(&mut self, page: &str) {
         self.control.remove(page);
+        self.kept.remove(page);
         self.loads.retain(|l| l.page != page);
         if let Ok(mut refs) = self.refs.lock() {
             refs.remove(page);
@@ -183,6 +198,7 @@ impl Agents {
     /// The browser is gone: so is every page's control, and the calls waiting on one end.
     pub(super) fn forget(&mut self) {
         self.control.clear();
+        self.kept.clear();
         self.loads.clear();
         self.placed.clear();
         if let Ok(mut refs) = self.refs.lock() {
@@ -254,11 +270,11 @@ impl Agents {
 }
 
 /// A page as one line: `Page <id> at <address>: <title>`. The window's steps read it.
-fn line(id: &str, url: &str, title: &str) -> String {
+pub(super) fn line(id: &str, url: &str, title: &str) -> String {
     format!("Page {id} at {url}: {title}")
 }
 
-fn missing(id: &str) -> String {
+pub(super) fn missing(id: &str) -> String {
     format!("No page {id} is open. browser_pages lists them.")
 }
 
@@ -299,6 +315,12 @@ impl Actor {
             } => self.act_for(by, page, Want::Type(field, text, add, keys), reply),
             Ask::Script { page, script } => self.act_for(by, page, Want::Script(script), reply),
             Ask::Look { page, control } => self.look_for(by, page, control, reply),
+            Ask::Console { page, filter } => self.console_for(by, page, filter, reply),
+            Ask::Network {
+                page,
+                filter,
+                request,
+            } => self.network_for(by, page, filter, request, reply),
         }
     }
 
@@ -370,7 +392,7 @@ impl Actor {
     }
 
     /// The page the call names, else the one the agent used last in its chat, while it is open.
-    fn named(&self, by: &By, page: Option<String>) -> Option<String> {
+    pub(super) fn named(&self, by: &By, page: Option<String>) -> Option<String> {
         let last = || {
             let key = (by.agent.clone(), by.chat.clone());
             self.agents
@@ -388,12 +410,14 @@ impl Actor {
         self.page(&id).map(|p| p.url.clone())
     }
 
-    /// The agent has control of the page, and it is the one it used last.
-    fn take(&mut self, by: &By, page: &str) {
+    /// The agent has control of the page, and it is the one it used last. Its console and network are
+    /// collected from an agent's first call there on: when that is now, the wait for them to be on.
+    pub(super) fn take(&mut self, by: &By, page: &str) -> Option<Ready> {
         self.agents.control.insert(page.to_string(), by.clone());
         let key = (by.agent.clone(), by.chat.clone());
         self.agents.last.insert(key, page.to_string());
         self.publish();
+        self.collect(page)
     }
 
     async fn open_for(
@@ -455,9 +479,12 @@ impl Actor {
             return reply.send(Err(none.into()));
         }
         let (session, leaving) = (page.session.clone(), page.leaving());
-        self.take(&by, &id);
+        let ready = self.take(&by, &id);
         let watch = self.agents.watch(&id, false);
         tokio::spawn(async move {
+            if let Some(ready) = ready {
+                ready.await;
+            }
             reply.send(went(&cdp, (&id, &session, leaving), how, watch).await);
         });
     }
