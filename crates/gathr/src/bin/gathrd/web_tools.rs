@@ -9,6 +9,7 @@ use axum::extract::{Extension, Path, State as Extract};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
+use gathr::apps;
 use gathr::ids::{now_us, ulid};
 use gathr::tool_sign_in;
 use gathr::web_tools::{self, Access, Problem, Tool};
@@ -23,6 +24,7 @@ pub fn routes() -> Router<Arc<State>> {
     Router::new()
         .route("/api/tools", get(list).post(add))
         .route("/api/tools/{id}", get(one).patch(change).delete(remove))
+        .route("/api/apps", get(app_cards))
 }
 
 /// The state a tool is in, worked out by connecting to it: none for one disabled.
@@ -163,6 +165,105 @@ async fn one(
     Ok(Json(shown))
 }
 
+/// The Apps view: the Pipedream tool's id and state and, while it's connected, a card for each app on
+/// Gathr's list and for each other app the person picked on Pipedream's page, with its count of actions.
+async fn app_cards(Extract(s): Extract<Arc<State>>, Extension(t): Extension<Trace>) -> Answer {
+    let found = saved(&s, &t)
+        .await?
+        .into_iter()
+        .find(|(tool, _)| tool.kind == "apps");
+    let Some((tool, key)) = found else {
+        return Ok(Json(
+            json!({ "pipedream": { "id": null, "state": null }, "apps": [] }),
+        ));
+    };
+    let connected = match (tool.enabled, key) {
+        (false, _) => None,
+        (true, Ok(key)) => Some(web_tools::connect(&tool.link, &key, web_tools::CONNECT).await),
+        (true, Err(())) => Some(Err(unread(&tool))),
+    };
+    let actions = match &connected {
+        Some(Ok(remote)) => web_tools::actions(remote, web_tools::CONNECT).await.ok(),
+        _ => None,
+    };
+    let now = match (&connected, &actions) {
+        (None, _) => None,
+        (Some(Ok(_)), None) => Some("not_reachable"),
+        (Some(connected), _) => Some(state(connected)),
+    };
+    let pipedream = json!({ "id": tool.id, "state": now });
+    let Some(actions) = actions else {
+        return Ok(Json(json!({ "pipedream": pipedream, "apps": [] })));
+    };
+    let id = tool.id.clone();
+    let off = match s
+        .writer
+        .call(move |conn| web_tools::apps_off(conn, &id))
+        .await
+    {
+        Some(Ok(off)) => off,
+        Some(Err(e)) => {
+            return Err(fail(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Apps failed",
+                &e.to_string(),
+                &t.0,
+            ));
+        }
+        None => {
+            let why = "the database didn't answer";
+            return Err(fail(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Apps failed",
+                why,
+                &t.0,
+            ));
+        }
+    };
+    // Each app picked, with its count of actions, in the order the tool lists them.
+    let mut picked: Vec<(String, usize)> = Vec::new();
+    for app in actions.iter().filter_map(|a| apps::app_of(&a.name)) {
+        match picked.iter_mut().find(|(p, _)| p == app) {
+            Some((_, n)) => *n += 1,
+            None => picked.push((app.to_string(), 1)),
+        }
+    }
+    let listed = |app: &str| apps::LISTED.iter().any(|(a, _, _)| *a == app);
+    let mut shown: Vec<String> = apps::LISTED.iter().map(|(a, _, _)| a.to_string()).collect();
+    shown.extend(picked.iter().map(|(a, _)| a.clone()).filter(|a| !listed(a)));
+    let named = tokio::task::spawn_blocking(move || {
+        let named = shown.into_iter().map(|app| (apps::named(&app), app));
+        named.collect::<Vec<_>>()
+    });
+    let named = named.await.map_err(|e| {
+        fail(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Apps failed",
+            &e.to_string(),
+            &t.0,
+        )
+    })?;
+    let cards: Vec<Value> = named
+        .into_iter()
+        .map(|((name, logo), app)| {
+            let count = picked
+                .iter()
+                .find(|(p, _)| *p == app)
+                .map_or(0, |(_, n)| *n);
+            json!({
+                "app": app,
+                "name": name,
+                "logo": logo,
+                "listed": listed(&app),
+                "picked": count > 0,
+                "enabled": count > 0 && !off.contains(&app),
+                "actions": count,
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "pipedream": pipedream, "apps": cards })))
+}
+
 /// A tool on the web by its `link`, or one on this PC by the `text` pasted from its instructions.
 #[derive(Deserialize)]
 struct New {
@@ -234,7 +335,9 @@ async fn add(
 
 #[derive(Deserialize)]
 struct Change {
+    /// With `app`, whether that app of the tool is on; else whether the tool is.
     enabled: Option<bool>,
+    app: Option<String>,
     key: Option<String>,
     /// For a tool on this PC: what it runs, pasted again, and its name.
     text: Option<String>,
@@ -285,8 +388,10 @@ async fn change(
         if let Some(sealed) = sealed {
             web_tools::set_key(conn, &id, &sealed?)?;
         }
-        if let Some(on) = change.enabled {
-            web_tools::set_enabled(conn, &id, on)?;
+        match (change.app, change.enabled) {
+            (Some(app), Some(on)) => web_tools::set_app(conn, &id, &app, on)?,
+            (None, Some(on)) => web_tools::set_enabled(conn, &id, on)?,
+            _ => {}
         }
         relay::forget(&id);
         Ok(json!(web_tools::get(conn, &id)?))

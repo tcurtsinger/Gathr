@@ -12,10 +12,12 @@ use axum::http::StatusCode;
 use axum::response::Html;
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
+use gathr::apps;
 use gathr::event::Event;
 use gathr::ids::{self, now_us, ulid};
 use gathr::tool_sign_in::{self, Refused, Started};
 use gathr::web_tools;
+use rmcp::transport::auth::AuthorizationManager;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -44,6 +46,8 @@ struct Waiting {
     tool: Option<String>,
     /// The Client ID it signs in with, if any: kept with the tool once it's signed in.
     client_id: Option<String>,
+    /// The app whose Enable started it, for Pipedream.
+    app: Option<String>,
 }
 
 /// The sign-ins waiting for the browser, by their `state`.
@@ -63,6 +67,8 @@ struct Start {
     /// tool's. A tool signing in again without them uses its own.
     client_id: Option<String>,
     client_secret: Option<String>,
+    /// Enable on an app's card, signing Pipedream in again: once the app is picked, its account page opens.
+    app: Option<String>,
 }
 
 /// The address the browser comes back to, which an admin gives the app they make for Gathr.
@@ -143,6 +149,7 @@ async fn start(
         called,
         tool: asked.tool,
         client_id,
+        app: asked.app,
     };
     waiting()
         .get_or_insert_with(HashMap::new)
@@ -220,8 +227,8 @@ async fn finish(
         .ok_or_else(|| Refused::Failed("no code came back".into()))?;
     let issuer = query.get("iss").map(String::as_str);
     let (manager, text) = tool_sign_in::finish(sign_in.started, code, issuer).await?;
-    let (id, name) = match sign_in.tool.clone() {
-        Some(id) => (id, sign_in.called),
+    let (id, name, kept_manager) = match sign_in.tool.clone() {
+        Some(id) => (id, sign_in.called, Some(manager)),
         None => {
             let link = &sign_in.link;
             let remote = web_tools::connect_signed_in(link, manager, web_tools::CONNECT).await;
@@ -229,9 +236,13 @@ async fn finish(
             (
                 ulid(now_us()),
                 sign_in.name.or(own).unwrap_or(sign_in.called),
+                None,
             )
         }
     };
+    let opens = kept_manager
+        .zip(sign_in.app)
+        .map(|opens| (sign_in.link.clone(), opens));
     let stored = |e: gathr::Error| Refused::Failed(e.to_string());
     let sealed = tool_sign_in::sealed(&id, &text).await.map_err(stored)?;
     let (kept, named, link, again) = (id.clone(), name.clone(), sign_in.link, sign_in.tool);
@@ -255,7 +266,27 @@ async fn finish(
         .map_err(stored)?;
     tool_sign_in::forget(&id);
     relay::forget(&id);
+    if let Some((link, (manager, app))) = opens {
+        tokio::spawn(open_picked(link, manager, app));
+    }
     Ok((id, name))
+}
+
+/// The app's account page at Pipedream, opened once the app is among the tool's actions. The window
+/// can't open it: no click is under way when the sign-in ends.
+async fn open_picked(link: String, manager: AuthorizationManager, app: String) {
+    let Ok(remote) = web_tools::connect_signed_in(&link, manager, web_tools::CONNECT).await else {
+        return;
+    };
+    let Ok(actions) = web_tools::actions(&remote, web_tools::CONNECT).await else {
+        return;
+    };
+    if actions
+        .iter()
+        .any(|a| apps::app_of(&a.name) == Some(app.as_str()))
+    {
+        let _ = gathr::platform::open_browser(&apps::account_page(&app));
+    }
 }
 
 /// The small page the browser ends on.

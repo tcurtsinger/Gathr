@@ -50,7 +50,8 @@ pub struct Tool {
     /// secret. Never its Client secret.
     pub client_id: Option<String>,
     pub added_ts: i64,
-    /// `web`, or `pc` for a program Gathr runs on this PC (`pc_tools`), whose link is empty.
+    /// `web`, `pc` for a program Gathr runs on this PC (`pc_tools`), whose link is empty, or `apps` for
+    /// Pipedream (`apps`).
     pub kind: &'static str,
     /// The AI app outside Gathr that added it, if one did.
     pub added_by: Option<String>,
@@ -80,16 +81,22 @@ const COLUMNS: &str = "id, name, link, enabled, key IS NOT NULL, sign_in IS NOT 
      (SELECT app FROM added_by WHERE kind = 'tool' AND added_by.id = tools.id)";
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Tool> {
+    let link: String = r.get(2)?;
+    let kind = match (r.get(8)?, crate::apps::is_pipedream(&link)) {
+        (true, _) => "pc",
+        (false, true) => "apps",
+        (false, false) => "web",
+    };
     Ok(Tool {
         id: r.get(0)?,
         name: r.get(1)?,
-        link: r.get(2)?,
+        link,
         enabled: r.get(3)?,
         has_key: r.get(4)?,
         signed_in: r.get(5)?,
         client_id: r.get(6)?,
         added_ts: r.get(7)?,
-        kind: if r.get(8)? { "pc" } else { "web" },
+        kind,
         added_by: r.get(9)?,
     })
 }
@@ -238,6 +245,35 @@ pub fn set_enabled(conn: &Connection, id: &str, on: bool) -> Result<(), Error> {
     Ok(())
 }
 
+/// The tool's apps the person switched off (`apps`), by name.
+pub fn apps_off(conn: &Connection, id: &str) -> Result<Vec<String>, Error> {
+    let off: Option<String> = conn
+        .query_row("SELECT apps_off FROM tools WHERE id = ?1", [id], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    let off = off.ok_or_else(|| Error::Refused(format!("There's no tool {id}")))?;
+    Ok(off.split_whitespace().map(String::from).collect())
+}
+
+/// Switches one of the tool's apps on or off: off, no engine is handed its actions.
+pub fn set_app(conn: &Connection, id: &str, app: &str, on: bool) -> Result<(), Error> {
+    // Kept as words: a name that isn't one would read back as another app.
+    if app.is_empty() || app.contains(|c: char| c.is_whitespace() || c == '-') {
+        return Err(Error::Refused(format!("There's no app {app}")));
+    }
+    let mut off = apps_off(conn, id)?;
+    off.retain(|a| a != app);
+    if !on {
+        off.push(app.to_string());
+    }
+    conn.execute(
+        "UPDATE tools SET apps_off = ?2 WHERE id = ?1",
+        params![id, off.join(" ")],
+    )?;
+    Ok(())
+}
+
 /// Removes the tool, its key and its sign-in, with its Client ID and secret, or its variables.
 pub fn remove(conn: &Connection, id: &str) -> Result<(), Error> {
     get(conn, id)?;
@@ -270,16 +306,23 @@ pub fn entries(conn: &Connection) -> Result<Vec<(String, String)>, Error> {
 }
 
 /// What an engine is given of the tools as it starts, as one text: each enabled tool's entry and id,
-/// and what a tool on this PC runs. An engine started with another text starts again to see the change.
+/// what a tool on this PC runs, and the apps switched off. An engine started with another text starts
+/// again to see the change.
 pub fn given(conn: &Connection) -> Result<String, Error> {
     let mut given = String::new();
     for (name, id) in entries(conn)? {
-        let runs: (Option<String>, Option<String>, Option<String>) = conn.query_row(
-            "SELECT program, args, folder FROM tools WHERE id = ?1",
+        type Runs = (Option<String>, Option<String>, Option<String>);
+        let (runs, off): (Runs, String) = conn.query_row(
+            "SELECT program, args, folder, apps_off FROM tools WHERE id = ?1",
             [&id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok(((r.get(0)?, r.get(1)?, r.get(2)?), r.get(3)?)),
         )?;
-        given.push_str(&format!("{name}\t{id}\t{runs:?}\n"));
+        // The text for a tool with every app on is as it was before apps: an update restarts no engine.
+        given.push_str(&format!("{name}\t{id}\t{runs:?}"));
+        if !off.is_empty() {
+            given.push_str(&format!("\t{off}"));
+        }
+        given.push('\n');
     }
     Ok(given)
 }

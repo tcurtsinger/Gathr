@@ -1,0 +1,96 @@
+/* Apps in Plugins, as the owner's picked pictures draw them (apps-section: start, card, line, off, enable). */
+.app-mark b {
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 1;
+}
+.app-mark img {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+}
+.screen-head .app-mark b {
+  font-size: 20px;
+}
+.screen-head .app-mark img {
+  width: 26px;
+  height: 26px;
+}
+/* Four across at 1440 wide, three at 1000. */
+.app-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 12px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.app-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--foreground) 2%, transparent);
+}
+.app-card-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.app-card-head .screen-words {
+  flex: 1;
+}
+.app-card-name {
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.app-card-name:hover {
+  background: none;
+  text-decoration: underline;
+}
+.app-card-head strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.app-card-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+/* A card's "Add <name> in your browser" may take two lines. */
+.screen-words .busy {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  white-space: normal;
+}
+.busy .tool-spinner {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  margin-top: 2px;
+}
+/* The Pipedream row at the foot of Apps. */
+.app-pipedream {
+  margin: 26px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.app-pipedream .screen-row {
+  border-top: 1px solid var(--border);
+}
+.app-pipedream .screen-open:hover strong {
+  text-decoration: none;
+}

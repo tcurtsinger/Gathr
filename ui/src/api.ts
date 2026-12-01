@@ -525,7 +525,8 @@ export interface WebTool extends Added {
   id: string;
   name: string;
   link: string;
-  kind: 'web' | 'pc';
+  /** `apps`: Pipedream, shown only as its apps. */
+  kind: 'web' | 'pc' | 'apps';
   enabled: boolean;
   has_key: boolean;
   /** Whether it signed in through the browser: never the sign-in. */
@@ -574,6 +575,23 @@ export interface NeedsClient {
 export interface ClientGiven {
   client_id?: string;
   client_secret?: string;
+}
+
+/** An app through Pipedream, as its card shows it: `picked` on Pipedream's page, `enabled` when picked and on. */
+export interface App {
+  app: string;
+  name: string;
+  logo: string | null;
+  listed: boolean;
+  picked: boolean;
+  enabled: boolean;
+  actions: number;
+}
+
+/** The Apps view: the Pipedream tool, if any, and its state; its apps while it's connected. */
+export interface Apps {
+  pipedream: { id: string | null; state: WebTool['state'] };
+  apps: App[];
 }
 
 /** One thing a tool lets an agent do, with the first line of its description. */
@@ -899,15 +917,17 @@ export const api = {
   addTool: (tool: { link: string; name?: string; key?: string }) =>
     call<{ tool?: WebTool; needs?: 'key' | 'sign_in' } & NeedsClient>('Add', 'POST', '/api/tools', tool),
   /** A new key is saved only when the tool takes it. */
-  changeTool: (id: string, change: { enabled?: boolean; key?: string }) =>
+  changeTool: (id: string, change: { enabled?: boolean; key?: string; app?: string }) =>
     call<WebTool>('Save', 'PATCH', `/api/tools/${id}`, change),
+  /** The Pipedream tool and a card per app; asked of Pipedream now. */
+  apps: () => call<Apps>('Apps', 'GET', '/api/apps'),
   removeTool: (id: string) => call<unknown>('Remove', 'DELETE', `/api/tools/${id}`),
   /**
    * Opens the tool's sign-in page in the browser; its end comes live as `tools` with this `sign_in`. A Client ID given
    * is used, and kept once signed in; a tool signing in again without one uses its own. One that needs a Client ID
    * and has none answers so instead.
    */
-  signInTool: (tool: ({ link: string; name?: string } | { tool: string }) & ClientGiven) =>
+  signInTool: (tool: ({ link: string; name?: string } | { tool: string; app?: string }) & ClientGiven) =>
     call<{ sign_in: string; url: string } | Required<NeedsClient>>(
       'Sign-in',
       'POST',
