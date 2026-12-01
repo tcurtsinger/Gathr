@@ -1,7 +1,7 @@
 import { LoaderCircle, Plus } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { api, downloading, type Engine, Failure } from '../api';
+import { api, downloading, type Engine, Failure, notInstalled } from '../api';
 import { useCard } from '../components/Corner';
 import { EngineLogo } from '../components/EngineLogo';
 import { Accounts, engines } from './Accounts';
@@ -89,7 +89,11 @@ function Program({ id, name }: { id: string; name: string }) {
           </>
         )
       }
-      after={!fetching && engine.why_not_found && <p className="field-error">{engine.why_not_found}</p>}
+      after={
+        !fetching &&
+        !notInstalled(engine.why_not_found) &&
+        engine.why_not_found && <p className="field-error">{engine.why_not_found}</p>
+      }
     >
       {copy?.state !== 'off' && (
         <Button type="button" variant="outline" aria-describedby={title} disabled={checking} onClick={check}>

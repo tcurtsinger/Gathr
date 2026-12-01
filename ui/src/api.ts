@@ -470,8 +470,9 @@ export interface Engine {
   };
 }
 
-/** An engine with no copy yet says so in a why: it is downloading, not failing. */
+/** An engine with no copy yet says so in a why: downloading while a check runs, not failing; else not installed. */
 export const downloading = (why?: string | null) => !!why?.endsWith(' is downloading');
+export const notInstalled = (why?: string | null) => !!why?.endsWith(" isn't installed");
 
 export interface Account {
   id: string;

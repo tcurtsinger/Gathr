@@ -179,9 +179,17 @@ impl Task {
                 tools,
                 permission_mode,
             } => {
-                // With no turn and no message waiting to be read, the engine began one itself.
-                if self.turn.is_none() && self.unread.is_empty() && self.closing.is_none() {
-                    self.begin_woken_turn().await;
+                // With no turn, the engine began one itself: for a notice when no message sent into
+                // the last turn is unread, else to answer those. Once a background command has ended
+                // too, it can't be told which: the turn waits for the engine to say what it read.
+                if self.turn.is_none() && self.closing.is_none() {
+                    match self.unread.first() {
+                        None => self.begin_woken_turn().await,
+                        Some(&(.., opened)) if self.woke_from.is_none() => {
+                            self.begin_read_turn(&[], opened, 0).await
+                        }
+                        Some(_) => {}
+                    }
                 }
                 // Codex names its model as the thread opens, never on a call; Claude Code's calls do.
                 if self.engine_name() == "codex" {
@@ -258,7 +266,13 @@ impl Task {
             }
             Frame::ToolShape { tool, field } => self.tool_shape(tool, field),
             Frame::Read(text) => {
-                let read = self.read(&text);
+                let mut read = self.read(&text);
+                let reading = self.turn.as_ref().map(|t| t.reading);
+                // Gathr alone writes to the engine: read outside a turn Gathr sent, text that is none
+                // of the unread messages is all of them, in other words than were sent.
+                if read.is_empty() && reading != Some(false) {
+                    read = std::mem::take(&mut self.unread);
+                }
                 // Read inside the turn: part of what it was given (0020), recorded now, so the
                 // turn keeps it however it ends.
                 if let (false, Some(turn)) = (read.is_empty(), self.turn.as_ref()) {
@@ -271,15 +285,24 @@ impl Task {
                         .attr("gathr.context.ask.tokens_estimate", chars.div_ceil(4));
                     self.record(event);
                 }
-                if let Some(&(_, _, opened)) = read.first()
-                    && self.turn.is_none()
+                // Checked live (2.1.318): with no step to stop at, Claude Code ends the turn, then
+                // reads the messages sent into it and answers them as a turn of its own. That turn
+                // gets its row as it begins, or here, and the messages move to it.
+                if let Some(&(.., opened)) = read.first()
+                    && reading != Some(false)
                 {
-                    // Checked live (2.1.318): with no step to stop at, Claude Code ends the
-                    // turn, then reads the messages sent into it and answers them as a turn of
-                    // its own. That turn gets its row here, and the messages move to it.
                     let messages: Vec<String> = read.into_iter().map(|(m, ..)| m).collect();
-                    self.begin_read_turn(&messages, opened, text.chars().count())
-                        .await;
+                    match self.turn.as_mut() {
+                        Some(turn) => {
+                            turn.reading = false;
+                            let ids = turn.ids.clone();
+                            self.move_read(&ids, messages).await;
+                        }
+                        None => {
+                            self.begin_read_turn(&messages, opened, text.chars().count())
+                                .await
+                        }
+                    }
                 }
                 let turn = self.turn.as_ref().map(|t| t.ids.turn.clone());
                 self.publish(&chat, json!({ "type": "read", "turn": turn, "text": text }));
@@ -592,6 +615,17 @@ impl Task {
                 .chat(&turn.ids.chat)
                 .ok();
             return self.record(event.attr("gathr.turn.id", turn.ids.turn.clone()));
+        }
+        // Begun for the unread messages and answered without saying it read them: it read them all.
+        if end.ok
+            && !end.notice
+            && let Some(turn) = self.turn.as_mut().filter(|t| t.reading)
+        {
+            turn.reading = false;
+            let ids = turn.ids.clone();
+            let read = std::mem::take(&mut self.unread);
+            self.move_read(&ids, read.into_iter().map(|(m, ..)| m).collect())
+                .await;
         }
         self.keep_what_was_shown().await;
         let Some(mut turn) = self.turn.take() else {

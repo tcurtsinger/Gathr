@@ -26,7 +26,6 @@ pub struct Updates {
 
 #[derive(Default)]
 struct Shown {
-    checking: bool,
     checked_us: Option<i64>,
     /// The last check's failure: why, and its reference.
     failed: Option<(String, String)>,
@@ -70,6 +69,14 @@ impl Updates {
             .expect("the updates lock is never poisoned")
     }
 
+    /// Whether a check runs now: the engine's own, so where it has no copy yet, it says so truly.
+    fn checking(&self) -> &'static AtomicBool {
+        match self.engine {
+            "codex" => &gathr::codex::command::FETCHING,
+            _ => &gathr::claude::command::FETCHING,
+        }
+    }
+
     /// The copy in use and the last check, for Settings.
     pub fn view(&self) -> Value {
         // The check's state first, the copy after: a check that ends between the two reads then shows as
@@ -78,7 +85,7 @@ impl Updates {
             let shown = self.shown();
             let failed = shown.failed.as_ref();
             (
-                shown.checking,
+                self.checking().load(Ordering::Relaxed),
                 shown.checked_us.map(ids::utc),
                 failed.map(|(why, r)| json!({ "why": why, "ref": r })),
             )
@@ -103,7 +110,7 @@ impl Updates {
         if self.feed().is_none() {
             return false;
         }
-        self.shown().checking = true;
+        self.checking().store(true, Ordering::Relaxed);
         self.wake.notify_one();
         true
     }
@@ -120,7 +127,9 @@ pub async fn run(updates: std::sync::Arc<Updates>, chats: std::sync::Arc<crate::
         return;
     };
     loop {
-        updates.shown().checking = true;
+        updates.checking().store(true, Ordering::Relaxed);
+        // A turn held for a first copy says it is downloading now, and after, how that ended.
+        chats.retry_waiting();
         let check = updates.clone();
         let feed = feed.clone();
         let _ = tokio::task::spawn_blocking(move || check.check(&feed)).await;
@@ -165,8 +174,8 @@ impl Updates {
         };
         self.writer.record(event);
         let mut shown = self.shown();
-        shown.checking = false;
         shown.checked_us = Some(ids::now_us());
         shown.failed = failed;
+        self.checking().store(false, Ordering::Relaxed);
     }
 }
