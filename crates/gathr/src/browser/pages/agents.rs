@@ -802,7 +802,7 @@ async fn went(
     cdp: &Cdp,
     (id, session, leaving): (&str, &str, bool),
     how: How,
-    watch: Watch,
+    mut watch: Watch,
 ) -> Result<String, String> {
     let on = Some(session);
     let mut failed = None;
