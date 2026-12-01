@@ -434,7 +434,7 @@ function Main({ card, ctx }: { card: Card; ctx: Ctx }) {
         )}
         {!card.text && card.turn.why && !short(card) && <p className="room-body room-why">{card.turn.why}</p>}
         <Why card={card} ctx={ctx} />
-        <Shown chat={ctx.chat} blocks={card.blocks} />
+        <Shown chat={ctx.chat} blocks={card.blocks} onPage={ctx.acts.page} />
         {!running && <FilesCard steps={card.steps} agent={agent} onView={ctx.acts.changes} />}
         <Kept card={card} ctx={ctx} />
         {rest.length > 0 && (

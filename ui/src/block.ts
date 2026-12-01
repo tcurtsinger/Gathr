@@ -39,8 +39,8 @@ export interface Block {
     label?: string;
     steps: { expression: string; note?: string }[];
   };
-  /** Mermaid source or a picture's full path: one of the two. */
-  diagram?: { mermaid?: string; file?: string };
+  /** Mermaid source or a picture's full path: one of the two. A picture `browser_look` showed names its page. */
+  diagram?: { mermaid?: string; file?: string; page?: string };
   /** An HTML page's full path, shown sealed at `height` (360 unless set). */
   page?: { file: string; height?: number };
   /** A project the assistant proposed with `propose_project`; once made, what was made. */

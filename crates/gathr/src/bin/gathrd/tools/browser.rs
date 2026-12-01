@@ -6,8 +6,9 @@
 //! size, light or dark. Open and the acts ask as the agent's Approvals say (`ASKED_TOOLS`); the others never ask: a
 //! scroll only moves the view and a size only how the page is laid out, as a read only reads.
 //! Nothing of a page goes into the call's event: only its answer's length, as for every tool, and no failure's
-//! words; a picture is in no message, step or event (the raw frame record keeps an engine's frames whole, so a
-//! picture an engine echoes there is in it, as a read is).
+//! words; a picture is in no step or event, and in a message only when the agent shows it (`show_look`): then it
+//! is a file with the person's files of the chat, which go when the chat is deleted (the raw frame record keeps an
+//! engine's frames whole, so a picture an engine echoes there is in it, as a read is).
 //! The answer's first lines (the page's id, address and title, and a read's first words) are kept with
 //! the step in the chat, as every tool's are: the step's row reads the page from them.
 
@@ -131,6 +132,8 @@ pub struct Look {
     /// A control's ref from the page's last browser_read, as e12: scrolled into view first.
     #[serde(rename = "ref")]
     control: Option<String>,
+    /// True: the picture is also shown to the person, under your words in the chat.
+    show: Option<bool>,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -435,7 +438,8 @@ impl Tools {
         description = "A picture of what a page of the person's browser shows now: its view, not the whole page. \
                        Read a page with browser_read for its words and controls; look only when how it looks is \
                        the point. One pixel of the picture is one CSS pixel of the page, so a place in it is the x \
-                       and y browser_click takes. Give ref to scroll that control into view first."
+                       and y browser_click takes. Give ref to scroll that control into view first. Give show to \
+                       show the person a page you built or changed: the picture also goes under your words."
     )]
     async fn browser_look(
         &self,
@@ -451,6 +455,12 @@ impl Tools {
         let (said, picture) = match self.said(&caller, look).await {
             Ok(Said { text, picture }) => (Ok(text), picture),
             Err(why) => (Err(why), None),
+        };
+        let said = match (said, &picture) {
+            (Ok(text), Some(p)) if ask.show == Some(true) => {
+                Ok(self.show_look(&caller, text, p).await)
+            }
+            (said, _) => said,
         };
         // The picture after the words, and no structured content: Codex gives the model only that when a
         // result has it. The call's event counts the words alone.
