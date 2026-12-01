@@ -2,8 +2,9 @@
 //! `browser_open` goes to an address or back, forward or reload, `browser_read` gives a page as lines
 //! with a ref on each control, `browser_look` gives a picture of its view, `browser_scroll` turns its wheel, and
 //! `browser_click` (a hover and a drag too), `browser_type` and `browser_script` act in a page, and
-//! `browser_console` and `browser_network` give what a page said and fetched. Open and the acts ask as the agent's
-//! Approvals say (`ASKED_TOOLS`); the others never ask: a scroll only moves the view, as a read only reads.
+//! `browser_console` and `browser_network` give what a page said and fetched, and `browser_size` lays a page out at a
+//! size, light or dark. Open and the acts ask as the agent's Approvals say (`ASKED_TOOLS`); the others never ask: a
+//! scroll only moves the view and a size only how the page is laid out, as a read only reads.
 //! Nothing of a page goes into the call's event: only its answer's length, as for every tool, and no failure's
 //! words; a picture is in no message, step or event (the raw frame record keeps an engine's frames whole, so a
 //! picture an engine echoes there is in it, as a read is).
@@ -14,7 +15,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use axum::http::request::Parts;
-use gathr::browser::{Ask, By, Filter, Go, Hand, Place, Said};
+use gathr::browser::{Ask, By, Filter, Go, Hand, Place, Said, Sizing};
 use rmcp::handler::server::tool::Extension;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -147,6 +148,20 @@ pub struct Network {
     since: Option<u64>,
     /// A request's id from a list, as r12: that one, with its response's body.
     request: Option<String>,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+pub struct Size {
+    /// The page, by its id: the page you used last unless set.
+    page: Option<String>,
+    /// The page's width in CSS pixels, with height.
+    width: Option<u32>,
+    /// Its height in CSS pixels, with width.
+    height: Option<u32>,
+    /// True: the page is told the person prefers dark; false: light.
+    dark: Option<bool>,
+    /// True, alone: back at the Browser tab's size and the page's own light or dark.
+    fit: Option<bool>,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -297,6 +312,33 @@ impl Tools {
         };
         let said = self.call(&caller, scroll).await;
         Ok(self.respond(&caller, "browser_scroll", started, said).await)
+    }
+
+    #[tool(
+        description = "Lay out a page of the person's browser at a size, light or dark, to check how it looks there: \
+                       a phone is 390 by 844, a tablet 820 by 1180, a desktop 1440 by 900 (width and height in CSS \
+                       pixels, given together). dark alone changes only light or dark. browser_read, browser_look and \
+                       the rest then work at that size. It lasts until your turn ends; fit puts it back sooner. \
+                       Answers the size the page has."
+    )]
+    async fn browser_size(
+        &self,
+        Parameters(ask): Parameters<Size>,
+        Extension(parts): Extension<Parts>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let caller = caller_of(&parts)?;
+        let started = Instant::now();
+        let said = match sizing(&ask) {
+            Ok(sizing) => {
+                let size = Ask::Size {
+                    page: ask.page,
+                    sizing,
+                };
+                self.call(&caller, size).await
+            }
+            Err(why) => Err(why),
+        };
+        Ok(self.respond(&caller, "browser_size", started, said).await)
     }
 
     #[tool(
@@ -470,6 +512,30 @@ fn hand(ask: &Click) -> Result<Hand, String> {
         (.., Some(true)) => Hand::Hover,
         _ => Hand::Click,
     })
+}
+
+/// What a size call asks: fit alone; or width and height together, from 200 by 200 to 3840 by 2160, and or dark.
+fn sizing(ask: &Size) -> Result<Sizing, String> {
+    if ask.fit == Some(true) {
+        let alone = ask.width.is_none() && ask.height.is_none() && ask.dark.is_none();
+        return alone
+            .then_some(Sizing::Fit)
+            .ok_or_else(|| "Give fit alone.".into());
+    }
+    let size = match (ask.width, ask.height) {
+        (Some(width), Some(height))
+            if (200..=3840).contains(&width) && (200..=2160).contains(&height) =>
+        {
+            Some((width, height))
+        }
+        (Some(_), Some(_)) => return Err("Give a size from 200 by 200 to 3840 by 2160.".into()),
+        (None, None) => None,
+        _ => return Err("Give width and height together.".into()),
+    };
+    if size.is_none() && ask.dark.is_none() {
+        return Err("Give width and height, dark, or fit.".into());
+    }
+    Ok(Sizing::Set(size, ask.dark))
 }
 
 impl Tools {
