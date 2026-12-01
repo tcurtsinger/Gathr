@@ -601,6 +601,12 @@ impl Actor {
                 }
                 self.publish();
             }
+            "Page.lifecycleEvent"
+                if params["name"] == "load" && params["frameId"] == page.id.as_str() =>
+            {
+                let loader = params["loaderId"].as_str().unwrap_or_default();
+                self.agents.loaded(&page.id, loader);
+            }
             "Page.navigatedWithinDocument" => {
                 look(cdp, &self.said, page);
                 if params["frameId"] == page.id.as_str() {
@@ -688,6 +694,11 @@ impl Actor {
         let on = Some(session.as_str());
         let set_up = [
             cdp.call("Page.enable", json!({}), on),
+            cdp.call(
+                "Page.setLifecycleEventsEnabled",
+                json!({ "enabled": true }),
+                on,
+            ),
             cdp.call(
                 "Page.setInterceptFileChooserDialog",
                 json!({ "enabled": true }),

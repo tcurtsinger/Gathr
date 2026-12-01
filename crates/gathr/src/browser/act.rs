@@ -94,6 +94,8 @@ pub(crate) enum Seen {
     Opened(String),
     /// Its own dialog opened: the page waits for the person.
     Asking,
+    /// Its main frame's load event, by the loader that loaded it (`Page.lifecycleEvent` "load").
+    Loaded(String),
 }
 
 /// What an act did, in one line, and whether the page then asked the person something.
@@ -180,7 +182,18 @@ impl Watch {
         }
     }
 
-    /// Until the load the move started has ended, or the page moved within its document.
+    /// Until the load of `loader`, the move's own: a page's other loads (a new page's own blank first one)
+    /// don't end it. The watch is older than the move, so its load can't have come before.
+    pub async fn loaded_by(mut self, loader: &str) {
+        while let Some(seen) = self.seen.recv().await {
+            if matches!(&seen, Seen::Loaded(l) if l == loader) {
+                return;
+            }
+        }
+    }
+
+    /// Until the load the move started has ended, or the page moved within its document: back, forward and
+    /// reload, which give no loader to wait on.
     pub async fn loaded(mut self) {
         let mut started = false;
         while let Some(seen) = self.seen.recv().await {

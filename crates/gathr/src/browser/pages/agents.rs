@@ -189,6 +189,11 @@ impl Agents {
         self.tell(page, || Seen::Asking);
     }
 
+    /// The page's main frame fired its load event, for the load of `loader`.
+    pub(super) fn loaded(&mut self, page: &str, loader: &str) {
+        self.tell(page, || Seen::Loaded(loader.to_string()));
+    }
+
     /// `opener` opened `page`: an act watching it watches the new page from now on.
     pub(super) fn opened(&mut self, opener: &str, page: &str) {
         self.loads.retain(|l| !l.to.is_closed());
@@ -585,10 +590,11 @@ async fn went(
                     .as_str()
                     .filter(|e| !e.is_empty())
                     .map(String::from);
-                // A move that failed starts no load to wait for.
-                if failed.is_some() {
-                    return Ok(());
+                // A move that failed, or one within the document (no loader), starts no load to wait for.
+                if let (None, Some(loader)) = (&failed, went["loaderId"].as_str()) {
+                    watch.loaded_by(loader).await;
                 }
+                return Ok(());
             }
             How::Reload => _ = cdp.call("Page.reload", json!({}), on).await?,
             How::Step(step) => {
