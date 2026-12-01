@@ -84,6 +84,12 @@
   display: block;
   max-width: none;
 }
+.shown-on-page {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+}
 /* Mermaid that doesn't draw: its source, quietly. */
 .shown-source {
   max-height: 20rem;

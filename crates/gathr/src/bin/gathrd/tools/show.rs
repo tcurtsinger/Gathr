@@ -9,6 +9,7 @@ use std::time::Instant;
 
 use axum::http::request::Parts;
 use gathr::Error;
+use gathr::browser::Picture;
 use rmcp::handler::server::tool::Extension;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::CallToolResult;
@@ -16,6 +17,7 @@ use rmcp::{ErrorData, schemars, tool, tool_router};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use super::Caller;
 use super::server::{Tools, caller_of};
 
 const MOST_BYTES: usize = 100_000;
@@ -239,6 +241,74 @@ impl Tools {
         });
         Ok(self.respond(&caller, "show", started, said).await)
     }
+}
+
+impl Tools {
+    /// `browser_look`'s answer `said` with a line telling whether its picture is now shown under the caller's
+    /// words, as `show` shows a picture: a diagram block titled with the page's title, its file saved with the
+    /// person's files of the chat (`gathr::files::folder`), which go when the chat is deleted. The block names
+    /// the page, for the window to open its tab.
+    pub(super) async fn show_look(
+        &self,
+        caller: &Caller,
+        said: String,
+        picture: &Picture,
+    ) -> String {
+        let shown = match (
+            caller.on(),
+            looked_at(&said),
+            gathr::browser::decode(&picture.data),
+        ) {
+            (None, ..) => Err("you have no turn running in this chat".into()),
+            (_, None, _) | (.., None) => Err("the browser's answer didn't read".into()),
+            (Some(on), Some((page, title)), Some(bytes)) => {
+                let ext = if picture.mime == "image/png" {
+                    "png"
+                } else {
+                    "jpg"
+                };
+                let name = format!("{title}.{ext}");
+                let (chat, data) = (caller.chat.clone(), self.chats.data.path().to_path_buf());
+                self.chats
+                    .writer
+                    .call(move |c| {
+                        gathr::archive::refuse_archived(c, &chat)?;
+                        let dir = gathr::files::folder(c, &data, &chat)?;
+                        let file = dir.join(gathr::files::save(&dir, &name, &bytes)?);
+                        let body = json!({
+                            "kind": "diagram", "title": title, "diagram": { "file": file, "page": page },
+                        });
+                        let body = body.to_string();
+                        gathr::store::add_message(c, &chat, &on.turn, "assistant", "block", &body)
+                    })
+                    .await
+                    .unwrap_or_else(|| Err(Error::Other("the database didn't answer".into())))
+                    .map_err(|e| e.to_string())
+            }
+        };
+        match shown {
+            Ok(message) => {
+                let live = json!({ "type": "message", "chat": caller.chat, "message": message });
+                self.chats.publish(live);
+                format!("{said}\nShown to the person under your words.")
+            }
+            Err(why) => format!("{said}\nNot shown: {why}."),
+        }
+    }
+}
+
+/// The page's id and its title (its address when it has none, at most 80 characters) from a browser answer's
+/// line `Page <id> at <address>: <title>`.
+fn looked_at(said: &str) -> Option<(String, String)> {
+    let line = said.lines().rev().find_map(|l| l.strip_prefix("Page "))?;
+    let (id, rest) = line.split_once(" at ")?;
+    let (address, title) = rest.split_once(": ").unwrap_or((rest, ""));
+    let title = if title.trim().is_empty() {
+        address
+    } else {
+        title.trim()
+    };
+    Some((id.to_string(), title.chars().take(80).collect()))
 }
 
 /// The block's body as stored with the file it shows, if any, or what is wrong with it in a line or two.

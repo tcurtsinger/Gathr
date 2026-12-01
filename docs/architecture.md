@@ -163,7 +163,8 @@ a read is the page's accessibility tree, each same-origin frame read on its own 
 Who has control of a page is kept in memory; a turn's end tells the browser, in one place (`announce_turn`), and a
 one-agent Stop on `/api/chats/<id>/stop` ends that agent's turns. Clicking, hovering, dragging, scrolling, typing and script are DevTools calls as the
 person's own mouse and keys are (`browser/act.rs`), each watched for what follows it. A picture is the page's view at one
-pixel a CSS pixel (`browser/look.rs`), sent to the agent after the page's line and kept in no message, step or event.
+pixel a CSS pixel (`browser/look.rs`), sent to the agent after the page's line and kept in no step or event; one the
+agent shows is a shown picture under its words, its file with the person's files of the chat, gone with the chat.
 A page's console and network are collected from an agent's first call in it, in memory and capped, without any header but
 a response's `content-type` (`browser/pages/debug.rs`).
 The Computer tab shows what agents do on this PC through computer use: Gathr's own copy of cua-driver, fetched once,
