@@ -57,6 +57,7 @@ export type LiveEvent =
       tool: string;
       input: unknown;
       why?: string | null;
+      site?: string | null;
     }
   | { type: 'read'; chat: string; turn: string | null; text: string }
   // A chat was made, archived, restored (unarchived) or deleted.

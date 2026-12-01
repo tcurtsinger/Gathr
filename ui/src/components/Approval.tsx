@@ -1,4 +1,4 @@
-import { ChevronDown, FilePen, FilePlus } from 'lucide-react';
+import { ChevronDown, FilePen, FilePlus, Globe } from 'lucide-react';
 import { type CSSProperties, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ApprovalCard } from '@/components/assistant-ui/elements/approval-card';
@@ -15,6 +15,8 @@ export interface Approval {
   input?: unknown;
   /** Why it is asked, when the service says: Gathr's own asks begin `Gathr asks because`. */
   why?: string | null;
+  /** The site an agent's browser step is on: one Allow covers it for that agent in this chat. */
+  site?: string | null;
   /** The person's answer, until the service takes it; with its failure if it was refused. */
   answer?: { allow: boolean; failure?: Failure };
 }
@@ -81,7 +83,13 @@ export function AskApproval({
       />
     );
   }
-  const Icon = a.tool === 'Write' ? FilePlus : TITLES[a.tool] === 'Edit a file?' ? FilePen : undefined;
+  const Icon = a.site
+    ? Globe
+    : a.tool === 'Write'
+      ? FilePlus
+      : TITLES[a.tool] === 'Edit a file?'
+        ? FilePen
+        : undefined;
   return (
     <>
       <ApprovalCard
@@ -92,7 +100,7 @@ export function AskApproval({
         icon={Icon && <Icon className="size-4" />}
         command={change ? undefined : command}
         data-approval={a.request}
-        description={gathrsWhy(a.why)}
+        description={a.site ? 'Allow covers this site in this chat.' : gathrsWhy(a.why)}
         style={{ overflowWrap: 'anywhere' }}
         subtitle={agent}
         allowOnceLabel="Allow"
@@ -188,6 +196,8 @@ function Change({ file, lines, added, removed }: NonNullable<ReturnType<typeof c
 
 /** The tool of a command an agent asks the person to run themselves (`ask_to_run`). */
 const RUN_THIS = 'Run this yourself';
+/** What a browser step on a site asks, whichever browser tool it is: the site, once (the owner's pick). */
+const SITE = 'site';
 
 /** What an engine's own tools ask, in plain words (the owner's pick, 2026-11-23); any other is "Allow <tool>?". */
 const TITLES: Record<string, string> = {
@@ -201,8 +211,8 @@ const TITLES: Record<string, string> = {
   WebFetch: 'Fetch a page?',
   mcp__gathr__terminal_run: 'Run in a terminal?',
   mcp__gathr__terminal_send: 'Type in a terminal?',
-  mcp__gathr__browser_open: 'Open a page?',
   'Run this yourself': 'Run this yourself?',
+  [SITE]: 'Use this site?',
 };
 export const titleOf = (tool: string) => TITLES[tool] ?? `Allow ${tool}?`;
 
@@ -226,6 +236,7 @@ function gathrsWhy(why?: string | null) {
  * a file tool would write.
  */
 export function asked(a: Approval): { tool: string; command?: string } {
+  if (a.site) return { tool: SITE, command: a.site };
   const input = a.input as Record<string, unknown> | null | undefined;
   const adds = ADDS[a.tool];
   if (adds) {

@@ -279,6 +279,12 @@ impl Actor {
         page.map(|p| p.trim().to_string()).or_else(last)
     }
 
+    /// The address of the page the call names, else of the one the agent used last in its chat.
+    pub(in crate::browser) fn address_of(&self, by: &By, page: Option<String>) -> Option<String> {
+        let id = self.named(by, page)?;
+        self.page(&id).map(|p| p.url.clone())
+    }
+
     /// The agent has control of the page, and it is the one it used last.
     fn take(&mut self, by: &By, page: &str) {
         self.agents.control.insert(page.to_string(), by.clone());

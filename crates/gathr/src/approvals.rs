@@ -2,7 +2,8 @@
 //! writes outside the agent's folders: the one its engine runs in, its own folder and its
 //! project's Shared (0034), or into Gathr's data folder whatever those say. Claude Code asks Gathr
 //! through a hook before each such tool, whatever its mode or a project's rules would allow. One
-//! Allow of a write outside covers its folder for that agent in that chat (`Cover`).
+//! Allow of a write outside covers its folder for that agent in that chat (`Cover`), as one Allow of
+//! an agent's browser step covers its site.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -64,14 +65,17 @@ pub fn written(tool: &str, input: &Value, folders: &[PathBuf]) -> Option<PathBuf
     Some(folders.first()?.join(path))
 }
 
-/// What one Allow of a write outside the agent's folders covers, for that agent in that chat, so
-/// a file edited six times asks once (the owner's pick: once per folder).
+/// What one Allow covers, for that agent in that chat: of a write outside the agent's folders, so a
+/// file edited six times asks once (the owner's pick: once per folder); of a browser step, its site
+/// (the owner's pick: once a site).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cover {
     /// The top folder of a git checkout, and everything under it.
     Checkout(PathBuf),
     /// A folder in no checkout: the files directly in it, not its subfolders.
     Files(PathBuf),
+    /// A site in the person's browser, by its host (`browser::site`).
+    Site(String),
 }
 
 /// What an Allow of a write to `path` covers: the top of the git checkout it's in (the nearest
@@ -92,9 +96,10 @@ pub fn cover(path: &Path) -> Option<Cover> {
 }
 
 impl Cover {
-    pub fn folder(&self) -> &Path {
+    pub fn folder(&self) -> Option<&Path> {
         match self {
-            Cover::Checkout(folder) | Cover::Files(folder) => folder,
+            Cover::Checkout(folder) | Cover::Files(folder) => Some(folder),
+            Cover::Site(_) => None,
         }
     }
 
@@ -107,16 +112,19 @@ impl Cover {
         match self {
             Cover::Checkout(top) => inside(path, top) && !in_git(&top.join(path)),
             Cover::Files(folder) => directly_in(path, folder),
+            Cover::Site(_) => false,
         }
     }
 
-    /// What the card says Allow covers, after why Gathr asks.
-    pub fn said(&self) -> String {
+    /// What the card of a write says Allow covers, after why Gathr asks. A site's card says it itself.
+    pub fn said(&self) -> Option<String> {
         match self {
-            Cover::Checkout(top) => format!("Allow covers {} in this chat.", top.display()),
-            Cover::Files(folder) => {
-                format!("Allow covers files in {} in this chat.", folder.display())
-            }
+            Cover::Checkout(top) => Some(format!("Allow covers {} in this chat.", top.display())),
+            Cover::Files(folder) => Some(format!(
+                "Allow covers files in {} in this chat.",
+                folder.display()
+            )),
+            Cover::Site(_) => None,
         }
     }
 }
@@ -561,11 +569,8 @@ mod tests {
         );
         let climbs = repo.join("..").join("loose").join("a.md");
         assert!(!covers(&checkout, climbs), "climbs out");
-        assert!(
-            checkout.said().ends_with(" in this chat."),
-            "{}",
-            checkout.said()
-        );
+        let said = checkout.said().unwrap();
+        assert!(said.ends_with(" in this chat."), "{said}");
 
         let files = cover(&loose.join("a.md")).unwrap();
         assert_eq!(files, Cover::Files(real(&loose)), "no checkout: its folder");
@@ -575,7 +580,7 @@ mod tests {
             "a subfolder"
         );
         assert!(!covers(&files, root.join("d.md")), "the folder above");
-        assert!(files.said().starts_with("Allow covers files in "));
+        assert!(files.said().unwrap().starts_with("Allow covers files in "));
 
         // A link in a covered folder that leads out, to the data folder or elsewhere.
         link(&root.join("loose"), &repo.join("out"));

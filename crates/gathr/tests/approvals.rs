@@ -360,6 +360,109 @@ fn a_push_the_person_allowed_as_a_command_asks_no_twice() {
     std::fs::write(&go, "").unwrap();
 }
 
+/// The live `approval` recording's start and end around asks about `browser_open` at each address
+/// in turn, `ask-1` on: each waits for its answer before the next.
+fn browser_asks(dir: &Path, addresses: &[&str]) -> PathBuf {
+    let text = std::fs::read_to_string(recording("approval")).unwrap();
+    let rows: Vec<&str> = text.lines().collect();
+    let read = rows.iter().position(|r| r.contains("isReplay")).unwrap();
+    let mut out: Vec<String> = rows[..=read].iter().map(|r| r.to_string()).collect();
+    for (n, address) in addresses.iter().enumerate() {
+        let ask = json!({ "type": "control_request", "request_id": format!("ask-{}", n + 1),
+            "request": { "subtype": "can_use_tool", "tool_name": "mcp__gathr__browser_open",
+            "input": { "address": address } } });
+        out.push(json!({ "dir": "out", "line": ask.to_string() }).to_string());
+        out.push(json!({ "dir": "in", "line": "" }).to_string());
+    }
+    out.push(rows.last().unwrap().to_string());
+    let path = dir.join("browser-asks.jsonl");
+    std::fs::write(&path, out.join("\n")).unwrap();
+    path
+}
+
+/// Owner's pick ("once a site"): one Allow of an agent's browser step covers its site for that agent
+/// in that chat, answered with no card; another site asks, a Deny remembers nothing, and another
+/// agent is asked about the same site.
+#[test]
+fn one_allow_covers_a_site_for_that_agent_in_that_chat() {
+    let data = TempDir::new();
+    let addresses = [
+        "orders.example.test/desk",
+        "https://Orders.Example.test:8443/list",
+        "billing.orders.example.test",
+        "billing.orders.example.test/again",
+    ];
+    let service = TestService::with_engine(
+        &data.0,
+        &[("GATHR_REPLAY", &browser_asks(&data.0, &addresses))],
+    );
+    let account = service.add_account("Work");
+    sign_in_account(&data.0, &account);
+    let agent = |name: &str| {
+        let made = service.send(
+            "POST",
+            "/api/agents",
+            json!({ "name": name, "account": account }),
+        );
+        made.json()["id"].as_str().unwrap().to_string()
+    };
+    let (kit, rook) = (agent("Kit"), agent("Rook"));
+    let chat = service.new_chat();
+    let path = format!("/api/chats/{chat}/messages");
+    // The one approval open, once it is `request` of `agent`'s.
+    let waits = |agent: &str, request: &str| {
+        let history = service.wait_for(&chat, 10, request, |h| {
+            let open = h["approvals"].as_array().cloned().unwrap_or_default();
+            open.iter()
+                .any(|a| a["request_id"] == request && a["agent"] == agent)
+        });
+        let open = history["approvals"].as_array().unwrap().clone();
+        assert_eq!(open.len(), 1, "{open:?}");
+        open[0].clone()
+    };
+    let answer = |request: &str, allow: bool| {
+        let to = format!("/api/chats/{chat}/approvals/{request}");
+        let answered = service.send("POST", &to, json!({ "allow": allow }));
+        assert_eq!(answered.status, 200, "{}", answered.body);
+    };
+
+    service.send(
+        "POST",
+        &path,
+        json!({ "text": "Open the desk", "agent": kit }),
+    );
+    let first = waits(&kit, "ask-1");
+    assert_eq!(first["site"], "orders.example.test", "{first}");
+    answer("ask-1", true);
+    // ask-2, on the same site, was answered with no card, or the engine would still wait on it.
+    let other = waits(&kit, "ask-3");
+    assert_eq!(other["site"], "billing.orders.example.test", "a subdomain");
+    answer("ask-3", false);
+    waits(&kit, "ask-4");
+    answer("ask-4", true);
+    service.wait_for(&chat, 20, "Kit's turn", |h| {
+        h["turns"][0]["status"] == "done"
+    });
+
+    service.send(
+        "POST",
+        &path,
+        json!({ "text": "Open the desk", "agent": rook }),
+    );
+    let rooks = waits(&rook, "ask-1");
+    assert_eq!(rooks["site"], "orders.example.test", "another agent");
+
+    let sql = "SELECT attrs FROM event_log WHERE name = 'gathr.approvals.covered'";
+    let (ok, found) = gathr(&data.0, &["diag", "query", sql]);
+    assert!(ok, "{found}");
+    let rows = found["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{found}");
+    assert!(
+        !found.to_string().contains("example"),
+        "a site in an event: {found}"
+    );
+}
+
 /// The live `approval` recording with its question a Write of `file`, held once it's answered.
 fn write_recording(dir: &Path, file: &Path) -> PathBuf {
     let mut rows = Vec::new();

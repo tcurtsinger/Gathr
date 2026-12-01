@@ -364,16 +364,20 @@ export function NeedsYou(props: {
       code: false,
       text: firstLine(q.parts?.[0]?.question ?? q.question),
     })),
-    ...props.approvals.map((a) => ({
-      key: `a${a.request}`,
-      agent: props.turns[a.turn]?.agent ?? '',
-      card: `[data-approval="${a.request}"]`,
-      item: a.turn,
-      time: null,
-      what: titleOf(a.tool),
-      code: true,
-      text: asked(a).command ?? '',
-    })),
+    ...props.approvals.map((a) => {
+      // Its card's own words, so the row reads as the card it goes to.
+      const { tool, command } = asked(a);
+      return {
+        key: `a${a.request}`,
+        agent: props.turns[a.turn]?.agent ?? '',
+        card: `[data-approval="${a.request}"]`,
+        item: a.turn,
+        time: null,
+        what: titleOf(tool),
+        code: true,
+        text: command ?? '',
+      };
+    }),
   ];
   const go = (card: string, item: string) => {
     setOpen(false);

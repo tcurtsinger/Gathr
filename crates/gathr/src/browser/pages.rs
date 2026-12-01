@@ -253,6 +253,7 @@ impl Actor {
             Cmd::Placed(placed) => self.placed(placed),
             Cmd::TurnEnded(turn) => self.turn_ended(&turn),
             Cmd::TookBack(agent, chat) => self.took_back(agent, chat),
+            Cmd::AddressOf(by, page, answer) => _ = answer.send(self.address_of(&by, page)),
             Cmd::Stop(_) | Cmd::Ended(..) => {}
         }
     }
@@ -870,7 +871,7 @@ const SELECTION: &str = "(() => { const a = document.activeElement; \
 
 /// What the person typed as an address: a web address as typed, a site's name made one, and any other
 /// words searched for with Bing.
-fn address(typed: &str) -> String {
+pub(super) fn address(typed: &str) -> String {
     let typed = typed.trim();
     let lower = typed.to_ascii_lowercase();
     if lower.starts_with("http://") || lower.starts_with("https://") || typed.is_empty() {

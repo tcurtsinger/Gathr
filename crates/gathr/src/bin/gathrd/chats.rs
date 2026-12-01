@@ -165,9 +165,10 @@ pub struct Chats {
     pauses: Mutex<Vec<Pause>>,
     /// The version Gathr is updating to: the turns Gathr queued wait while it's set (0032).
     updating: Mutex<Option<String>>,
-    /// What each Allow of a write outside the agent's folders covers, by agent and chat: for the
-    /// rest of that chat, and in memory only, so a restart forgets it. A Deny remembers nothing;
-    /// another agent, or the same one in another chat, is asked again.
+    /// What each Allow of a write outside the agent's folders, or of a browser step on a site,
+    /// covers, by agent and chat: for the rest of that chat, and in memory only, so a restart
+    /// forgets it. A Deny remembers nothing; another agent, or the same one in another chat, is
+    /// asked again.
     covered: Mutex<HashMap<AgentInChat, Vec<gathr::approvals::Cover>>>,
 }
 
@@ -219,16 +220,22 @@ impl Chats {
 
     /// The folder an earlier Allow covers a write to `path` with, for `agent` in `chat`.
     pub fn covering(&self, agent: Option<&str>, chat: &str, path: &Path) -> Option<PathBuf> {
-        let key = (agent.map(String::from), chat.to_string());
-        let covers = self
-            .covered
-            .lock()
-            .expect("never poisoned")
-            .get(&key)
-            .cloned()?;
         let data = self.data.path();
+        let covers = self.covers(agent, chat);
         let found = covers.into_iter().find(|c| c.covers(path, data))?;
-        Some(found.folder().to_path_buf())
+        found.folder().map(Path::to_path_buf)
+    }
+
+    /// Whether an earlier Allow covers a browser step on `site` for `agent` in `chat`.
+    pub fn covers_site(&self, agent: Option<&str>, chat: &str, site: &str) -> bool {
+        let site = gathr::approvals::Cover::Site(site.to_string());
+        self.covers(agent, chat).contains(&site)
+    }
+
+    fn covers(&self, agent: Option<&str>, chat: &str) -> Vec<gathr::approvals::Cover> {
+        let key = (agent.map(String::from), chat.to_string());
+        let covered = self.covered.lock().expect("never poisoned");
+        covered.get(&key).cloned().unwrap_or_default()
     }
 
     /// The account a turn sent to no agent runs on, if there's one.
