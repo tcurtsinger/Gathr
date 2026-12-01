@@ -235,7 +235,12 @@ export function stepsLine(steps: Step[], running: boolean): string {
   const counts = new Map<string, number>();
   let other = 0;
   for (const s of steps) {
-    const kind = 'tool' in s ? COUNTED[s.tool] : undefined;
+    // A hover and a drag are calls of the click tool: they count as what their answer says was done.
+    const hand =
+      'tool' in s &&
+      s.tool === 'mcp__gathr__browser_click' &&
+      /^(Hovered|Dragged) /m.exec(s.result?.text ?? '');
+    const kind = hand ? [hand[1], 'time'] : 'tool' in s ? COUNTED[s.tool] : undefined;
     if (!kind) other++;
     else counts.set(kind.join(' '), (counts.get(kind.join(' ')) ?? 0) + 1);
   }

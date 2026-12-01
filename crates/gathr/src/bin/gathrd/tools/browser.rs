@@ -1,11 +1,12 @@
 //! The person's browser for agents (`gathr::browser`): `browser_pages` lists its pages and closes one,
 //! `browser_open` goes to an address or back, forward or reload, `browser_read` gives a page as lines
-//! with a ref on each control, `browser_look` gives a picture of its view, and `browser_click`,
-//! `browser_type` and `browser_script` act in a page, and `browser_console` and `browser_network` give what a
-//! page said and fetched. Open and the acts ask as the agent's Approvals say
-//! (`ASKED_TOOLS`); the others never ask. Nothing of a page goes into the call's event: only its answer's
-//! length, as for every tool, and no failure's words; a picture is in no message, step or event (the raw
-//! frame record keeps an engine's frames whole, so a picture an engine echoes there is in it, as a read is).
+//! with a ref on each control, `browser_look` gives a picture of its view, `browser_scroll` turns its wheel, and
+//! `browser_click` (a hover and a drag too), `browser_type` and `browser_script` act in a page, and
+//! `browser_console` and `browser_network` give what a page said and fetched. Open and the acts ask as the agent's
+//! Approvals say (`ASKED_TOOLS`); the others never ask: a scroll only moves the view, as a read only reads.
+//! Nothing of a page goes into the call's event: only its answer's length, as for every tool, and no failure's
+//! words; a picture is in no message, step or event (the raw frame record keeps an engine's frames whole, so a
+//! picture an engine echoes there is in it, as a read is).
 //! The answer's first lines (the page's id, address and title, and a read's first words) are kept with
 //! the step in the chat, as every tool's are: the step's row reads the page from them.
 
@@ -13,7 +14,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use axum::http::request::Parts;
-use gathr::browser::{Ask, By, Filter, Go, Place, Said};
+use gathr::browser::{Ask, By, Filter, Go, Hand, Place, Said};
 use rmcp::handler::server::tool::Extension;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -73,6 +74,23 @@ pub struct Click {
     double: Option<bool>,
     /// True: with the right button.
     right: Option<bool>,
+    /// True: the pointer moves onto it and nothing is pressed, for what opens on hover.
+    hover: Option<bool>,
+    /// Drags it here: a ref, as e14, or a place in the view, as 640,300.
+    to: Option<String>,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+pub struct Scroll {
+    /// The page, by its id: the page you used last unless set.
+    page: Option<String>,
+    /// A control's ref from the page's last browser_read: brought into view, and the wheel turns over it.
+    #[serde(rename = "ref")]
+    control: Option<String>,
+    /// CSS pixels down; negative for up.
+    down: Option<f64>,
+    /// CSS pixels right; negative for left.
+    right: Option<f64>,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -230,8 +248,9 @@ impl Tools {
     #[tool(
         description = concat!(
             "Click a control in a page of the person's browser by its ref from browser_read, or a place in the \
-             page by x and y. Nothing is clicked when something else is on top of it. Answers what was clicked \
-             and where the page is then.",
+             page by x and y. Nothing is clicked when something else is on top of it. With hover, the pointer only \
+             moves onto it, so what opens on hover is there to read. With to, it is dragged there: a slider, a \
+             list sorted by dragging, or an HTML drag and drop. Answers what was done and where the page is then.",
             careful!()
         )
     )]
@@ -242,24 +261,42 @@ impl Tools {
     ) -> Result<CallToolResult, ErrorData> {
         let caller = caller_of(&parts)?;
         let started = Instant::now();
-        let on = match (ask.control, ask.x, ask.y) {
-            (Some(control), ..) => Ok(Place::Ref(control)),
-            (None, Some(x), Some(y)) => Ok(Place::At(x, y)),
-            _ => Err("Give a ref, or x and y.".to_string()),
-        };
-        let said = match on {
-            Ok(on) => {
+        let hand = hand(&ask);
+        let said = match (place(ask.control, ask.x, ask.y), hand) {
+            (Ok(on), Ok(hand)) => {
                 let click = Ask::Click {
                     page: ask.page,
                     on,
-                    double: ask.double == Some(true),
-                    right: ask.right == Some(true),
+                    hand,
                 };
                 self.call(&caller, click).await
             }
-            Err(why) => Err(why),
+            (Err(why), _) | (_, Err(why)) => Err(why),
         };
         Ok(self.respond(&caller, "browser_click", started, said).await)
+    }
+
+    #[tool(
+        description = "Scroll a page of the person's browser with the mouse wheel: down and right in CSS pixels, \
+                       negative for up and left. With ref, the wheel turns over that control, so an area that \
+                       scrolls inside the page scrolls; ref alone brings the control into view. With nothing set, \
+                       one view down. Answers where the view is then, of the page's height."
+    )]
+    async fn browser_scroll(
+        &self,
+        Parameters(ask): Parameters<Scroll>,
+        Extension(parts): Extension<Parts>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let caller = caller_of(&parts)?;
+        let started = Instant::now();
+        let scroll = Ask::Scroll {
+            page: ask.page,
+            on: ask.control,
+            down: ask.down,
+            right: ask.right,
+        };
+        let said = self.call(&caller, scroll).await;
+        Ok(self.respond(&caller, "browser_scroll", started, said).await)
     }
 
     #[tool(
@@ -399,6 +436,40 @@ impl Tools {
             .respond(&caller, "browser_network", started, said)
             .await)
     }
+}
+
+/// A place as a click names it: a ref, else x and y.
+fn place(control: Option<String>, x: Option<f64>, y: Option<f64>) -> Result<Place, String> {
+    match (control, x, y) {
+        (Some(control), ..) => Ok(Place::Ref(control)),
+        (None, Some(x), Some(y)) => Ok(Place::At(x, y)),
+        _ => Err("Give a ref, or x and y.".to_string()),
+    }
+}
+
+/// What a click does: at most one of double, right, hover and to; a drag's end a ref or `x,y`.
+fn hand(ask: &Click) -> Result<Hand, String> {
+    let set = |b: Option<bool>| usize::from(b == Some(true));
+    let given = set(ask.double) + set(ask.right) + set(ask.hover) + usize::from(ask.to.is_some());
+    if given > 1 {
+        return Err("Give at most one of double, right, hover and to.".into());
+    }
+    if let Some(to) = &ask.to {
+        let at = to
+            .split_once(',')
+            .map(|(x, y)| (x.trim().parse(), y.trim().parse()));
+        return match at {
+            Some((Ok(x), Ok(y))) => Ok(Hand::Drag(Place::At(x, y))),
+            Some(_) => Err("Give to as a ref, as e14, or a place, as 640,300.".into()),
+            None => Ok(Hand::Drag(Place::Ref(to.trim().to_string()))),
+        };
+    }
+    Ok(match (ask.double, ask.right, ask.hover) {
+        (Some(true), ..) => Hand::Double,
+        (_, Some(true), _) => Hand::Right,
+        (.., Some(true)) => Hand::Hover,
+        _ => Hand::Click,
+    })
 }
 
 impl Tools {

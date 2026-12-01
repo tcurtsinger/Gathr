@@ -25,7 +25,7 @@ use crate::event::Event;
 use crate::writer::Writer;
 
 pub use look::Picture;
-pub use pages::agents::{Ask, By, Go, Place, Said};
+pub use pages::agents::{Ask, By, Go, Hand, Place, Said};
 pub use pages::debug::Filter;
 pub use pages::{Out, decode};
 pub use site::{Step, asked, site};

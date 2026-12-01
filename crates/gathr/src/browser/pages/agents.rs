@@ -1,5 +1,5 @@
-//! Agents in the person's browser (`browser_pages`, `browser_open`, `browser_read`, `browser_look`, and
-//! `browser_click`, `browser_type` and `browser_script`, which act), and who has control of each page: the agent whose call
+//! Agents in the person's browser (`browser_pages`, `browser_open`, `browser_read`, `browser_look`, `browser_scroll`,
+//! and `browser_click`, `browser_type` and `browser_script`, which act), and who has control of each page: the agent whose call
 //! last named it, until its turn in that chat ends, the person's Stop, the page closing or the browser
 //! stopping. There is no lock: the person's mouse and keys go to the page as ever, and another agent that
 //! names the page takes it. The actor only finds the page and marks who has control; the DevTools calls
@@ -64,8 +64,15 @@ pub enum Ask {
     Click {
         page: Option<String>,
         on: Place,
-        double: bool,
-        right: bool,
+        hand: Hand,
+    },
+    /// The wheel turned by `down` and `right`, over `on` (a ref) when given; `on` alone brought into view; with
+    /// nothing, one view down. Never asked about.
+    Scroll {
+        page: Option<String>,
+        on: Option<String>,
+        down: Option<f64>,
+        right: Option<f64>,
     },
     /// Types `text` in `field` (a ref), or chooses it there, then presses `keys`.
     Type {
@@ -101,6 +108,16 @@ pub enum Ask {
 pub enum Place {
     Ref(String),
     At(f64, f64),
+}
+
+/// What the click tool does at its place: a click, a double click, a click of the right button, the pointer moved
+/// onto it and nothing pressed, or a drag from it to another place.
+pub enum Hand<P = Place> {
+    Click,
+    Double,
+    Right,
+    Hover,
+    Drag(P),
 }
 
 /// An answer to an agent: its words, and a picture after them.
@@ -300,12 +317,13 @@ impl Actor {
                 go,
             } => self.open_for(by, (address, page, new, go), reply).await,
             Ask::Read { page, find, text } => self.read_for(by, page, Asked { find, text }, reply),
-            Ask::Click {
+            Ask::Click { page, on, hand } => self.act_for(by, page, Want::Click(on, hand), reply),
+            Ask::Scroll {
                 page,
                 on,
-                double,
+                down,
                 right,
-            } => self.act_for(by, page, Want::Click(on, double, right), reply),
+            } => self.scroll_for(by, page, on, (down, right), reply),
             Ask::Type {
                 page,
                 field,
@@ -564,15 +582,20 @@ impl Actor {
             return reply.send(Err(ASKING.into()));
         }
         let session = page.session.clone();
+        let spot = |place: Place| match place {
+            Place::Ref(named) => self.agents.found(&id, &named).map(|(n, c)| Spot::Ref(n, c)),
+            Place::At(x, y) => Ok(Spot::At(x, y)),
+        };
         let act = match want {
-            Want::Click(on, double, right) => {
-                let spot = match on {
-                    Place::Ref(named) => {
-                        self.agents.found(&id, &named).map(|(n, c)| Spot::Ref(n, c))
-                    }
-                    Place::At(x, y) => Ok(Spot::At(x, y)),
+            Want::Click(on, hand) => {
+                let hand = match hand {
+                    Hand::Click => Ok(Hand::Click),
+                    Hand::Double => Ok(Hand::Double),
+                    Hand::Right => Ok(Hand::Right),
+                    Hand::Hover => Ok(Hand::Hover),
+                    Hand::Drag(to) => spot(to).map(Hand::Drag),
                 };
-                spot.map(|spot| Act::Click(spot, (double, right)))
+                hand.and_then(|hand| Ok(Act::Click(spot(on)?, hand)))
             }
             Want::Type(field, text, add, keys) => {
                 let keys = act::keys(keys.as_deref().unwrap_or_default());
@@ -597,18 +620,60 @@ impl Actor {
             reply.send(acted(&cdp, (id, &session), act, (&ring, watch)).await);
         });
     }
+
+    /// The wheel turned in the page the call names, or a control brought into view: the page's line, then where
+    /// the view is. It takes control as a read does.
+    fn scroll_for(
+        &mut self,
+        by: By,
+        page: Option<String>,
+        control: Option<String>,
+        (down, right): (Option<f64>, Option<f64>),
+        reply: Reply,
+    ) {
+        let Some(id) = self.named(&by, page) else {
+            return reply.send(Err(NAME_ONE.into()));
+        };
+        let (Some(cdp), Some(page)) = (self.cdp(), self.page(&id)) else {
+            return reply.send(Err(missing(&id)));
+        };
+        if page.dialog.is_some() {
+            return reply.send(Err(ASKING.into()));
+        }
+        let session = page.session.clone();
+        let control = control.filter(|c| !c.trim().is_empty());
+        let control = match control.map(|c| self.agents.found(&id, &c)).transpose() {
+            Ok(control) => control,
+            Err(why) => return reply.send(Err(why)),
+        };
+        self.take(&by, &id);
+        let by = (down.is_some() || right.is_some())
+            .then(|| (right.unwrap_or_default(), down.unwrap_or_default()));
+        tokio::spawn(async move {
+            let on = Some(session.as_str());
+            let scrolled = async {
+                let over = match &control {
+                    Some((n, control)) => Some(act::place(&cdp, on, n, control).await?.0),
+                    None => None,
+                };
+                let view = act::scroll(&cdp, on, over, by).await?;
+                Ok(format!("{}\n{view}", info(&cdp, &id).await?))
+            };
+            reply.send(scrolled.await);
+        });
+    }
 }
 
-/// An act as asked: a click on a place, typing in a field (a ref) with keys, or a script.
+/// An act as asked: a click, a hover or a drag on a place, typing in a field (a ref) with keys, or a script.
 enum Want {
-    Click(Place, bool, bool),
+    Click(Place, Hand),
     Type(Option<String>, Option<String>, bool, Option<String>),
     Script(String),
 }
 
 /// An act, its control found.
 enum Act {
-    Click(Spot, (bool, bool)),
+    Click(Spot, Hand<Spot>),
     Type(Option<(String, Ref)>, Option<String>, bool, Vec<act::Key>),
     Script(String),
 }
@@ -626,8 +691,8 @@ async fn acted(
             let value = act::script(cdp, on, &script).await?;
             return Ok(format!("{}\n{value}", info(cdp, &id).await?));
         }
-        Act::Click(spot, how) => (
-            act::click(cdp, on, &spot, how, (ring, &mut watch)).await?,
+        Act::Click(spot, hand) => (
+            act::click(cdp, on, &spot, &hand, (ring, &mut watch)).await?,
             true,
         ),
         Act::Type(field, text, add, keys) => {

@@ -1,7 +1,8 @@
-//! What an agent does in a page (`browser_click`, `browser_type`, `browser_script`), as the person's own
-//! mouse and keys do it: a control by its ref from the page's last read is scrolled into view and pressed at
-//! its centre, a field is focused and typed in, a choice is picked so the page hears it. What follows an act,
-//! a page going somewhere or asking the person something, is watched (`Watch`).
+//! What an agent does in a page (`browser_click`, `browser_type`, `browser_script`, `browser_scroll`), as the
+//! person's own mouse and keys do it: a control by its ref from the page's last read is scrolled into view and
+//! pressed at its centre, hovered or dragged, a field is focused and typed in, a choice is picked so the page hears
+//! it, the wheel turns. What follows an act, a page going somewhere or asking the person something, is watched
+//! (`Watch`).
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -10,10 +11,18 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use super::cdp::Cdp;
+use super::pages::agents::Hand;
 use super::read::Ref;
 
 /// How soon after an act a load must start to be waited for.
 const SOON: Duration = Duration::from_millis(500);
+/// How many moves a drag makes on its way, so a page that follows the pointer sees it travel.
+const STEPS: u8 = 10;
+/// How often the view is read after the wheel turns, at most how many times, and how many times in a row it may
+/// not have moved before the wheel is taken to have moved nothing.
+const STILL: Duration = Duration::from_millis(50);
+const SETTLING: usize = 40;
+const UNMOVED: usize = 8;
 /// How long a load is waited for, as `browser_open` waits.
 const LOAD: Duration = Duration::from_secs(15);
 /// How long a script may run.
@@ -241,14 +250,20 @@ pub(crate) fn keys(said: &str) -> Result<Vec<Key>, String> {
         .map_err(String::from)
 }
 
-/// Clicks a control, unless something else is on top of it, or a place. The control is ringed in the window.
+/// Clicks a control, unless something else is on top of it, or a place; or moves the pointer onto it, or drags it
+/// to another. The control, a drag's start, is ringed in the window.
 pub(crate) async fn click(
     cdp: &Cdp,
     on: Option<&str>,
     spot: &Spot,
-    (double, right): (bool, bool),
+    hand: &Hand<Spot>,
     (ring, watch): (&(dyn Fn(Value) + Sync), &mut Watch),
 ) -> Result<Acted, String> {
+    // A drag's end is brought into view first: bringing its start into view then moves the page again only when
+    // both can't show at once.
+    if let Hand::Drag(Spot::Ref(n, control)) = hand {
+        place(cdp, on, n, control).await?;
+    }
     let (at, what) = match spot {
         Spot::Ref(n, control) => {
             let (at, edges) = place(cdp, on, n, control).await?;
@@ -263,10 +278,86 @@ pub(crate) async fn click(
             at_place(cdp, on, (*x, *y), None).await?.unwrap_or_default(),
         ),
     };
-    let pressed = watch.during(press(cdp, on, at, double, right)).await?;
-    let said = format!("Clicked {what}.");
-    let asking = pressed.is_none();
+    // Whether the page asked the person something meanwhile, and what was done.
+    let (asking, said) = match hand {
+        Hand::Hover => {
+            let moved = mouse("mouseMoved", at, "none", 0, 0);
+            let moved = cdp.call("Input.dispatchMouseEvent", moved, on);
+            let asking = watch.during(moved).await?.is_none();
+            (asking, format!("Hovered {what}."))
+        }
+        Hand::Drag(to) => {
+            let (end, named) = match to {
+                Spot::Ref(n, control) => (edges(cdp, on, n, control).await?.0, control.named()),
+                Spot::At(x, y) => ((*x, *y), format!("{x}, {y}")),
+            };
+            let asking = watch.during(drag(cdp, on, at, end)).await?.is_none();
+            (asking, format!("Dragged {what} to {named}."))
+        }
+        Hand::Click | Hand::Double | Hand::Right => {
+            let (double, right) = (matches!(hand, Hand::Double), matches!(hand, Hand::Right));
+            let asking = watch
+                .during(press(cdp, on, at, double, right))
+                .await?
+                .is_none();
+            (asking, format!("Clicked {what}."))
+        }
+    };
     Ok(Acted { said, asking })
+}
+
+/// Turns the wheel by `by` (right, down) over `over`, else over the middle of the view, as the person's: a page
+/// that listens to the wheel, or loads more as it nears its end, hears it. With neither, one view's height down;
+/// with `over` alone, nothing turns. Then, once the view is still, where it is: `View at 800 of 3400.`
+pub(crate) async fn scroll(
+    cdp: &Cdp,
+    on: Option<&str>,
+    over: Option<(f64, f64)>,
+    by: Option<(f64, f64)>,
+) -> Result<String, String> {
+    let mut seen = view(cdp, on).await?;
+    let by = by.or(over.is_none().then_some((0.0, seen[3])));
+    if let Some((right, down)) = by {
+        let (x, y) = over.unwrap_or((seen[2] / 2.0, seen[3] / 2.0));
+        let wheel =
+            json!({ "type": "mouseWheel", "x": x, "y": y, "deltaX": right, "deltaY": down });
+        cdp.call("Input.dispatchMouseEvent", wheel, on).await?;
+        // The page starts moving a while after the wheel's event is handled (about 150 ms seen on Edge), and
+        // glides: once it has moved, until it is still; an area inside the page, or a page at its end, never
+        // moves the view, and is given up on sooner.
+        let (mut still, mut moved) = (0, false);
+        for _ in 0..SETTLING {
+            tokio::time::sleep(STILL).await;
+            let now = view(cdp, on).await?;
+            moved |= now != seen;
+            still = if now == seen { still + 1 } else { 0 };
+            seen = now;
+            if still >= if moved { 2 } else { UNMOVED } {
+                break;
+            }
+        }
+    }
+    let [x, y, width, _, across, long] = seen.map(f64::round);
+    let mut said = format!("View at {y} of {long}");
+    if across > width {
+        said.push_str(&format!(", {x} of {across} across"));
+    }
+    Ok(format!("{said}."))
+}
+
+/// Where the view is in the page, in CSS pixels: its left and top, its width and height, and the page's.
+async fn view(cdp: &Cdp, on: Option<&str>) -> Result<[f64; 6], String> {
+    let metrics = cdp.call("Page.getLayoutMetrics", json!({}), on).await?;
+    let (view, page) = (&metrics["cssVisualViewport"], &metrics["cssContentSize"]);
+    let n = |v: &Value| v.as_f64().unwrap_or_default();
+    Ok([
+        n(&view["pageX"]),
+        n(&view["pageY"]),
+        n(&view["clientWidth"]),
+        n(&view["clientHeight"]),
+        n(&page["width"]),
+        n(&page["height"]),
+    ])
 }
 
 /// Types `text` in a field, replacing what it holds unless `add`, or chooses it in a choice; then presses
@@ -384,16 +475,33 @@ pub(crate) async fn place(
     control: &Ref,
 ) -> Result<((f64, f64), Value), String> {
     let node = json!({ "backendNodeId": control.node });
-    let gone = ["No node", "does not belong", "detached"];
-    let failed = |why: String| match gone.iter().any(|g| why.contains(g)) {
-        true => format!("No {n} on this page now. Read it again."),
-        false => format!("{} isn't shown on the page now.", control.named()),
-    };
+    let failed = |why| failed(n, control, why);
     // A node of a document the page has left still answers where it was: it must be the page's now.
     object(cdp, on, control.node).await.map_err(failed)?;
-    cdp.call("DOM.scrollIntoViewIfNeeded", node.clone(), on)
+    cdp.call("DOM.scrollIntoViewIfNeeded", node, on)
         .await
         .map_err(failed)?;
+    edges(cdp, on, n, control).await
+}
+
+/// Why a control can't be placed: the page no longer has it, or it shows nowhere.
+fn failed(n: &str, control: &Ref, why: String) -> String {
+    let gone = ["No node", "does not belong", "detached"];
+    match gone.iter().any(|g| why.contains(g)) {
+        true => format!("No {n} on this page now. Read it again."),
+        false => format!("{} isn't shown on the page now.", control.named()),
+    }
+}
+
+/// Where a control is now, as `place` gives it, without bringing it into view.
+async fn edges(
+    cdp: &Cdp,
+    on: Option<&str>,
+    n: &str,
+    control: &Ref,
+) -> Result<((f64, f64), Value), String> {
+    let failed = |why| failed(n, control, why);
+    let node = json!({ "backendNodeId": control.node });
     let quads = cdp
         .call("DOM.getContentQuads", node, on)
         .await
@@ -471,20 +579,42 @@ async fn press(
     right: bool,
 ) -> Result<(), String> {
     let (button, held) = if right { ("right", 2) } else { ("left", 1) };
-    let mouse = |kind: &str, button: &str, buttons: u8, count: u8| json!({ "type": kind, "x": x, "y": y, "button": button, "buttons": buttons, "clickCount": count });
-    cdp.call(
-        "Input.dispatchMouseEvent",
-        mouse("mouseMoved", "none", 0, 0),
-        on,
-    )
-    .await?;
+    let at = (x, y);
+    let moved = mouse("mouseMoved", at, "none", 0, 0);
+    cdp.call("Input.dispatchMouseEvent", moved, on).await?;
     for count in 1..=(1 + u8::from(double)) {
-        let down = mouse("mousePressed", button, held, count);
+        let down = mouse("mousePressed", at, button, held, count);
         cdp.call("Input.dispatchMouseEvent", down, on).await?;
-        let up = mouse("mouseReleased", button, 0, count);
+        let up = mouse("mouseReleased", at, button, 0, count);
         cdp.call("Input.dispatchMouseEvent", up, on).await?;
     }
     Ok(())
+}
+
+/// The left button pressed at `from`, held while the mouse moves to `to` in steps, and let go there: a page that
+/// follows the pointer itself hears each move, and an HTML drag (`draggable`) starts and drops, as checked on Edge.
+async fn drag(cdp: &Cdp, on: Option<&str>, from: (f64, f64), to: (f64, f64)) -> Result<(), String> {
+    let moved = mouse("mouseMoved", from, "none", 0, 0);
+    cdp.call("Input.dispatchMouseEvent", moved, on).await?;
+    let down = mouse("mousePressed", from, "left", 1, 1);
+    cdp.call("Input.dispatchMouseEvent", down, on).await?;
+    for step in 1..=STEPS {
+        let part = f64::from(step) / f64::from(STEPS);
+        let at = (
+            from.0 + (to.0 - from.0) * part,
+            from.1 + (to.1 - from.1) * part,
+        );
+        let moved = mouse("mouseMoved", at, "left", 1, 0);
+        cdp.call("Input.dispatchMouseEvent", moved, on).await?;
+    }
+    let up = mouse("mouseReleased", to, "left", 0, 1);
+    cdp.call("Input.dispatchMouseEvent", up, on).await?;
+    Ok(())
+}
+
+/// A mouse event at a place in the view, with the button it is about and the buttons held.
+fn mouse(kind: &str, (x, y): (f64, f64), button: &str, buttons: u8, count: u8) -> Value {
+    json!({ "type": kind, "x": x, "y": y, "button": button, "buttons": buttons, "clickCount": count })
 }
 
 /// `text` chosen in a choice: `Chose "In Progress" in combobox "State"`. None for a field to type in; an
