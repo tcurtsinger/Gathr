@@ -583,7 +583,9 @@ impl Actor {
                     self.fit();
                 }
             }
-            "Browser.downloadWillBegin" | "Browser.downloadProgress" => self.download(&method, &params),
+            "Browser.downloadWillBegin" | "Browser.downloadProgress" => {
+                self.download(&method, &params)
+            }
             _ => {
                 if let Some(session) = session {
                     self.on_page(&cdp, &session, &method, &params);

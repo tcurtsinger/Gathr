@@ -91,7 +91,11 @@ impl Actor {
             return;
         };
         if method == "Browser.downloadWillBegin" {
-            let going = self.downloads.list.iter().filter(|d| d.state == State::Going);
+            let going = self
+                .downloads
+                .list
+                .iter()
+                .filter(|d| d.state == State::Going);
             let taken: Vec<&Path> = going.map(|d| d.path.as_path()).collect();
             let name = params["suggestedFilename"].as_str().unwrap_or_default();
             let path = free(&folder, name, &taken);

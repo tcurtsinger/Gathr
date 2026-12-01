@@ -264,12 +264,16 @@ impl Agents {
 
     /// A download began from the page, to `path`.
     pub(super) fn downloading(&mut self, page: &str, id: &str, path: &Path) {
-        self.tell(page, || Seen::Downloading(id.to_string(), path.to_path_buf()));
+        self.tell(page, || {
+            Seen::Downloading(id.to_string(), path.to_path_buf())
+        });
     }
 
     /// A download from the page is done, at `path`.
     pub(super) fn downloaded(&mut self, page: &str, id: &str, path: &Path) {
-        self.tell(page, || Seen::Downloaded(id.to_string(), path.to_path_buf()));
+        self.tell(page, || {
+            Seen::Downloaded(id.to_string(), path.to_path_buf())
+        });
     }
 
     /// `opener` opened `page`: an act watching it watches the new page from now on.
