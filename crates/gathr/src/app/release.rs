@@ -2,15 +2,14 @@
 //! platform's archive (`gathrd` and its built UI) with its SHA-256, size and signature.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::sync::atomic::AtomicBool;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use minisign_verify::{PublicKey, Signature};
 
 use super::Copies;
 use crate::fetch::{self, Failure, Redirects, failed, parse_version};
-use crate::{ids, platform};
+use crate::{ids, platform, run};
 
 /// The newest release's files: GitHub redirects `latest` to it.
 const GATHR_RELEASES: &str = "https://github.com/tcurtsinger/Gathr/releases/latest/download";
@@ -184,22 +183,14 @@ fn unbase64(text: &str) -> Option<Vec<u8>> {
 
 /// The system's own tar unpacks it: Windows 10 and later and macOS both ship bsdtar.
 fn unpack(archive: &Path, into: &Path) -> Result<(), String> {
-    let mut command = Command::new(platform::tar());
-    command
-        .arg("-xzf")
-        .arg(archive)
-        .arg("-C")
-        .arg(into)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
-    platform::no_window(&mut command);
-    let out = command
-        .output()
-        .map_err(|e| format!("tar didn't start: {e}"))?;
-    if !out.status.success() {
-        let error = String::from_utf8_lossy(&out.stderr);
-        return Err(format!("tar failed ({}): {}", out.status, error.trim()));
+    let (from, to) = (archive.to_string_lossy(), into.to_string_lossy());
+    let env = std::env::vars_os().collect();
+    // 60 s, as Codex's own unpack (`codex::copies`).
+    let limit = Duration::from_secs(60);
+    let args = ["-xzf", &from, "-C", &to];
+    let out = run::blocking(&platform::tar(), &args, Path::new("."), &env, limit)?;
+    if out.code != Some(0) {
+        return Err(format!("tar failed ({}): {}", out.ended(), out.err.trim()));
     }
     if !into.join(Copies::program_name()).is_file() {
         return Err(format!("the archive has no {}", Copies::program_name()));
@@ -209,36 +200,14 @@ fn unpack(archive: &Path, into: &Path) -> Result<(), String> {
 
 /// The copy runs here and names the release's version as its own (`gathrd x.y.z`).
 fn probe(program: &Path, version: &str) -> Result<(), String> {
-    let mut command = Command::new(program);
-    command
-        .arg("--version")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    platform::no_window(&mut command);
-    let mut child = command
-        .spawn()
-        .map_err(|e| format!("it didn't start: {e}"))?;
-    let deadline = Instant::now() + PROBE_WAIT;
-    while matches!(child.try_wait(), Ok(None)) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    if matches!(child.try_wait(), Ok(None)) {
-        let _ = child.kill();
-        let _ = child.wait();
+    let env = std::env::vars_os().collect();
+    let out = run::blocking(program, &["--version"], Path::new("."), &env, PROBE_WAIT)?;
+    let named = out.out.split_whitespace().last().unwrap_or_default();
+    if out.code != Some(0) || named != version {
+        let ended = out.ended();
         return Err(format!(
-            "--version didn't end in {} s",
-            PROBE_WAIT.as_secs()
-        ));
-    }
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    let said = String::from_utf8_lossy(&out.stdout);
-    let named = said.split_whitespace().last().unwrap_or_default();
-    if !out.status.success() || named != version {
-        return Err(format!(
-            "--version said {:?} ({}), not {version}",
-            said.trim(),
-            out.status
+            "--version said {:?} ({ended}), not {version}",
+            out.out
         ));
     }
     Ok(())

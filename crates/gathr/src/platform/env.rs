@@ -7,8 +7,8 @@
 //! asked for its own. Either way, what the service's PATH has that they don't is kept after them.
 
 use std::ffi::OsString;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::path::Path;
+use std::time::Duration;
 
 pub type Vars = Vec<(OsString, OsString)>;
 
@@ -103,10 +103,8 @@ fn read(inherited: Vars) -> Fresh {
 pub fn login_path() -> Result<String, String> {
     const MARK: &str = "__GATHR_PATH__";
     let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/zsh".into());
-    let mut command = Command::new(&shell);
-    command.args(["-ilc", &format!("printf '\\n%s%s\\n' {MARK} \"$PATH\"")]);
-    let out = run(command, Duration::from_secs(5))?;
-    let text = String::from_utf8_lossy(&out);
+    let print = format!("printf '\\n%s%s\\n' {MARK} \"$PATH\"");
+    let text = run(Path::new(&shell), &["-ilc", &print], Duration::from_secs(5))?;
     text.lines()
         .find_map(|line| line.strip_prefix(MARK))
         .map(str::to_string)
@@ -130,9 +128,12 @@ pub(super) fn export(key: &str) -> Result<Vec<u8>, String> {
 #[cfg(windows)]
 fn export_once(key: &str) -> Result<Vec<u8>, String> {
     let file = std::env::temp_dir().join(format!("gathr-reg-{}.reg", crate::ids::span_id()));
-    let mut command = reg();
-    command.args(["export", key]).arg(&file).arg("/y");
-    let ran = run(command, Duration::from_secs(10));
+    let path = file.to_string_lossy();
+    let ran = run(
+        &reg(),
+        &["export", key, &path, "/y"],
+        Duration::from_secs(10),
+    );
     let read = std::fs::read(&file);
     let _ = std::fs::remove_file(&file);
     ran.map_err(|e| format!("{key} wasn't exported: {e}"))?;
@@ -141,45 +142,26 @@ fn export_once(key: &str) -> Result<Vec<u8>, String> {
 
 /// `reg.exe` by its full path, so the PATH can't swap it.
 #[cfg(windows)]
-pub(super) fn reg() -> Command {
+pub(super) fn reg() -> std::path::PathBuf {
     let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-    Command::new(std::path::PathBuf::from(root).join(r"System32\reg.exe"))
+    std::path::PathBuf::from(root).join(r"System32\reg.exe")
 }
 
-/// Runs a short command with no input: its output, or why not, killed past `limit`. Only for
-/// commands that change nothing (a shell printing its PATH, `reg export`) or Gathr's own entry at
-/// login (`reg import`, opening System Settings).
-pub(super) fn run(mut command: Command, limit: Duration) -> Result<Vec<u8>, String> {
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    super::no_window(&mut command);
-    let name = command.get_program().to_string_lossy().into_owned();
-    let mut child = command
-        .spawn()
-        .map_err(|e| format!("{name} didn't start: {e}"))?;
-    let deadline = Instant::now() + limit;
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
-            Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("{name} didn't answer in {} s", limit.as_secs()));
-            }
-            Err(e) => return Err(format!("{name} wasn't waited for: {e}")),
-        }
+/// Runs a short program with the service's environment (`run::blocking`): what it printed, or why
+/// not. Only for programs that change nothing (a shell printing its PATH, `reg export`) or Gathr's
+/// own entry at login (`reg import`, opening System Settings).
+pub(super) fn run(program: &Path, args: &[&str], limit: Duration) -> Result<String, String> {
+    let env = std::env::vars_os().collect();
+    let ran = crate::run::blocking(program, args, Path::new("."), &env, limit)?;
+    match ran.code {
+        Some(0) => Ok(ran.out),
+        _ => Err(format!(
+            "{} failed ({}): {}",
+            program.display(),
+            ran.ended(),
+            ran.err.trim()
+        )),
     }
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("{name}: {e}"))?;
-    if !out.status.success() {
-        let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        return Err(format!("{name} failed ({}): {said}", out.status));
-    }
-    Ok(out.stdout)
 }
 
 /// The export, if it's of `key`: its first `[…]` line names the key, which `reg` writes with the
@@ -365,7 +347,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("gathr-s37-{}", crate::ids::span_id()));
         let (decoy, fresh_repo) = (root.join("decoy"), root.join("fresh"));
         std::fs::create_dir_all(&fresh_repo).unwrap();
-        let mut init = Command::new("git");
+        let mut init = std::process::Command::new("git");
         for var in LOCAL_GIT_VARS {
             init.env_remove(var);
         }
@@ -375,7 +357,7 @@ mod tests {
         inherited.push(("GIT_DIR".into(), decoy.join(".git").into()));
         inherited.push(("git_work_tree".into(), decoy.clone().into()));
         let vars = fresh(inherited).vars;
-        let made = Command::new("git")
+        let made = std::process::Command::new("git")
             .args(["init", "-q"])
             .current_dir(&fresh_repo)
             .env_clear()

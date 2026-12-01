@@ -2,6 +2,8 @@
 //! value in their Run key on Windows, a LaunchAgent on macOS: both theirs alone, with no admin.
 
 use std::path::Path;
+#[cfg(any(windows, target_os = "macos"))]
+use std::time::Duration;
 
 /// Gathr's entry at login for one data folder.
 pub struct Item {
@@ -75,11 +77,8 @@ fn entries(
 fn key_exists(key: &str) -> Result<bool, String> {
     use super::env;
     let (parent, _) = key.rsplit_once('\\').expect("a subkey");
-    let mut command = env::reg();
-    command.args(["query", parent]);
-    let listed = env::run(command, std::time::Duration::from_secs(10))
+    let listed = env::run(&env::reg(), &["query", parent], Duration::from_secs(10))
         .map_err(|e| format!("{parent} wasn't listed: {e}"))?;
-    let listed = String::from_utf8_lossy(&listed);
     Ok(listed.lines().any(|l| l.trim().eq_ignore_ascii_case(key)))
 }
 
@@ -96,9 +95,8 @@ pub fn set(item: &Item, on: bool) -> Result<(), String> {
         .collect();
     let file = std::env::temp_dir().join(format!("gathr-login-{}.reg", crate::ids::span_id()));
     std::fs::write(&file, bytes).map_err(|e| format!("{} wasn't written: {e}", file.display()))?;
-    let mut command = env::reg();
-    command.arg("import").arg(&file);
-    let ran = env::run(command, std::time::Duration::from_secs(10));
+    let path = file.to_string_lossy();
+    let ran = env::run(&env::reg(), &["import", &path], Duration::from_secs(10));
     let _ = std::fs::remove_file(&file);
     ran.map(|_| ())
 }
@@ -176,21 +174,23 @@ pub fn set(item: &Item, on: bool) -> Result<(), String> {
 /// that in its own record of background items, not in launchd's disabled list.
 #[cfg(target_os = "macos")]
 fn turned_off_in_system_settings(file: &Path) -> Result<bool, String> {
-    let status = service_management(&["status", &file.to_string_lossy()])?;
-    Ok(String::from_utf8_lossy(&status).trim() == "2")
+    Ok(service_management(&["status", &file.to_string_lossy()])? == "2")
 }
 
 /// Apple's ServiceManagement through `osascript`'s bridge, with no library or unsafe code. `status
 /// <file>` prints SMAppService's status for a LaunchAgent (2 is the person's "off"; 0 before macOS
 /// 13, which has no such switch); `open` opens System Settings > Login Items.
 #[cfg(target_os = "macos")]
-fn service_management(args: &[&str]) -> Result<Vec<u8>, String> {
+fn service_management(args: &[&str]) -> Result<String, String> {
     const SCRIPT: &str = "ObjC.import('ServiceManagement'); function run(a) { const s = $.SMAppService; if (!s) return 0; \
         if (a[0] === 'open') { s.openSystemSettingsLoginItems; return 0 } \
         return s.statusForLegacyURL($.NSURL.fileURLWithPath(a[1])) }";
-    let mut command = std::process::Command::new("/usr/bin/osascript");
-    command.args(["-l", "JavaScript", "-e", SCRIPT]).args(args);
-    super::env::run(command, std::time::Duration::from_secs(5))
+    let args = [&["-l", "JavaScript", "-e", SCRIPT][..], args].concat();
+    super::env::run(
+        Path::new("/usr/bin/osascript"),
+        &args,
+        Duration::from_secs(5),
+    )
 }
 
 #[cfg(target_os = "macos")]
@@ -247,9 +247,9 @@ mod tests {
     #[cfg(windows)]
     impl Drop for ScratchKey {
         fn drop(&mut self) {
-            let mut command = super::super::env::reg();
-            command.args(["delete", &self.0, "/f"]);
-            let _ = super::super::env::run(command, std::time::Duration::from_secs(10));
+            let args = ["delete", &self.0, "/f"];
+            let _ =
+                super::super::env::run(&super::super::env::reg(), &args, Duration::from_secs(10));
         }
     }
 
@@ -261,8 +261,7 @@ mod tests {
             r"HKEY_CURRENT_USER\Software\GathrTest-{}",
             crate::ids::span_id()
         ));
-        let mut command = env::reg();
-        command.args([
+        let add = [
             "add",
             &key.0,
             "/v",
@@ -270,8 +269,8 @@ mod tests {
             "/d",
             r"C:\Apps\gathr-app.exe",
             "/f",
-        ]);
-        env::run(command, std::time::Duration::from_secs(10)).unwrap();
+        ];
+        env::run(&env::reg(), &add, Duration::from_secs(10)).unwrap();
         let missing =
             Err("ERROR: The system was unable to find the specified registry key or value.".into());
         let read = entries(&key.0, missing).unwrap();
