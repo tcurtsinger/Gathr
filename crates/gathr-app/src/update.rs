@@ -1,8 +1,9 @@
 //! The window updates itself (F7): Tauri's updater checks the release feed at start and every
 //! hour, downloads an update and checks its signature with the updater's key, and keeps it ready.
 //! One Update for both parts (0032): once the service hands over to a release the person chose
-//! with Update, the window installs its own part of it at once and restarts; nothing installs
-//! before that ("Only on Update", the owner's pick of 2026-11-30). Only the window restarts: the
+//! with Update, the window installs its own part of it at once and restarts (at the next check
+//! that downloads it, when the download failed); nothing installs before that, nor past that
+//! release ("Only on Update", the owner's pick of 2026-11-30). Only the window restarts: the
 //! service runs from its own copy in the data folder (0031), so the installer never touches it,
 //! and it keeps running through the restart.
 
@@ -39,15 +40,21 @@ pub struct Updates {
 #[derive(Debug, PartialEq)]
 enum Install {
     Now,
-    Nothing,
+    /// The person's Update stands: what's ready, or the next check's download, installs then.
+    Wait,
+    /// The person's Update is done with: the service no longer runs a newer release.
+    Lapse,
 }
 
-/// Ready and asked for: now, shown or hidden. Never unasked, so no release reaches the person's
-/// data without their Update.
-fn when(ready: bool, asked: bool) -> Install {
-    match (ready, asked) {
-        (true, true) => Install::Now,
-        _ => Install::Nothing,
+/// Once the person's Update was asked for (`settle`), while the service runs a release newer than
+/// `window`: now when one no newer than the service's is ready, shown or hidden. Never past the
+/// release the person's Update chose, so no release reaches the person's data without their
+/// Update. A download that failed is fetched again at the next check, as the Update still asks.
+fn when(ready: Option<&str>, service: Option<&str>, window: &str) -> Install {
+    match service {
+        Some(service) if !newer(service, window) => Install::Lapse,
+        Some(service) if ready.is_some_and(|r| !newer(r, service)) => Install::Now,
+        _ => Install::Wait,
     }
 }
 
@@ -110,17 +117,26 @@ fn check(app: &AppHandle) {
     settle(app);
 }
 
-/// Installs what is ready when it's time; the person's Update lapses with nothing to install.
+/// Installs what is ready when it's time; the person's Update lapses once the window has caught up
+/// with the service, or the service went back.
 fn settle(app: &AppHandle) {
     let updates = app.state::<Updates>();
-    let ready = updates.ready.lock().unwrap().is_some();
-    let asked = updates.asked.load(Ordering::SeqCst);
-    match when(ready, asked) {
+    if !updates.asked.load(Ordering::SeqCst) {
+        return;
+    }
+    let ready = updates
+        .ready
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|(u, _)| u.version.clone());
+    let (service, window) = (service_version(app), app.package_info().version.to_string());
+    match when(ready.as_deref(), service.as_deref(), &window) {
         Install::Now => install(app),
-        Install::Nothing if !updates.checking.load(Ordering::SeqCst) => {
+        Install::Lapse if !updates.checking.load(Ordering::SeqCst) => {
             updates.asked.store(false, Ordering::SeqCst);
         }
-        Install::Nothing => {}
+        Install::Lapse | Install::Wait => {}
     }
 }
 
@@ -210,18 +226,24 @@ mod tests {
 
     #[test]
     fn an_update_the_person_asked_for_installs_now() {
-        assert_eq!(when(true, true), Install::Now);
+        assert_eq!(when(Some("0.1.10"), Some("0.1.10"), "0.1.9"), Install::Now);
     }
 
     #[test]
-    fn an_update_nobody_asked_for_never_installs() {
-        assert_eq!(when(true, false), Install::Nothing);
+    fn a_failed_download_keeps_the_update_asked_for() {
+        assert_eq!(when(None, Some("0.1.10"), "0.1.9"), Install::Wait);
+        assert_eq!(when(Some("0.1.10"), None, "0.1.9"), Install::Wait);
     }
 
     #[test]
-    fn with_nothing_ready_nothing_installs() {
-        assert_eq!(when(false, true), Install::Nothing);
-        assert_eq!(when(false, false), Install::Nothing);
+    fn nothing_past_the_release_the_person_chose_installs() {
+        assert_eq!(when(Some("0.1.11"), Some("0.1.10"), "0.1.9"), Install::Wait);
+    }
+
+    #[test]
+    fn the_update_lapses_once_the_window_is_as_new_as_the_service() {
+        assert_eq!(when(Some("0.1.10"), Some("0.1.9"), "0.1.9"), Install::Lapse);
+        assert_eq!(when(None, Some("0.1.8"), "0.1.9"), Install::Lapse);
     }
 
     #[test]

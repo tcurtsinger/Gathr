@@ -58,7 +58,8 @@ fn a_turn_waits_for_gathrs_copy_instead_of_borrowing_from_path() {
             sent.body
         );
         // A history read no longer waits on a start under way, which saves the turn again.
-        let why = format!("{label} is downloading");
+        // No release feed in a test: nothing downloads.
+        let why = format!("{label} isn't installed");
         service.wait_for(&chat, 10, "the turn held for the copy", |h| {
             let turn = &h["turns"][0];
             turn["status"] == "queued" && turn["held"] == engine && turn["why"] == why.as_str()

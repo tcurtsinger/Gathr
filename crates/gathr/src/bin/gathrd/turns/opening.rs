@@ -69,6 +69,7 @@ impl Task {
             signed_out: false,
             tools_started: 0,
             engine_began: false,
+            reading: false,
             compacted: false,
             restore_pending: false,
             limited: false,
@@ -78,7 +79,8 @@ impl Task {
         });
     }
 
-    /// A turn the engine began itself, to answer the messages sent into the last one.
+    /// A turn the engine began itself, to answer the messages sent into the last one. With none
+    /// given, it began before saying which it read: they move to it when it does (`reading`).
     pub(super) async fn begin_read_turn(
         &mut self,
         messages: &[String],
@@ -96,41 +98,52 @@ impl Task {
             answers: None,
             person: true,
         };
-        let (row, ids_read) = (ids.clone(), messages.to_vec());
-        let saved = self
-            .chats
-            .writer
-            .call(move |conn| {
-                store::add_turn(
-                    conn,
-                    &row.chat,
-                    &row.turn,
-                    &row.trace,
-                    (row.agent.as_deref(), row.answers.as_deref()),
-                    opened,
-                )?;
-                let moved: Result<Vec<_>, _> = ids_read
-                    .iter()
-                    .map(|id| store::move_message(conn, id, &row.turn))
-                    .collect();
-                moved
-            })
-            .await;
-        // An open window moves each message to its new turn, where its reply or failure shows.
-        for message in saved.iter().flatten().flatten() {
-            self.publish(&ids.chat, json!({ "type": "message", "message": message }));
+        let row = ids.clone();
+        let saved = self.chats.writer.call(move |conn| {
+            let of = (row.agent.as_deref(), row.answers.as_deref());
+            store::add_turn(conn, &row.chat, &row.turn, &row.trace, of, opened)
+        });
+        if let Some(Err(e)) = saved.await {
+            self.read_failed(&ids, e);
         }
-        if let Some(Err(e)) = saved {
-            let event = Event::point("gathr.turn.read")
-                .trace(&ids.trace)
-                .chat(&ids.chat)
-                .error("sqlite");
-            self.record(event.attr("why", e.to_string()));
-        }
+        self.move_read(&ids, messages.to_vec()).await;
         self.open_turn(ids.clone(), login::Hold::default(), ask_chars);
         if let Some(turn) = self.turn.as_mut() {
             turn.engine_began = true;
+            turn.reading = messages.is_empty();
         }
         self.set_turn(&ids, "running", None).await;
+    }
+
+    /// Moves the messages the engine read to the turn that answers them.
+    pub(super) async fn move_read(&mut self, ids: &Ids, messages: Vec<String>) {
+        if messages.is_empty() {
+            return;
+        }
+        let turn = ids.turn.clone();
+        let moved = self.chats.writer.call(move |conn| {
+            let each = messages
+                .iter()
+                .map(|id| store::move_message(conn, id, &turn));
+            each.collect::<Result<Vec<_>, _>>()
+        });
+        match moved.await {
+            // An open window moves each message to its new turn, where its reply or failure shows.
+            Some(Ok(moved)) => {
+                for message in moved {
+                    self.publish(&ids.chat, json!({ "type": "message", "message": message }));
+                }
+            }
+            Some(Err(e)) => self.read_failed(ids, e),
+            None => {}
+        }
+    }
+
+    fn read_failed(&self, ids: &Ids, e: gathr::Error) {
+        let event = Event::point("gathr.turn.read")
+            .trace(&ids.trace)
+            .chat(&ids.chat)
+            .error("sqlite");
+        self.record(event.attr("why", e.to_string()));
     }
 }

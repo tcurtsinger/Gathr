@@ -73,8 +73,8 @@ impl Task {
     pub(super) async fn save_held(&self, ids: &Ids, held: Option<&'static str>) {
         let why = match held {
             Some("pause") => Some("paused".to_string()),
-            Some("claude") => Some("Claude Code is downloading".to_string()),
-            Some("codex") => Some("Codex is downloading".to_string()),
+            Some("claude") => Some(gathr::claude::command::missing()),
+            Some("codex") => Some(gathr::codex::command::missing()),
             Some("update") => self.chats.updating().map(|v| format!("updating to {v}")),
             Some(_) => self.usage_words(),
             None => None,

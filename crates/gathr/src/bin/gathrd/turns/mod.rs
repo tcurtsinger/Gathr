@@ -155,6 +155,9 @@ struct Running {
     tools_started: u32,
     /// The engine began it itself, for a notice or a message sent into the last one.
     engine_began: bool,
+    /// Begun by the engine while messages sent into the last turn were unread: it answers them, and
+    /// they move to it once it says which it read, or as it ends if it never says.
+    reading: bool,
     /// The engine compacted the conversation during it.
     compacted: bool,
     /// A restored opening still waits to be written, possibly buffered by Codex's thread open.
@@ -591,7 +594,7 @@ impl Task {
         } else {
             (self.chats.copy(), gathr::claude::command::PATH_VAR)
         };
-        // A first download holds the saved turn. A dev/test override that is wrong still fails.
+        // No copy yet holds the saved turn until one downloads. A dev/test override that is wrong still fails.
         if self.engine.is_none()
             && copy.is_none()
             && std::env::var_os(override_var).is_none_or(|p| p.is_empty())

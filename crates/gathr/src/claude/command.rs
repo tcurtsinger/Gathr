@@ -3,6 +3,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::agents::Approvals;
 
@@ -343,7 +344,18 @@ pub fn find(copy: Option<PathBuf>) -> Result<PathBuf, String> {
     if let Some(copy) = copy {
         return Ok(copy);
     }
-    Err("Claude Code is downloading".to_string())
+    Err(missing())
+}
+
+/// Set while Gathr checks its copy's feed (`gathrd`'s updates), which downloads the first copy.
+pub static FETCHING: AtomicBool = AtomicBool::new(false);
+
+/// Why there is no copy: one is downloading only while a check runs.
+pub fn missing() -> String {
+    match FETCHING.load(Ordering::Relaxed) {
+        true => "Claude Code is downloading".into(),
+        false => "Claude Code isn't installed".into(),
+    }
 }
 
 /// The oldest Claude Code all the switches above were proven on (0024). Its changelog has
