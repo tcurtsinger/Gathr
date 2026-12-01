@@ -139,8 +139,9 @@ struct Running {
     tools: HashMap<String, OpenTool>,
     thought: Option<thinking::OpenThought>,
     thought_began: Option<thinking::Began>,
-    /// Questions Claude Code asked and nobody has answered: each tool, its input and why it asks.
-    approvals: HashMap<String, (String, Value, Option<String>)>,
+    /// Questions Claude Code asked and nobody has answered: each tool, its input, why it asks, and
+    /// the site a browser step is on.
+    approvals: HashMap<String, (String, Value, Option<String>, Option<String>)>,
     /// Service-side asks (pushes and commands the person is asked to run): where each answer goes.
     service_approvals: HashMap<String, (&'static str, oneshot::Sender<bool>)>,
     /// The person allowed a command that pushes, and it hasn't ended: its push asks no twice.

@@ -103,7 +103,7 @@ impl Task {
             return None;
         };
         let request_id = format!("gathr-{kind}-{}", gathr::ids::uuid());
-        let asked = (tool.to_string(), input.clone(), Some(why.clone()));
+        let asked = (tool.to_string(), input.clone(), Some(why.clone()), None);
         turn.approvals.insert(request_id.clone(), asked);
         turn.service_approvals
             .insert(request_id.clone(), (kind, reply));

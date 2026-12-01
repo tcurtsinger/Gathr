@@ -313,16 +313,23 @@ impl Task {
                 input,
                 why,
             } => {
+                if self.turn.is_none() {
+                    return;
+                }
+                let super::approvals::Site::Ask(site) = self.site(&request_id, &tool, &input).await
+                else {
+                    return;
+                };
                 let Some(turn) = self.turn.as_mut() else {
                     return;
                 };
-                let asked = (tool.clone(), input.clone(), why.clone());
+                let asked = (tool.clone(), input.clone(), why.clone(), site.clone());
                 turn.approvals.insert(request_id.clone(), asked);
                 let ids = turn.ids.clone();
                 self.publish(
                     &ids.chat,
-                    json!({ "type": "approval", "turn": ids.turn,
-                    "request_id": request_id, "tool": tool, "input": input, "why": why }),
+                    json!({ "type": "approval", "turn": ids.turn, "request_id": request_id,
+                    "tool": tool, "input": input, "why": why, "site": site }),
                 );
                 self.chat_state(&ids).await;
             }

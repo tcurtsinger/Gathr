@@ -7,6 +7,7 @@
 mod cdp;
 mod pages;
 mod read;
+mod site;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -23,6 +24,7 @@ use crate::writer::Writer;
 
 pub use pages::agents::{Ask, By, Go};
 pub use pages::{Out, decode};
+pub use site::{Step, asked, site};
 
 /// The argument that makes `gathrd` the browser's relay on Windows (`relay`).
 pub const RELAY: &str = "--browser-relay";
@@ -64,6 +66,8 @@ enum Cmd {
     TurnEnded(String),
     /// The person's Stop on a page an agent had: the agent and its chat.
     TookBack(String, String),
+    /// The address of a page an agent's call names, or of the one it used last, for its ask.
+    AddressOf(By, Option<String>, oneshot::Sender<Option<String>>),
 }
 
 impl Browser {
@@ -127,6 +131,24 @@ impl Browser {
         let _ = self
             .said
             .send(Cmd::TookBack(agent.to_string(), chat.to_string()));
+    }
+
+    /// The address of `page`, else of the page `agent` used last in `chat`, while it is open: where a
+    /// browser step it asks about acts.
+    pub async fn address_of(
+        &self,
+        agent: &str,
+        chat: &str,
+        page: Option<String>,
+    ) -> Option<String> {
+        let (answer, answered) = oneshot::channel();
+        let by = By {
+            agent: agent.to_string(),
+            chat: chat.to_string(),
+            turn: String::new(),
+        };
+        let _ = self.said.send(Cmd::AddressOf(by, page, answer));
+        answered.await.ok().flatten()
     }
 
     /// Closes the browser, letting it write its profile first, and stops it if it doesn't close.

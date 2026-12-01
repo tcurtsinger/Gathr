@@ -110,8 +110,9 @@ async fn pre_tool_use(
     }
     s.writer
         .record(event("gathr.approvals.ask").attr("why", why));
-    let reason = match path.and_then(|p| gathr::approvals::cover(&p)) {
-        Some(cover) => format!("{GATHR_ASKS} {why}. {}", cover.said()),
+    let said = path.and_then(|p| gathr::approvals::cover(&p)?.said());
+    let reason = match said {
+        Some(said) => format!("{GATHR_ASKS} {why}. {said}"),
         None => format!("{GATHR_ASKS} {why}"),
     };
     answer("ask", reason)
