@@ -271,19 +271,24 @@ fn serve(pages: &[(&'static str, &'static str)]) -> String {
     std::thread::spawn(move || {
         for stream in site.incoming() {
             let Ok(mut stream) = stream else { continue };
-            let mut asked = [0u8; 2048];
-            let n = stream.read(&mut asked).unwrap_or_default();
-            let asked = String::from_utf8_lossy(&asked[..n]);
-            let path = asked.split(' ').nth(1).unwrap_or("/");
-            let page = pages
-                .iter()
-                .find(|(p, _)| *p == path)
-                .map_or("", |(_, page)| page);
-            let answer = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
-                page.len()
-            );
-            let _ = stream.write_all(answer.as_bytes());
+            let pages = pages.clone();
+            // Each connection by itself: a browser opens one ahead that asks nothing, and reading it
+            // in turn would hold every page behind it.
+            std::thread::spawn(move || {
+                let mut asked = [0u8; 2048];
+                let n = stream.read(&mut asked).unwrap_or_default();
+                let asked = String::from_utf8_lossy(&asked[..n]);
+                let path = asked.split(' ').nth(1).unwrap_or("/");
+                let page = pages
+                    .iter()
+                    .find(|(p, _)| *p == path)
+                    .map_or("", |(_, page)| page);
+                let answer = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
+                    page.len()
+                );
+                let _ = stream.write_all(answer.as_bytes());
+            });
         }
     });
     address
