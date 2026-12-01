@@ -178,9 +178,9 @@ installed is kept until Update switches to it (`crates/gathr/src/app/`).
 Archived decisions describe these, and none is built. Nothing in the archive is a rule ([AGENTS.md](../AGENTS.md)).
 
 - Remote use across the person's computers: [0017](archive/decisions/0017-remote-use.md).
-- Agents' own browsers (a profile each), their tools to drive one, and a visible window to take over:
-  [0018](archive/decisions/0018-agent-browser.md). The service-run browser and its live stream are built, as the person's
-  Browser tab.
+- Agents' own browsers (a profile each) and a visible window to take over:
+  [0018](archive/decisions/0018-agent-browser.md). Built in their place: the person's one browser in the Browser tab,
+  which agents drive with their own tools.
 - Optional Decisions provider and settings: [0014](archive/decisions/0014-decisions-provider.md).
 - Catch-up digests, stored binding decisions and quality comparisons:
   [0020](archive/decisions/0020-context-per-turn.md).
