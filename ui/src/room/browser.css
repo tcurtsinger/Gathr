@@ -150,7 +150,23 @@ button.browser-step-page {
 .browser-page:focus {
   border-color: var(--ring);
 }
-.browser-page > canvas {
+/* A page at a size an agent set: on the panel's own background, no frame. */
+.browser-page[data-sized] {
+  border-color: transparent;
+  background: transparent;
+}
+/* The page's view: the whole box, or the agent's size, centred and scaled down to fit (Screen). */
+.browser-view {
+  position: absolute;
+  inset: 0;
+}
+.browser-page[data-sized] > .browser-view {
+  inset: auto;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+}
+.browser-view > canvas {
   position: absolute;
   top: 0;
   left: 0;

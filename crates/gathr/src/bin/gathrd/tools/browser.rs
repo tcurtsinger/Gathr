@@ -2,11 +2,13 @@
 //! `browser_open` goes to an address or back, forward or reload, `browser_read` gives a page as lines
 //! with a ref on each control, `browser_look` gives a picture of its view, `browser_scroll` turns its wheel, and
 //! `browser_click` (a hover and a drag too), `browser_type` and `browser_script` act in a page, and
-//! `browser_console` and `browser_network` give what a page said and fetched. Open and the acts ask as the agent's
-//! Approvals say (`ASKED_TOOLS`); the others never ask: a scroll only moves the view, as a read only reads.
+//! `browser_console` and `browser_network` give what a page said and fetched, and `browser_size` lays a page out at a
+//! size, light or dark. Open and the acts ask as the agent's Approvals say (`ASKED_TOOLS`); the others never ask: a
+//! scroll only moves the view and a size only how the page is laid out, as a read only reads.
 //! Nothing of a page goes into the call's event: only its answer's length, as for every tool, and no failure's
-//! words; a picture is in no message, step or event (the raw frame record keeps an engine's frames whole, so a
-//! picture an engine echoes there is in it, as a read is).
+//! words; a picture is in no step or event, and in a message only when the agent shows it (`show_look`): then it
+//! is a file with the person's files of the chat, which go when the chat is deleted (the raw frame record keeps an
+//! engine's frames whole, so a picture an engine echoes there is in it, as a read is).
 //! The answer's first lines (the page's id, address and title, and a read's first words) are kept with
 //! the step in the chat, as every tool's are: the step's row reads the page from them.
 
@@ -14,7 +16,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use axum::http::request::Parts;
-use gathr::browser::{Ask, By, Filter, Go, Hand, Place, Said};
+use gathr::browser::{Ask, By, Filter, Go, Hand, Place, Said, Sizing};
 use rmcp::handler::server::tool::Extension;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -117,6 +119,8 @@ pub struct Look {
     /// A control's ref from the page's last browser_read, as e12: scrolled into view first.
     #[serde(rename = "ref")]
     control: Option<String>,
+    /// True: the picture is also shown to the person, under your words in the chat.
+    show: Option<bool>,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -147,6 +151,20 @@ pub struct Network {
     since: Option<u64>,
     /// A request's id from a list, as r12: that one, with its response's body.
     request: Option<String>,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+pub struct Size {
+    /// The page, by its id: the page you used last unless set.
+    page: Option<String>,
+    /// The page's width in CSS pixels, with height.
+    width: Option<u32>,
+    /// Its height in CSS pixels, with width.
+    height: Option<u32>,
+    /// True: the page is told the person prefers dark; false: light.
+    dark: Option<bool>,
+    /// True, alone: back at the Browser tab's size and the page's own light or dark.
+    fit: Option<bool>,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -300,6 +318,33 @@ impl Tools {
     }
 
     #[tool(
+        description = "Lay out a page of the person's browser at a size, light or dark, to check how it looks there: \
+                       a phone is 390 by 844, a tablet 820 by 1180, a desktop 1440 by 900 (width and height in CSS \
+                       pixels, given together). dark alone changes only light or dark. browser_read, browser_look and \
+                       the rest then work at that size. It lasts until your turn ends; fit puts it back sooner. \
+                       Answers the size the page has."
+    )]
+    async fn browser_size(
+        &self,
+        Parameters(ask): Parameters<Size>,
+        Extension(parts): Extension<Parts>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let caller = caller_of(&parts)?;
+        let started = Instant::now();
+        let said = match sizing(&ask) {
+            Ok(sizing) => {
+                let size = Ask::Size {
+                    page: ask.page,
+                    sizing,
+                };
+                self.call(&caller, size).await
+            }
+            Err(why) => Err(why),
+        };
+        Ok(self.respond(&caller, "browser_size", started, said).await)
+    }
+
+    #[tool(
         description = concat!(
             "Type in a field of a page of the person's browser, by its ref from browser_read: it replaces what \
              the field holds unless add. In a choice, text is the choice to pick. Keys are pressed after, or \
@@ -351,7 +396,8 @@ impl Tools {
         description = "A picture of what a page of the person's browser shows now: its view, not the whole page. \
                        Read a page with browser_read for its words and controls; look only when how it looks is \
                        the point. One pixel of the picture is one CSS pixel of the page, so a place in it is the x \
-                       and y browser_click takes. Give ref to scroll that control into view first."
+                       and y browser_click takes. Give ref to scroll that control into view first. Give show to \
+                       show the person a page you built or changed: the picture also goes under your words."
     )]
     async fn browser_look(
         &self,
@@ -367,6 +413,12 @@ impl Tools {
         let (said, picture) = match self.said(&caller, look).await {
             Ok(Said { text, picture }) => (Ok(text), picture),
             Err(why) => (Err(why), None),
+        };
+        let said = match (said, &picture) {
+            (Ok(text), Some(p)) if ask.show == Some(true) => {
+                Ok(self.show_look(&caller, text, p).await)
+            }
+            (said, _) => said,
         };
         // The picture after the words, and no structured content: Codex gives the model only that when a
         // result has it. The call's event counts the words alone.
@@ -470,6 +522,30 @@ fn hand(ask: &Click) -> Result<Hand, String> {
         (.., Some(true)) => Hand::Hover,
         _ => Hand::Click,
     })
+}
+
+/// What a size call asks: fit alone; or width and height together, from 200 by 200 to 3840 by 2160, and or dark.
+fn sizing(ask: &Size) -> Result<Sizing, String> {
+    if ask.fit == Some(true) {
+        let alone = ask.width.is_none() && ask.height.is_none() && ask.dark.is_none();
+        return alone
+            .then_some(Sizing::Fit)
+            .ok_or_else(|| "Give fit alone.".into());
+    }
+    let size = match (ask.width, ask.height) {
+        (Some(width), Some(height))
+            if (200..=3840).contains(&width) && (200..=2160).contains(&height) =>
+        {
+            Some((width, height))
+        }
+        (Some(_), Some(_)) => return Err("Give a size from 200 by 200 to 3840 by 2160.".into()),
+        (None, None) => None,
+        _ => return Err("Give width and height together.".into()),
+    };
+    if size.is_none() && ask.dark.is_none() {
+        return Err("Give width and height, dark, or fit.".into());
+    }
+    Ok(Sizing::Set(size, ask.dark))
 }
 
 impl Tools {

@@ -77,7 +77,7 @@ command with the same variables), schedule work in the chat (`schedule`,
 `unschedule`), read or update a pull request (`pr`, `ci_failures`, `update_pr`), run something that keeps running in a terminal tab of the
 chat (`terminal_run`), see and read every terminal of the chat (`terminal_list`, `terminal_read`, colours and secrets taken
 out) and type in one (`terminal_send`; run and send ask as the agent's Approvals say, as its own commands do; at most 5 of an
-agent's run at once in a chat), open, read, look at and act in the person's browser's pages (`browser_pages`, `browser_read`, `browser_look`, `browser_scroll`, `browser_console`, `browser_network`, and
+agent's run at once in a chat), open, read, look at and act in the person's browser's pages (`browser_pages`, `browser_read`, `browser_look`, `browser_scroll`, `browser_size`, `browser_console`, `browser_network`, and
 `browser_open`, `browser_click`, `browser_type` and `browser_script`, which ask as the agent's Approvals say), ask the person to run a command themselves (`ask_to_run`, one line: a card with Run, Open in terminal
 and Not now on its turn, as a push's approval is) and, the assistant in its own chat,
 send an agent it brought in back out (`send_out`) or propose a project (`propose_project`) or an agent (`propose_agent`), or a change to one (`propose_project_change`, `propose_agent_change`).
@@ -163,7 +163,8 @@ a read is the page's accessibility tree, each same-origin frame read on its own 
 Who has control of a page is kept in memory; a turn's end tells the browser, in one place (`announce_turn`), and a
 one-agent Stop on `/api/chats/<id>/stop` ends that agent's turns. Clicking, hovering, dragging, scrolling, typing and script are DevTools calls as the
 person's own mouse and keys are (`browser/act.rs`), each watched for what follows it. A picture is the page's view at one
-pixel a CSS pixel (`browser/look.rs`), sent to the agent after the page's line and kept in no message, step or event.
+pixel a CSS pixel (`browser/look.rs`), sent to the agent after the page's line and kept in no step or event; one the
+agent shows is a shown picture under its words, its file with the person's files of the chat, gone with the chat.
 A page's console and network are collected from an agent's first call in it, in memory and capped, without any header but
 a response's `content-type` (`browser/pages/debug.rs`).
 The Computer tab shows what agents do on this PC through computer use: Gathr's own copy of cua-driver, fetched once,

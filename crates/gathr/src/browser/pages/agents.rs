@@ -1,5 +1,5 @@
 //! Agents in the person's browser (`browser_pages`, `browser_open`, `browser_read`, `browser_look`, `browser_scroll`,
-//! and `browser_click`, `browser_type` and `browser_script`, which act), and who has control of each page: the agent whose call
+//! `browser_size`, and `browser_click`, `browser_type` and `browser_script`, which act), and who has control of each page: the agent whose call
 //! last named it, until its turn in that chat ends, the person's Stop, the page closing or the browser
 //! stopping. There is no lock: the person's mouse and keys go to the page as ever, and another agent that
 //! names the page takes it. The actor only finds the page and marks who has control; the DevTools calls
@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
 use super::debug::{Filter, Kept, Ready};
+use super::size::{Set, Sizing};
 use super::{Actor, BLANK, Out, address, stay};
 use crate::browser::act::{self, Seen, Spot, Watch};
 use crate::browser::cdp::Cdp;
@@ -102,6 +103,11 @@ pub enum Ask {
         page: Option<String>,
         filter: Filter,
         request: Option<String>,
+    },
+    /// The page laid out at a size, light or dark, while the agent has control of it; or back as it was.
+    Size {
+        page: Option<String>,
+        sizing: Sizing,
     },
 }
 
@@ -194,6 +200,8 @@ pub(crate) struct Agents {
     placed: Vec<Placed>,
     /// What each page an agent has had control of said and fetched since, by the page's id.
     pub(super) kept: HashMap<String, Kept>,
+    /// The size and light or dark an agent set on a page, by the page's id, while an agent has control of it.
+    pub(super) sizes: HashMap<String, Set>,
 }
 
 impl Agents {
@@ -207,6 +215,7 @@ impl Agents {
     pub(super) fn gone(&mut self, page: &str) {
         self.control.remove(page);
         self.kept.remove(page);
+        self.sizes.remove(page);
         self.loads.retain(|l| l.page != page);
         if let Ok(mut refs) = self.refs.lock() {
             refs.remove(page);
@@ -217,6 +226,7 @@ impl Agents {
     pub(super) fn forget(&mut self) {
         self.control.clear();
         self.kept.clear();
+        self.sizes.clear();
         self.loads.clear();
         self.placed.clear();
         if let Ok(mut refs) = self.refs.lock() {
@@ -350,23 +360,27 @@ impl Actor {
                 filter,
                 request,
             } => self.network_for(by, page, filter, request, reply),
+            Ask::Size { page, sizing } => self.size_for(by, page, sizing, reply),
         }
     }
 
-    /// The agent's turn ended: so does its control of any page.
+    /// The agent's turn ended: so does its control of any page, and any size it set there.
     pub(in crate::browser) fn turn_ended(&mut self, turn: &str) {
         let had = self.agents.control.len();
         self.agents.control.retain(|_, c| c.turn != turn);
         if self.agents.control.len() != had {
+            self.unset();
             self.publish();
         }
     }
 
-    /// The person's Stop on a page the agent had: its control in that chat ends, and it hears so once.
+    /// The person's Stop on a page the agent had: its control in that chat ends, with any size set there, and it hears
+    /// so once.
     pub(in crate::browser) fn took_back(&mut self, agent: String, chat: String) {
         let ours = |c: &By| c.agent == agent && c.chat == chat;
         self.agents.control.retain(|_, c| !ours(c));
         self.agents.took.insert((agent, chat));
+        self.unset();
         self.publish();
     }
 
