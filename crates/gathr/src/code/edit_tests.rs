@@ -286,6 +286,58 @@ mod tests {
 }
 ";
 
+/// Per language: a sample, a line of a symbol of several lines, the text it starts with, a comment to
+/// put before it, its text to put back without the comment, and a new item to put before it.
+const BEFORE: [(&str, i64, &str, &str, &str, &str); 2] = [
+    (
+        "timer.rs",
+        30,
+        "    fn fire(&mut self) {\n",
+        "// Calls the inherent one.",
+        "fn fire(&mut self) {\n    Timer::fire(self);\n}",
+        "fn stop(&mut self) {}",
+    ),
+    (
+        "timer.py",
+        12,
+        "    @log\n",
+        "# Fires once.",
+        "@log\ndef fire(self) -> None:\n    \"\"\"Run it.\"\"\"\n    self.due = 0",
+        "def stop(self) -> None:\n    pass",
+    ),
+];
+
+#[tokio::test]
+async fn a_comment_put_before_a_symbol_joins_it_and_a_new_item_keeps_a_blank_line() {
+    for (path, line, at, comment, back, item) in BEFORE {
+        let sample = SAMPLES.iter().find(|(p, _)| *p == path).unwrap().1;
+        let t = Try::new(&[(path, sample)]);
+        let pick = |how, text, line| t.pick("Timer/fire", how, text, None, Some(line));
+        pick(How::Before, comment, line).await.unwrap();
+        let joined = sample.replace(at, &format!("    {comment}\n{at}"));
+        assert_eq!(t.read(path), joined, "{path}");
+
+        let files = view(&t.dir, indexed).await.unwrap().expect("a checkout");
+        let find = Ask::Find {
+            name: "Timer/fire".into(),
+            kind: None,
+            within: Some(path.into()),
+            body: true,
+        };
+        let said = answer(&t.base.join("code.db"), &t.dir, files, &find).unwrap();
+        // Its text, as the find gives it after the symbol's line, starts with the comment.
+        assert!(said.contains(&format!("\n{comment}\n{at}")), "{said}");
+
+        pick(How::Replace, back, line + 1).await.unwrap();
+        assert_eq!(t.read(path), sample, "{path}");
+
+        pick(How::Before, item, line).await.unwrap();
+        let indented: Vec<String> = item.lines().map(|l| format!("    {l}")).collect();
+        let apart = sample.replace(at, &format!("{}\n\n{at}", indented.join("\n")));
+        assert_eq!(t.read(path), apart, "{path}");
+    }
+}
+
 #[tokio::test]
 async fn a_crlf_file_is_edited_on_its_own_bytes_and_stays_crlf() {
     let crlf = SAMPLES[4].1.replace('\n', "\r\n");
