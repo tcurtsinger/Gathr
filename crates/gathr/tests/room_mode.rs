@@ -1,6 +1,6 @@
 //! A room chat's turns (0065), through a real service on Claude Code's replay stand-in: who gets a
 //! turn, and that Gathr says nothing itself; a turn with nothing to add posts nothing; a like starts
-//! no turn; the cap on hand-offs pauses the room; Stop now holds the person's message queued there;
+//! no turn; the cap on hand-offs pauses the room and holds who was named; Stop now holds the person's message queued there;
 //! a REPLY sits under the message it answers; NO_REPLY posts nothing, and a check that reacts and
 //! writes it closes; the check takes the lead's main message, never its reply, and the person's
 //! answer to the lead's question gets its round as their message does; only a turn's last
@@ -233,7 +233,7 @@ fn a_like_is_kept_and_starts_no_turn() {
 }
 
 #[test]
-fn past_the_cap_on_hand_offs_the_room_pauses_and_wakes_nobody() {
+fn past_the_cap_on_hand_offs_the_room_pauses_and_holds_who_was_named() {
     let data = TempDir::new();
     let words = "@Ann and @Lead, over to you.";
     let room = room(&data.0, &saying(&data.0, &[words, words]));
@@ -242,12 +242,20 @@ fn past_the_cap_on_hand_offs_the_room_pauses_and_wakes_nobody() {
         .send("PATCH", "/api/settings", json!({ "handoff_limit": 1 }));
     assert_eq!(set.status, 200, "{}", set.body);
     room.say("Plan the walk", None);
-    let history = room.quiet(2);
+    let history = room
+        .service
+        .wait_for(&room.chat, 30, "the lead's turn held", |h| {
+            let turns = h["turns"].as_array().cloned().unwrap_or_default();
+            turns.len() == 3 && turns[2]["held"] == "pause" && turns[1]["status"] == "done"
+        });
 
-    // The lead's words woke Ann; Ann's, a second hand-off, went past the cap and woke nobody.
-    for agent in [&room.lead, &room.ann] {
-        assert_eq!(room.turns_of(&history, agent).len(), 1, "{history}");
-    }
+    // The lead's words woke Ann; Ann's, a second hand-off, went past the cap: the lead's turn waits for Resume.
+    assert_eq!(room.turns_of(&history, &room.ann).len(), 1, "{history}");
+    assert_eq!(
+        history["turns"][2]["agent"],
+        room.lead.as_str(),
+        "{history}"
+    );
     let pauses = room.service.call("GET", "/api/pauses").json();
     let paused = pauses["pauses"].as_array().unwrap().iter();
     let mut paused = paused.into_iter();

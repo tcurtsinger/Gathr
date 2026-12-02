@@ -1,7 +1,7 @@
 //! `@Name` in an agent's words wakes that member when its turn ends (0081), through a real service
 //! on Claude Code's replay stand-in whose words are made up for each test: once, with the sender's
 //! words, in the thread of the message that named it; into the member's running turn, or joined to
-//! its queued one; counted as a hand-off, with the pause at the limit; naming nobody, itself or a
+//! its queued one; counted as a hand-off, with the pause at the limit and Resume; naming nobody, itself or a
 //! stranger wakes nobody; quoting a member's line wakes it too; and a wake that fails is found from its
 //! reference.
 
@@ -221,8 +221,10 @@ fn a_mention_never_goes_into_a_running_check_turn() {
     assert!(told.iter().all(|m| m["copy_of"].is_null()), "{told:?}");
 }
 
+/// Past the limit the chat pauses with one line, and the member named waits: on Resume it gets its turn, and the
+/// count starts again from the pause, so the next hand-off doesn't pause the chat.
 #[test]
-fn a_mention_counts_as_a_hand_off_and_past_the_limit_pauses_the_chat_and_wakes_nobody() {
+fn past_the_limit_the_chat_pauses_and_resume_wakes_who_was_named() {
     let data = TempDir::new();
     let room = room(&data.0, "@Ann and @Lead, over to you.", 3, false);
     let set = room
@@ -232,19 +234,26 @@ fn a_mention_counts_as_a_hand_off_and_past_the_limit_pauses_the_chat_and_wakes_n
     let chat = room.chat.clone();
     room.say_in(&chat, &room.lead, "Plan the walk");
     let woken = room.mentions_once(2);
-    let history = room.quiet();
+    let lead = room.lead.clone();
+    let history = room
+        .service
+        .wait_for(&chat, 30, "the lead's turn held", |h| {
+            let turns = h["turns"].as_array().cloned().unwrap_or_default();
+            let ended = |t: &Value| !matches!(t["status"].as_str(), Some("queued" | "running"));
+            let held = |t: &Value| t["status"] == "queued" && t["held"] == "pause";
+            let leads: Vec<&Value> = turns
+                .iter()
+                .filter(|t| t["agent"] == lead.as_str())
+                .collect();
+            leads.len() == 2 && held(leads[1]) && turns.iter().filter(|t| !held(t)).all(ended)
+        });
 
     let delivered: Vec<&Value> = woken.iter().map(|w| &w["delivered"]).collect();
-    assert_eq!(delivered, [&json!("queued"), &json!("paused")], "{woken:?}");
+    assert_eq!(delivered, [&json!("queued"), &json!("held")], "{woken:?}");
     assert_eq!(
         (&woken[1]["from"], &woken[1]["to"], &woken[1]["depth"]),
         (&json!(room.ann), &json!(room.lead), &json!(2)),
         "{woken:?}"
-    );
-    assert_eq!(
-        room.turns_of(&room.lead).len(),
-        1,
-        "the lead was woken: {history}"
     );
     let pauses = room.service.call("GET", "/api/pauses").json();
     let paused = pauses["pauses"].as_array().unwrap().iter();
@@ -256,7 +265,8 @@ fn a_mention_counts_as_a_hand_off_and_past_the_limit_pauses_the_chat_and_wakes_n
     );
     let line = "Paused after 1 agent messages in a row. Resume to carry on.";
     let messages = history["messages"].as_array().unwrap();
-    assert!(messages.iter().any(|m| m["body"] == line), "{history}");
+    let lines = messages.iter().filter(|m| m["body"] == line).count();
+    assert_eq!(lines, 1, "{history}");
     let limit = rows(
         &data.0,
         "SELECT ref FROM event_log WHERE name = 'gathr.handoff.limit'",
@@ -267,6 +277,28 @@ fn a_mention_counts_as_a_hand_off_and_past_the_limit_pauses_the_chat_and_wakes_n
     assert!(
         ok && found.contains("gathr.handoff.limit") && found.contains("gathr.message.mention"),
         "{trace}"
+    );
+
+    let scope = json!({ "scope": "chat", "target": chat });
+    let resumed = room.service.send("POST", "/api/pauses/resume", scope);
+    assert_eq!(resumed.status, 200, "{}", resumed.body);
+    let woken = room.mentions_once(3);
+    let held = room.turns_of(&room.lead)[1].clone();
+    assert_eq!(common::opened(&data.0, &held["id"]).0, "teammate", "{held}");
+    let told = room.told_in(&held["id"]);
+    assert!(
+        told.iter()
+            .any(|m| m["body"] == "Ann: @Ann and @Lead, over to you."),
+        "{told:?}"
+    );
+    assert_eq!(
+        (
+            &woken[2]["from"],
+            &woken[2]["depth"],
+            &woken[2]["delivered"]
+        ),
+        (&json!(room.lead), &json!(1), &json!("queued")),
+        "the hand-off after Resume: {woken:?}"
     );
 }
 

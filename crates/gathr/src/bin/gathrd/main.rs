@@ -239,7 +239,7 @@ async fn serve(
         codex_updates: codex_updates.clone(),
         app: app.clone(),
         sign_ins: sign_ins.clone(),
-        terminals: gathr::terminal::Terminals::load(data.path().join("terminals")),
+        terminals: chats.terminals.clone(),
         models: Default::default(),
         stopping: Default::default(),
         writer: writer.clone(),

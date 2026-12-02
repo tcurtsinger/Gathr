@@ -80,10 +80,15 @@ async fn agreed(chats: &Arc<Chats>, ended: &Ended) {
 
 async fn hand_back(chats: &Arc<Chats>, ended: &Ended) {
     let asks = chats.states.asks(&ended.chat);
+    let terminals = chats.terminals.list(&ended.chat).into_iter();
+    let running: Vec<String> = terminals
+        .filter(|t| t.running)
+        .filter_map(|t| t.agent)
+        .collect();
     let (chat, trace) = (ended.chat.clone(), ended.trace.clone());
     let handed = chats
         .writer
-        .call(move |c| gathr::nudge::hand_back(c, &chat, asks, &trace));
+        .call(move |c| gathr::nudge::hand_back(c, &chat, asks, &running, &trace));
     match handed.await {
         Some(Ok(starts)) => chats.start(starts),
         Some(Err(e)) => {
@@ -140,6 +145,18 @@ async fn woken(chats: &Arc<Chats>, ended: &Ended) {
         chats.publish(json!({ "type": "members", "chat": ended.chat, "members": members }));
     }
     crate::team::stayed(chats, &ended.chat, mentions.stays);
+    // Past the limit, the pause is in force before anyone is told: their turns wait for Resume.
+    if let Some(over) = mentions.over {
+        chats.publish(json!({ "type": "message", "chat": ended.chat, "message": over.line }));
+        let limit = Event::point("gathr.handoff.limit")
+            .trace(&ended.trace)
+            .chat(&ended.chat)
+            .ok();
+        chats
+            .writer
+            .record(limit.attr("limit", over.limit).attr("depth", over.depth));
+        chats.pauses_changed().await;
+    }
     for named in mentions.named {
         let told = named.told;
         let delivered = deliver(
@@ -156,23 +173,6 @@ async fn woken(chats: &Arc<Chats>, ended: &Ended) {
             .attr("depth", named.depth);
         chats.writer.record(event.attr("delivered", delivered));
     }
-    let Some(over) = mentions.over else {
-        return;
-    };
-    chats.publish(json!({ "type": "message", "chat": ended.chat, "message": over.line }));
-    let event = event().ok().attr("from", from).attr("to", over.to);
-    let event = event
-        .attr("message", over.message)
-        .attr("depth", over.depth);
-    chats.writer.record(event.attr("delivered", "paused"));
-    let limit = Event::point("gathr.handoff.limit")
-        .trace(&ended.trace)
-        .chat(&ended.chat)
-        .ok();
-    chats
-        .writer
-        .record(limit.attr("limit", over.limit).attr("depth", over.depth));
-    chats.pauses_changed().await;
 }
 
 /// Hands `ask` to the member's own task in the chat, as Gathr's copy of the message `copy_of`, on a
