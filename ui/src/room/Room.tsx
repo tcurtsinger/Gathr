@@ -32,7 +32,7 @@ import { FilesCard } from './FilesCard';
 import { type Made, notesOf, readNote } from './note';
 import { type OnAnswer, QuestionCard, waits } from './Question';
 import { Quiet } from './Quiet';
-import { LeftRunning, leftOf, onlyWaits, StillWorking, useNow, WaitedFor } from './Running';
+import { LeftRunning, leftOf, onlyWaits, StillWorking, TimeIsUp, useNow, WaitedFor } from './Running';
 import { Shown } from './Shown';
 import {
   type Card,
@@ -425,6 +425,7 @@ function Main({ card, ctx }: { card: Card; ctx: Ctx }) {
       >
         {card.woke && <WokeBy chat={ctx.chat} woke={card.woke} onOpen={ctx.acts.terminal} />}
         {card.waited && <WaitedFor wait={card.waited} />}
+        {card.timeUp && <TimeIsUp />}
         {card.text && (
           <Words
             className="room-body"
