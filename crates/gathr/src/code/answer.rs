@@ -254,10 +254,13 @@ fn folder_map(
     rel: &str,
     files: &[(String, i64, String)],
 ) -> rusqlite::Result<Vec<String>> {
-    // One query for the uses of every name, by name as the index has them.
+    // Uses are by name, so they are counted only for a name defined once in the checkout (a Rust
+    // type's impls aside): `get` or `join` would count every call of any of them. One query.
     let used: HashMap<String, i64> = c
         .prepare(
             "SELECT n.name, count(*) FROM uses u JOIN co ON co.fid = u.fid JOIN names n ON n.id = u.name
+             WHERE n.name IN (SELECT s.name FROM symbols s JOIN co ON co.fid = s.fid
+                              WHERE s.kind <> 'impl' GROUP BY s.name HAVING count(*) = 1)
              GROUP BY u.name",
         )?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -327,7 +330,16 @@ fn folder_map(
             continue;
         }
         let uses = |name: &str| used.get(name).copied().unwrap_or(0);
-        p.top.sort_by_key(|(_, name)| std::cmp::Reverse(uses(name)));
+        // Counted ones first, types before the rest: a type's name is seldom also a call's.
+        let types = ["struct", "enum", "class", "interface", "trait", "type"];
+        p.top.sort_by_key(|(kind, name)| {
+            let n = uses(name);
+            (
+                n == 0,
+                !types.contains(&kind.as_str()),
+                std::cmp::Reverse(n),
+            )
+        });
         let mut line = match folder {
             true => format!(
                 "{} {}, {}",
