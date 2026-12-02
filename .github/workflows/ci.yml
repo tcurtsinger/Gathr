@@ -50,8 +50,10 @@ jobs:
         include:
           - name: Windows
             os: windows-latest
+          # macos-15, not macos-latest: jobs for the macos-26 image were cancelled unstarted for want of
+          # a runner (December 2026). A try at whether this label fares better; the release stays on latest.
           - name: macOS
-            os: macos-latest
+            os: macos-15
     needs: changes
     runs-on: ${{ matrix.os }}
     steps:
@@ -124,7 +126,7 @@ jobs:
           - name: Windows
             os: windows-latest
           - name: macOS
-            os: macos-latest
+            os: macos-15
     needs: changes
     runs-on: ${{ matrix.os }}
     defaults:
