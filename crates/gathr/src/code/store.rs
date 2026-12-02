@@ -12,7 +12,7 @@ use rusqlite::{Connection, params};
 use super::extract::Extracted;
 
 /// Raised when the tables or what goes in them change: an older store is then made again.
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
 
 /// Content no checkout has had for this many days is removed.
 const KEPT_DAYS: i64 = 30;
@@ -39,6 +39,7 @@ CREATE TABLE symbols (
     start_line INTEGER NOT NULL,
     end_line INTEGER NOT NULL,
     signature TEXT NOT NULL,
+    own INTEGER NOT NULL,
     PRIMARY KEY (fid, id)
 ) WITHOUT ROWID;
 CREATE INDEX symbols_name ON symbols (name);
@@ -154,7 +155,8 @@ pub fn write(c: &mut Connection, batch: &[NewFile]) -> rusqlite::Result<Vec<i64>
         )?;
         let mut symbol = tx.prepare(
             "INSERT INTO symbols (fid, id, parent, kind, name, name_path, start_byte, end_byte,
-             start_line, end_line, signature) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+             start_line, end_line, signature, own)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         )?;
         let mut used =
             tx.prepare("INSERT INTO uses (name, fid, line, in_symbol) VALUES (?1, ?2, ?3, ?4)")?;
@@ -182,7 +184,8 @@ pub fn write(c: &mut Connection, batch: &[NewFile]) -> rusqlite::Result<Vec<i64>
                     s.end_byte as i64,
                     s.start_line as i64,
                     s.end_line as i64,
-                    s.signature
+                    s.signature,
+                    s.own
                 ])?;
             }
             for u in &x.uses {

@@ -67,6 +67,7 @@ pub fn gathr_tool(tool: &str, args: &serde_json::Value) -> Option<StepInput> {
         "code_outline" => "path",
         "code_find" | "code_uses" => "name",
         "code_edit" => "symbol",
+        "code_changes" => "of",
         _ => return None,
     };
     let text = args[field].as_str()?;
