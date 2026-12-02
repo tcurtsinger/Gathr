@@ -153,6 +153,39 @@ fn a_background_command_is_in_the_chats_history_until_the_engine_no_longer_lists
     assert_eq!(ended["output"], true, "{history}");
 }
 
+/// Live, Claude Code 2.1.332: a background command that ended more than the idle time after the
+/// turn that started it had its engine closed as idle before the turn the engine starts on it.
+/// The recording's own wake follows the command's end in the same second; here 300 ms later.
+#[test]
+fn a_background_command_that_ends_long_after_its_turn_still_wakes_the_engine() {
+    let data = TempDir::new();
+    let full = std::fs::read_to_string(recording("background")).unwrap();
+    let mut lines: Vec<&str> = full.lines().collect();
+    let woke = lines
+        .iter()
+        .rposition(|l| l.contains(r#"\"subtype\":\"init\""#));
+    lines.insert(woke.unwrap(), r#"{"dir":"sleep","line":"300"}"#);
+    let replay = data.0.join("late.jsonl");
+    std::fs::write(&replay, lines.join("\n") + "\n").unwrap();
+    let idle = [("GATHR_IDLE_CLOSE_MS", Path::new("2000"))];
+    let (service, _, lead) = team(&data.0, &replay, &idle);
+    let members = json!([{ "agent": lead, "role": "supervisor" }]);
+    let chat = service.send("POST", "/api/chats", json!({ "members": members }));
+    let chat = chat.json()["id"].as_str().unwrap().to_string();
+    send(&service, &chat, "Run the pings in the background");
+    service.wait_for(&chat, 10, "the turn that starts it", |h| {
+        h["turns"][0]["status"] == "done"
+    });
+    // Past the idle time: only the running command keeps the engine open.
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    std::fs::write(data.0.join("go"), "").unwrap();
+    let history = service.wait_for(&chat, 20, "the engine's own turn", |h| {
+        h["turns"][1]["status"] == "done"
+    });
+    let (by, _) = common::opened(&data.0, &history["turns"][1]["id"]);
+    assert_eq!(by, "engine", "{history}");
+}
+
 #[test]
 fn a_turn_with_no_progress_is_flagged_never_stopped() {
     let data = TempDir::new();
