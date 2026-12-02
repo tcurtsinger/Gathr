@@ -1,6 +1,7 @@
 //! Scheduled work (`gathr::schedules`): the Scheduled screen's routes, and the look every 30 seconds, and once as the
 //! service starts, for what has come due. A run's turn queues as a turn Gathr starts does (`Chats::start`). Every
-//! change is sent live as `schedules`. The same tick looks at the agents' waits (`waiting`).
+//! change is sent live as `schedules`. The same tick looks at the agents' waits (`waiting`) and the chats' time limits
+//! (`timer`).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -36,6 +37,7 @@ pub async fn every(chats: Arc<Chats>) {
         tick.tick().await;
         look(&chats).await;
         crate::waiting::look(&chats);
+        crate::timer::look(&chats).await;
     }
 }
 

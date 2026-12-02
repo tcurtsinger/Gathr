@@ -1,6 +1,6 @@
 //! Archiving and deleting a chat (F11, 0010). Archiving ends the chat's work in one transaction and
-//! one event: its queued turns stop, its pause goes, its open questions close unanswered and its schedules are
-//! disabled. The service interrupts a turn still running.
+//! one event: its queued turns stop, its pause goes, its open questions close unanswered, its schedules are
+//! disabled and its time limit goes. The service interrupts a turn still running.
 //! Deleting takes an archived chat and removes its rows; its files are the service's to remove.
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -78,9 +78,13 @@ fn end_work(conn: &Transaction, chat: &str, now: i64) -> Result<Ended, Error> {
         "UPDATE questions SET closed_ts = ?2 WHERE chat_id = ?1 AND answered_ts IS NULL AND closed_ts IS NULL",
         params![chat, now],
     )?;
-    // Its schedules are disabled; Restore doesn't enable them.
+    // Its schedules are disabled, and its time limit goes; Restore brings neither back.
     conn.execute(
         "UPDATE schedules SET next_ts = NULL WHERE chat_id = ?1",
+        [chat],
+    )?;
+    conn.execute(
+        "UPDATE chats SET timer_minutes = NULL, timer_until_ts = NULL WHERE id = ?1",
         [chat],
     )?;
     Ok(Ended { turns })

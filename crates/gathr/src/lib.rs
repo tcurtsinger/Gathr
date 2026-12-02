@@ -68,6 +68,7 @@ pub mod team;
 pub mod terminal;
 pub mod text;
 pub mod timeline;
+pub mod timer;
 pub mod titles;
 pub mod tool_sign_in;
 pub mod view;

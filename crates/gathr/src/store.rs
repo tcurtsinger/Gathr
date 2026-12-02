@@ -210,12 +210,15 @@ pub fn history(conn: &Connection, chat: &str) -> Result<Value, Error> {
         })?
         .collect::<Result<Vec<_>, _>>()?;
     let agent = turns.last().map_or(Value::Null, |t| t["agent"].clone());
-    type Row = (Option<String>, Option<String>, Option<i64>);
-    let (project, folder, archived): Row = conn
+    type Row = (Option<String>, Option<String>, Option<i64>, Value);
+    let (project, folder, archived, timer): Row = conn
         .query_row(
-            "SELECT project_id, project, archived_ts FROM chats WHERE id = ?1",
+            "SELECT project_id, project, archived_ts, timer_minutes, timer_until_ts FROM chats WHERE id = ?1",
             [chat],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| {
+                let timer = crate::timer::shown(r.get(3)?, r.get(4)?);
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, timer))
+            },
         )
         .optional()?
         .unwrap_or_default();
@@ -224,7 +227,7 @@ pub fn history(conn: &Connection, chat: &str) -> Result<Value, Error> {
     Ok(
         json!({ "chat": chat, "agent": agent, "project": project, "folder": folder,
         "archived": archived.map(crate::ids::utc), "members": members, "messages": messages, "turns": turns,
-        "questions": questions }),
+        "questions": questions, "timer": timer }),
     )
 }
 
@@ -268,6 +271,7 @@ fn message_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     let role: String = r.get(3)?;
     let gathrs = role == "gathr" && kind == "text";
     let compacted = gathrs && crate::context::is_compacted_line(&body);
+    let paused = gathrs && crate::handoffs::is_paused_line(&body);
     let mut body = match kind.as_str() {
         "tool" | "thinking" | "block" => serde_json::from_str(&body).unwrap_or(Value::String(body)),
         _ => Value::String(body),
@@ -294,6 +298,10 @@ fn message_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     if compacted {
         row["compacted"] = json!(true);
     }
+    // A line that paused the chat, which the window draws as it draws that one.
+    if paused {
+        row["paused"] = json!(true);
+    }
     // Gathr's words waking an agent whose command ended: the command, how it ended and its terminal, which the window
     // shows on the agent's message in that turn. Not a teammate's message Gathr handed into that turn.
     let wake = gathrs && row["copy_of"].is_null();
@@ -306,6 +314,13 @@ fn message_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     // Gathr's words waking an agent whose wait ended: the wait, its words and how it ended, for the same place.
     if wake && let Some(wait) = r.get::<_, Option<String>>(15)? {
         row["wait"] = serde_json::from_str(&wait).unwrap_or_default();
+    }
+    // Gathr's words opening an agent's wrap-up when its chat's time limit is up, for the same place.
+    if wake
+        && r.get::<_, Option<String>>(14)?.as_deref() == Some("carry_on")
+        && row["body"].as_str().is_some_and(crate::timer::is_wrap_up)
+    {
+        row["time_up"] = json!(true);
     }
     // A scheduled run's words: when they were due, which the window shows under them.
     if let Some(due) = r.get::<_, Option<i64>>(11)? {
@@ -411,6 +426,17 @@ pub fn add_copy(
          VALUES (?1, ?2, ?3, ?4, 'gathr', 'text', ?5, ?6)",
     )?
     .execute(params![id, chat, turn, ts, body, of])?;
+    message(conn, &id)
+}
+
+/// A line of Gathr's said in no turn (0051): it reads where it was said.
+pub fn add_line(conn: &Connection, chat: &str, body: &str) -> Result<Value, Error> {
+    let ts = now_us();
+    let id = ulid(ts);
+    conn.prepare_cached(
+        "INSERT INTO messages (id, chat_id, ts, role, kind, body) VALUES (?1, ?2, ?3, 'gathr', 'text', ?4)",
+    )?
+    .execute(params![id, chat, ts, body])?;
     message(conn, &id)
 }
 
@@ -672,14 +698,15 @@ pub fn take_over(conn: &Connection) -> Result<Vec<Waiting>, Error> {
         [],
     )?;
     // A copy of the person's message and their answer are the person's too (0028): a pause never
-    // holds the turn they opened.
+    // holds the turn they opened. Nor a wrap-up, which runs in the pause its time limit set (`timer`).
     let mut stmt = conn.prepare(&format!(
         "SELECT t.id, t.chat_id, t.trace_id, t.status, {ASK}, t.agent_id, t.answers,
                 (SELECT role FROM messages m WHERE m.turn_id = t.id AND m.role IN ('user', 'gathr')
-                 ORDER BY ts LIMIT 1) = 'user' OR t.opened_by IN ('picked', 'reply')
+                 ORDER BY ts LIMIT 1) = 'user' OR t.opened_by IN ('picked', 'reply') OR {}
          FROM turns t WHERE t.status IN ('queued', 'waiting_sign_in')
            AND NOT EXISTS (SELECT 1 FROM turns was WHERE was.id = t.answers AND was.status = 'running')
          ORDER BY t.created_ts",
+        crate::timer::WRAP_UP_TURN
     ))?;
     let rows = stmt.query_map([], |r| {
         Ok(Waiting {

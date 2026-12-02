@@ -225,7 +225,8 @@ impl Task {
     /// Resume. The scope is already paused, stopped, so nothing else starts. An update stops the
     /// same way with its carry-ons saved before (`carried`: the turns they answer, `gathr::carry`):
     /// none is saved here for those. A turn the update saved none for (it started as the update
-    /// began) is carried on as Stop now does.
+    /// began) is carried on as Stop now does. A chat's time limit stops the same way, its wrap-ups in place of the
+    /// carry-ons, and leaves the background commands running.
     pub(super) async fn stop_now(
         &mut self,
         scope: String,
@@ -254,12 +255,18 @@ impl Task {
         if self.engine.is_none() || pauses::holding(&pause, &chat).is_none() {
             return;
         }
-        let (c, agent) = (chat.clone(), self.agent.clone());
-        let commands = self
-            .chats
-            .writer
-            .call(move |conn| gathr::background::of(conn, &c, agent.as_deref()));
-        let commands = commands.await.and_then(Result::ok).unwrap_or_default();
+        // A time limit's wrap-up asks the agent to end its background commands itself.
+        let commands = match by == gathr::timer::BY {
+            true => Vec::new(),
+            false => {
+                let (c, agent) = (chat.clone(), self.agent.clone());
+                let commands = self
+                    .chats
+                    .writer
+                    .call(move |conn| gathr::background::of(conn, &c, agent.as_deref()));
+                commands.await.and_then(Result::ok).unwrap_or_default()
+            }
+        };
         for (id, _) in &commands {
             let request = frames::stop_task(&format!("stop-now-{}", span_id()), id);
             let _ = self.write(&request, None).await;

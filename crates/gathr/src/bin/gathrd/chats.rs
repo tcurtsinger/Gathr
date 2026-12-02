@@ -107,7 +107,7 @@ pub enum Cmd {
     StopNow {
         scope: String,
         target: String,
-        /// Who stopped it, as the carry-on says: Stop now, or an update.
+        /// Who stopped it, as the carry-on says: Stop now, an update, or a chat's time limit.
         by: String,
         /// The turns an update saved a carry-on for, before it stopped anything: none is saved
         /// here for those.
