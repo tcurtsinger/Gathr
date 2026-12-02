@@ -66,7 +66,10 @@ fn find(name: &str, body: bool) -> Ask {
 }
 
 fn outline(path: &str) -> Ask {
-    Ask::Outline { path: path.into() }
+    Ask::Outline {
+        path: path.into(),
+        from: None,
+    }
 }
 
 /// How many forms of content the store holds.
@@ -297,6 +300,51 @@ async fn each_language_outlines_its_sample_with_whole_ranges() {
             "{path} {name}:\n{said}"
         );
     }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[tokio::test]
+async fn a_cut_outline_goes_on_from_the_line_it_names() {
+    let base = std::env::temp_dir().join(format!("gathr-code-{}", crate::ids::span_id()));
+    let mut src = String::from("pub struct Big;\n\nimpl Big {\n");
+    for i in 0..600 {
+        src.push_str(&format!(
+            "    pub fn f{i}(&self) -> u64 {{\n        {i}\n    }}\n"
+        ));
+    }
+    src.push_str("}\n");
+    let dir = repo(&base, &[("big.rs", &src)]);
+    let store = base.join("code.db");
+    let mut from = None;
+    let mut seen = Vec::new();
+    let mut pages = 0;
+    loop {
+        let path = "big.rs".into();
+        let said = ask(&store, &dir, Ask::Outline { path, from }).await;
+        pages += 1;
+        let (shown, last) = said.rsplit_once('\n').unwrap();
+        let Some(at) = last.split("from: ").nth(1) else {
+            seen.extend(said.lines().map(String::from));
+            break;
+        };
+        let at = at.strip_suffix(" to go on.").unwrap();
+        assert!(last.starts_with("… "), "{last}");
+        seen.extend(shown.lines().map(String::from));
+        from = Some(at.parse().unwrap());
+    }
+    assert!(pages > 1, "the outline was cut");
+    let mut want = vec![
+        "struct Big [1-1] pub struct Big;".to_string(),
+        "impl Big [3-1804] impl Big".to_string(),
+    ];
+    want.extend((0..600).map(|i| {
+        format!(
+            "  method f{i} [{0}-{1}] pub fn f{i}(&self) -> u64",
+            4 + 3 * i,
+            6 + 3 * i
+        )
+    }));
+    assert_eq!(seen, want);
     let _ = std::fs::remove_dir_all(&base);
 }
 

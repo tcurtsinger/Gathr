@@ -103,7 +103,12 @@ pub fn edit(c: &Connection, dir: &Path, data: &Path, e: &Edit) -> Result<Edited,
     if !now.symbols.iter().any(same) {
         return Err(again());
     }
-    let (new, lines) = apply(&old, f.bytes, e.how, &e.text);
+    let (mut new, mut lines) = apply(&old, f.bytes, e.how, &e.text, false);
+    // Text put before a symbol of several lines gets a blank line after it, unless it became part
+    // of the symbol (a comment or an attribute): then the blank line would cut it off.
+    if e.how == How::Before && !attached(spec, f, &old, &new, lines.0) {
+        (new, lines) = apply(&old, f.bytes, e.how, &e.text, true);
+    }
     if !now.has_error {
         let tree = extract::parse(spec, &new).ok_or("the edit took too long to parse")?;
         if let Some(at) = extract::first_error(&tree) {
@@ -139,9 +144,25 @@ pub fn edit(c: &Connection, dir: &Path, data: &Path, e: &Edit) -> Result<Edited,
     })
 }
 
+/// Whether the symbol `f` of `old` starts, in `new`, on line `first`: what was put there is its own.
+fn attached(spec: &lang::Spec, f: &answer::Found, old: &[u8], new: &[u8], first: i64) -> bool {
+    let Some(tree) = extract::parse(spec, new) else {
+        return false;
+    };
+    let end = f.bytes.1 + new.len() - old.len();
+    (extract::extract(spec, new, &tree).symbols.iter())
+        .any(|s| s.name_path == f.name_path && s.end_byte == end && s.start_line as i64 == first)
+}
+
 /// The file with the edit made, and the first and last line of what it put in (of what it took out,
-/// for a delete).
-fn apply(old: &[u8], (s, e): (usize, usize), how: How, text: &str) -> (Vec<u8>, (i64, i64)) {
+/// for a delete). Text put before a symbol of several lines is followed by a blank line with `gap`.
+fn apply(
+    old: &[u8],
+    (s, e): (usize, usize),
+    how: How,
+    text: &str,
+    gap: bool,
+) -> (Vec<u8>, (i64, i64)) {
     let first_nl = old.iter().position(|b| *b == b'\n');
     let eol: &[u8] = match first_nl {
         Some(n) if n > 0 && old[n - 1] == b'\r' => b"\r\n",
@@ -179,7 +200,7 @@ fn apply(old: &[u8], (s, e): (usize, usize), how: How, text: &str) -> (Vec<u8>, 
             let at = out.len();
             out.extend(lines_of(text, &indent, false, eol));
             out.extend_from_slice(eol);
-            if multi {
+            if multi && gap {
                 out.extend_from_slice(eol);
             }
             out.extend_from_slice(&old[start..]);

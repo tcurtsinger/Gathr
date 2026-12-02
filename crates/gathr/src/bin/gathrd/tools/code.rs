@@ -21,6 +21,8 @@ use super::server::{Tools, caller_of};
 pub struct Outline {
     /// A file or folder, from your checkout or as a full path inside it.
     path: String,
+    /// For a file: only symbols from this line on.
+    from: Option<i64>,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -81,7 +83,10 @@ impl Tools {
         Parameters(ask): Parameters<Outline>,
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
-        let ask = Ask::Outline { path: ask.path };
+        let ask = Ask::Outline {
+            path: ask.path,
+            from: ask.from,
+        };
         self.code(caller_of(&parts)?, "code_outline", ask).await
     }
 

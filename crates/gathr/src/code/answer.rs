@@ -17,6 +17,8 @@ const BODIES: usize = 3;
 pub enum Ask {
     Outline {
         path: String,
+        /// A file's symbols from this line on.
+        from: Option<i64>,
     },
     Find {
         name: String,
@@ -32,7 +34,9 @@ pub enum Ask {
 
 pub fn answer(c: &Connection, dir: &Path, ask: &Ask) -> Result<String, String> {
     let lines = match ask {
-        Ask::Outline { path } => outline(c, dir, &relative(dir, path)?),
+        Ask::Outline { path, from } => {
+            return outline(c, dir, &relative(dir, path)?, *from).map_err(|e| e.to_string());
+        }
         Ask::Find {
             name,
             kind,
@@ -104,11 +108,17 @@ fn under(path: &str, within: Option<&str>) -> bool {
 
 /// `lines` joined, cut at about `MOST` characters with a last line saying what was left out.
 pub(super) fn fit(lines: Vec<String>) -> String {
+    cut(lines, "narrow the ask")
+}
+
+/// `lines` joined, cut at about `MOST` characters with a last line saying what was left out and `how`
+/// to see it.
+fn cut(lines: Vec<String>, how: &str) -> String {
     let mut out = String::new();
     for (i, line) in lines.iter().enumerate() {
         if out.len() + line.len() > MOST {
             let left = lines.len() - i;
-            out.push_str(&format!("… {left} more lines left out: narrow the ask."));
+            out.push_str(&format!("… {left} more lines left out: {how}."));
             return out;
         }
         out.push_str(line);
@@ -130,10 +140,11 @@ fn skipped(status: &str) -> Option<&'static str> {
 struct Row {
     id: i64,
     parent: Option<i64>,
+    start: i64,
     line: String,
 }
 
-fn outline(c: &Connection, dir: &Path, rel: &str) -> rusqlite::Result<Vec<String>> {
+fn outline(c: &Connection, dir: &Path, rel: &str, from: Option<i64>) -> rusqlite::Result<String> {
     let file: Option<(i64, String)> = c
         .query_row(
             "SELECT f.fid, f.status FROM co JOIN files f ON f.fid = co.fid WHERE co.path = ?1",
@@ -143,18 +154,32 @@ fn outline(c: &Connection, dir: &Path, rel: &str) -> rusqlite::Result<Vec<String
         .optional()?;
     if let Some((fid, status)) = file {
         if let Some(why) = skipped(&status) {
-            return Ok(vec![format!("{rel} {why}.")]);
+            return Ok(format!("{rel} {why}."));
         }
-        let mut lines = nested(symbols(c, fid, false)?);
+        let from = from.unwrap_or(1);
+        let all = nested(symbols(c, fid, false)?);
+        let (mut lines, more) = page(all.into_iter().filter(|(s, _)| *s >= from).collect());
         if lines.is_empty() {
-            lines.push(format!("No symbols in {rel}."));
+            lines.push(match from > 1 {
+                true => format!("No symbols in {rel} from line {from} on."),
+                false => format!("No symbols in {rel}."),
+            });
         }
-        if status == "errors" {
+        if let Some(more) = more {
+            lines.push(more);
+        } else if status == "errors" {
             lines.push(format!(
                 "The parser found errors in {rel}: parts may be missing."
             ));
         }
-        return Ok(lines);
+        return Ok(lines.join("\n"));
+    }
+    let on_disk = dir.join(rel);
+    if from.is_some() && on_disk.is_dir() {
+        let rel = if rel.is_empty() { "your checkout" } else { rel };
+        return Ok(format!(
+            "from goes with a file, and {rel} is a folder: give a file, or leave from out."
+        ));
     }
     let mut st = c.prepare(
         "SELECT co.path, f.fid, f.status FROM co JOIN files f ON f.fid = co.fid ORDER BY co.path",
@@ -181,10 +206,9 @@ fn outline(c: &Connection, dir: &Path, rel: &str) -> rusqlite::Result<Vec<String
         }
     }
     if !lines.is_empty() {
-        return Ok(lines);
+        return Ok(cut(lines, "give a folder inside it or a file"));
     }
-    let on_disk = dir.join(rel);
-    Ok(vec![match (on_disk.is_file(), on_disk.is_dir()) {
+    Ok(match (on_disk.is_file(), on_disk.is_dir()) {
         (true, _) if !super::indexed(rel) => {
             format!("{rel} is in a language the index doesn't read, so it has no outline.")
         }
@@ -194,7 +218,36 @@ fn outline(c: &Connection, dir: &Path, rel: &str) -> rusqlite::Result<Vec<String
             if rel.is_empty() { "your checkout" } else { rel }
         ),
         _ => format!("No file or folder {rel} in your checkout."),
-    }])
+    })
+}
+
+/// A file's outline lines, each with the line its symbol starts on, as many as fit in about `MOST`
+/// characters, and, when some don't, a last line saying how to go on. The cut is at a line of the
+/// file: those shown start before it and the rest at or after it, so `from` it gives just the rest,
+/// even where the outline's order isn't the file's (a Go method under its type).
+fn page(lines: Vec<(i64, String)>) -> (Vec<String>, Option<String>) {
+    let mut sizes: Vec<(i64, usize)> = lines.iter().map(|(s, l)| (*s, l.len() + 1)).collect();
+    sizes.sort();
+    let mut size = 0;
+    let mut at = None;
+    for (s, len) in &sizes {
+        size += len;
+        if size > MOST {
+            at = Some(*s);
+            break;
+        }
+    }
+    // The symbols of the first line always go in, so going on never asks for the same page.
+    if at == sizes.first().map(|(s, _)| *s) {
+        at = sizes.iter().map(|(s, _)| *s).find(|s| Some(*s) > at);
+    }
+    let Some(at) = at else {
+        return (lines.into_iter().map(|(_, l)| l).collect(), None);
+    };
+    let left = lines.iter().filter(|(s, _)| *s >= at).count();
+    let shown = lines.into_iter().filter(|(s, _)| *s < at).map(|(_, l)| l);
+    let more = format!("… {left} more lines left out: ask again with from: {at} to go on.");
+    (shown.collect(), Some(more))
 }
 
 /// A file's symbols, each `kind name [lines] signature`; only the top level ones with `top`.
@@ -212,14 +265,15 @@ fn symbols(c: &Connection, fid: i64, top: bool) -> rusqlite::Result<Vec<Row>> {
         Ok(Row {
             id: r.get(0)?,
             parent: r.get(1)?,
+            start: a,
             line: format!("{kind} {name} [{a}-{b}] {signature}"),
         })
     })?;
     rows.collect()
 }
 
-/// Each symbol under its parent, two spaces deeper.
-fn nested(rows: Vec<Row>) -> Vec<String> {
+/// Each symbol under its parent, two spaces deeper, with the line it starts on.
+fn nested(rows: Vec<Row>) -> Vec<(i64, String)> {
     let mut children: BTreeMap<Option<i64>, Vec<&Row>> = BTreeMap::new();
     for r in &rows {
         children.entry(r.parent).or_default().push(r);
@@ -230,7 +284,7 @@ fn nested(rows: Vec<Row>) -> Vec<String> {
         .map(|top| top.iter().rev().map(|r| (*r, 0)).collect())
         .unwrap_or_default();
     while let Some((r, depth)) = stack.pop() {
-        out.push(format!("{}{}", "  ".repeat(depth), r.line));
+        out.push((r.start, format!("{}{}", "  ".repeat(depth), r.line)));
         if let Some(under) = children.get(&Some(r.id)) {
             stack.extend(under.iter().rev().map(|c| (*c, depth + 1)));
         }
