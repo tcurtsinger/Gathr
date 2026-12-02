@@ -307,6 +307,7 @@ pub fn delete_project(
         .attr("gathr.folder.due", parts.len())
         .insert(&tx)?;
     tx.commit()?;
+    crate::code::forget(data, project);
     Ok(parts.into_iter().map(|(path, _)| path).collect())
 }
 

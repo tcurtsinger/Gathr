@@ -57,12 +57,15 @@ pub fn command(command: &str, title: Option<&str>) -> Option<StepInput> {
     Some(step)
 }
 
-/// A step of Gathr's own terminal tools, by either engine: a command run or asked of the person,
-/// or the id of the terminal read or typed in, which the chat names and opens.
-pub fn terminal(tool: &str, args: &serde_json::Value) -> Option<StepInput> {
+/// A step of Gathr's own terminal and code tools, by either engine: a command run or asked of the
+/// person, the id of the terminal read or typed in, which the chat names and opens, or the file or
+/// name looked up.
+pub fn gathr_tool(tool: &str, args: &serde_json::Value) -> Option<StepInput> {
     let field = match tool.strip_prefix("mcp__gathr__")? {
         "terminal_run" | "ask_to_run" => "command",
         "terminal_read" | "terminal_send" => "id",
+        "code_outline" => "path",
+        "code_find" | "code_uses" => "name",
         _ => return None,
     };
     let text = args[field].as_str()?;
@@ -91,7 +94,7 @@ mod tests {
     #[test]
     fn gathrs_terminal_tools_keep_their_command_or_terminal() {
         let args = serde_json::json!({ "command": "npm run dev", "id": "t1" });
-        let kept = |tool| terminal(tool, &args).map(|s| s.text);
+        let kept = |tool| gathr_tool(tool, &args).map(|s| s.text);
         assert_eq!(
             kept("mcp__gathr__terminal_run").as_deref(),
             Some("npm run dev")

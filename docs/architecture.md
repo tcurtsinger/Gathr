@@ -79,9 +79,15 @@ chat (`terminal_run`), see and read every terminal of the chat (`terminal_list`,
 out) and type in one (`terminal_send`; run and send ask as the agent's Approvals say, as its own commands do; at most 5 of an
 agent's run at once in a chat), wait with a check Gathr runs every 2 minutes and be woken when it passes, at its
 limit or when it can't run (`wait`, `wait_done`; `waits.rs`, `gathrd/waiting.rs`), open, read, look at and act in the person's browser's pages (`browser_pages`, `browser_read`, `browser_look`, `browser_scroll`, `browser_size`, `browser_console`, `browser_network`, and
-`browser_open`, `browser_click`, `browser_type`, `browser_script` and `browser_attach`, which ask as the agent's Approvals say), ask the person to run a command themselves (`ask_to_run`, one line: a card with Run, Open in terminal
+`browser_open`, `browser_click`, `browser_type`, `browser_script` and `browser_attach`, which ask as the agent's Approvals say), outline a file,
+find a symbol or where code names it in its checkout (`code_outline`, `code_find`, `code_uses`: below), ask the person to run a command themselves (`ask_to_run`, one line: a card with Run, Open in terminal
 and Not now on its turn, as a push's approval is) and, the assistant in its own chat,
 send an agent it brought in back out (`send_out`) or propose a project (`propose_project`) or an agent (`propose_agent`), or a change to one (`propose_project_change`, `propose_agent_change`).
+The code index (`code/`, `gathrd/tools/code.rs`) reads Rust, TypeScript, JavaScript, Python, C, C++, C#, Go and Java with
+tree-sitter: each call asks git for the checkout's files and content hashes, parses only content it hasn't stored (at most 8
+threads; a file over 4 MB, minified or taking over 5 s to parse is skipped) and answers from `<data>/code/<project>.db`,
+one SQLite file per project apart from `gathr.db`, shared by every worktree of it and keyed by content, made again when
+its version changes or it won't open; content no checkout has had for 30 days is dropped when it opens.
 The team checks the lead's answer in the open ([0080](archive/decisions/0080-the-team-checks-the-leads-answer-in-the-open.md)), in every chat but the assistant's.
 When a turn ends and the chat is quiet (no turn running or queued, not archived or paused, no question, approval or
 sign-in waiting), each agent whose board line still says `doing`, whose engine runs nothing in the background and with no wait open gets

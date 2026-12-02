@@ -10,6 +10,7 @@ mod add;
 mod board;
 pub mod briefing;
 mod browser;
+mod code;
 mod github;
 mod hook;
 mod note;

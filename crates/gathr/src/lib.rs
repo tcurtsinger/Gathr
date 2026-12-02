@@ -16,6 +16,7 @@ pub mod browser;
 pub mod carry;
 pub mod changes;
 pub mod claude;
+pub mod code;
 pub mod codex;
 pub mod computer;
 pub mod context;

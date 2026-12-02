@@ -80,6 +80,7 @@ impl Tools {
             + Tools::wait_router()
             + Tools::ask_run_router()
             + Tools::browser_router()
+            + Tools::code_router()
     }
 }
 
