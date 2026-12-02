@@ -122,6 +122,27 @@
 .bg-stop:hover {
   color: var(--destructive);
 }
+/* An open wait's check and when Gathr last ran it, under its name: lined up with the name, after the face if any. */
+.bg-check {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-top: -6px;
+  padding: 0 44px 10px 29px;
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+}
+.bg-check[data-face] {
+  padding-left: 52px;
+}
+.bg-check > code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font: 12px var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .bg-out {
   max-height: 280px;
   margin: 0 8px 8px 30px;

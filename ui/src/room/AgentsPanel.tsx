@@ -1,3 +1,4 @@
+import { Hourglass } from 'lucide-react';
 import { Popover } from 'radix-ui';
 import { useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -7,7 +8,7 @@ import { Face } from '../components/Face';
 import { IconButton } from '../components/IconButton';
 import { StateMark } from '../components/StateMark';
 import type { People } from './Room';
-import { type OpenRow, openerOf, RunningRow } from './Running';
+import { type OpenRow, onlyWaits, openerOf, RunningRow } from './Running';
 import '../components/popover-panel.css';
 import './agents-panel.css';
 
@@ -123,7 +124,8 @@ function fillOf(member: Member) {
 /**
  * One agent: its face and name, what it is doing, the bar "96K of 500K" once it has used any, and the commands it left
  * running. Signed out comes first, then a compaction under way or Compact once nearly full, then New before it has
- * used any; idle says nothing. A turning mark after its name while it works or runs anything in the background.
+ * used any; idle says nothing. A turning mark after its name while it works or runs anything in the background; the
+ * hourglass when all it has going are waits.
  */
 function Block(props: {
   chat: string;
@@ -149,7 +151,11 @@ function Block(props: {
       <div className="agents-head">
         <Face agent={people.face(member.agent)} size={24} />
         <b>{member.name}</b>
-        {(working || running.length > 0) && <StateMark state="working" size={11} spin />}
+        {!working && onlyWaits(running) ? (
+          <Hourglass className="agents-wait" aria-hidden="true" />
+        ) : (
+          (working || running.length > 0) && <StateMark state="working" size={11} spin />
+        )}
         {!props.alone && people.lead(member.agent) && <span className="room-tag">Lead</span>}
         <span className="room-grow" />
         {props.signedOut ? (

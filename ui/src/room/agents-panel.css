@@ -82,3 +82,10 @@
   --mark: 11px;
   margin-left: -2px;
 }
+
+/* An agent that only waits: the wait's hourglass where the turning mark is. */
+.agents-wait {
+  width: 12px;
+  height: 12px;
+  color: var(--attention);
+}

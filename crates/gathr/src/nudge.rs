@@ -11,11 +11,13 @@ use crate::store::Start;
 use crate::words::Opened;
 
 /// The `doing` lines of the chat's agents whose agent can be handed its turn back: one whose engine
-/// runs no background command and that wasn't handed one back since the person last wrote in the chat.
+/// runs no background command, with no wait open in the chat (`waits`, as a running terminal counts),
+/// and that wasn't handed one back since the person last wrote in the chat.
 const DOING: &str = "SELECT b.owner, b.text FROM board_lines b
     JOIN chat_members m ON m.chat_id = b.chat_id AND m.agent_id = b.owner
     WHERE b.chat_id = ?1 AND b.state = 'doing'
       AND NOT EXISTS (SELECT 1 FROM background g JOIN turns t ON t.id = g.turn_id WHERE t.agent_id = b.owner)
+      AND NOT EXISTS (SELECT 1 FROM checked_waits w WHERE w.chat_id = b.chat_id AND w.agent_id = b.owner AND w.ended_ts IS NULL)
       AND NOT EXISTS (SELECT 1 FROM turns n WHERE n.chat_id = b.chat_id AND n.agent_id = b.owner
           AND n.opened_by = 'nudge'
           AND n.created_ts > coalesce((SELECT max(ts) FROM messages WHERE chat_id = b.chat_id AND role = 'user'), 0))
@@ -49,7 +51,7 @@ fn said(lines: &[String]) -> String {
 /// At the moment a turn of `chat` ended: once the chat is quiet, unpaused and waits on nobody
 /// (`asks`: an approval waits there, which is in no table), queues one turn for each agent whose
 /// line still says doing, in one transaction, but an agent in `running`: its command in a terminal
-/// of the chat runs, and its end wakes the agent. The turns to start.
+/// of the chat runs, and its end wakes the agent, as a wait's does. The turns to start.
 pub fn hand_back(
     conn: &mut Connection,
     chat: &str,

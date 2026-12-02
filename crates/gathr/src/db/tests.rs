@@ -356,3 +356,34 @@ fn a_database_from_a_newer_build_is_refused() {
         other => panic!("expected a refusal of schema 99, got {other:?}"),
     }
 }
+
+/// 0091 adds the agents' waits: a database made by 0090 takes it, and its chats' waits are saved and listed open.
+#[test]
+fn a_database_from_before_waits_takes_them() {
+    let path = temp_db("waits");
+    let conn = Connection::open(&path).unwrap();
+    for sql in &MIGRATIONS[..90] {
+        conn.execute_batch(sql).unwrap();
+    }
+    conn.execute_batch(
+        "PRAGMA user_version = 90;
+         INSERT INTO chats (id, title, created_ts) VALUES ('c', 'Greenhouse', 1);
+         INSERT INTO accounts VALUES ('acc', 'claude', 'Main', 'main', 1);
+         INSERT INTO agents (id, name, name_key, account_id, created_ts) VALUES ('ann', 'Ann', 'ann', 'acc', 1);
+         INSERT INTO chat_members (chat_id, agent_id, role, added_ts) VALUES ('c', 'ann', 'supervisor', 1);",
+    )
+    .unwrap();
+    drop(conn);
+    let conn = open(&path).unwrap();
+    let asked = crate::waits::Asked {
+        what: "the seed trays",
+        check: "test -f trays",
+        minutes: 30,
+        then: "water them",
+        folder: std::path::Path::new("/tmp"),
+    };
+    let id = crate::waits::add(&conn, ("c", "ann"), None, &asked, "").unwrap();
+    let open = crate::waits::open(&conn).unwrap();
+    assert_eq!(open.len(), 1);
+    assert_eq!((open[0].id.as_str(), open[0].gone), (id.as_str(), false));
+}

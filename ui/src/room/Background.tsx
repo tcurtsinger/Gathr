@@ -5,7 +5,7 @@ import { useCard } from '../components/Corner';
 import { Face } from '../components/Face';
 import { IconButton } from '../components/IconButton';
 import { since } from '../components/marks';
-import { isCommand, TERMINAL, useNow } from './Running';
+import { ENDED, isCommand, ranFor, TERMINAL, useNow, WAIT } from './Running';
 import { tell } from './terminals';
 import './background.css';
 
@@ -31,9 +31,9 @@ export function BackgroundTasksMark() {
 export const runningOf = (tasks: Background[]) => tasks.filter((t) => !t.ended);
 
 /**
- * The Background tab: what the chat's agents run in the background now, each with how long and Stop, then what
- * ended, newest first, with how long it took or how it failed. A row opens to the end of what it wrote; an agent's
- * command in a terminal of the chat opens its tab.
+ * The Background tab: what the chat's agents run in the background now, each with how long and Stop, their waits
+ * with their checks, then what ended, newest first, with how long it took or how it ended. A row opens to the end of
+ * what it wrote; an agent's command in a terminal of the chat opens its tab.
  */
 export function BackgroundView(props: {
   chat: string;
@@ -47,9 +47,11 @@ export function BackgroundView(props: {
   const [folded, setFolded] = useState(false);
   const [failure, setFailure] = useState<Told>();
   useCard(failure);
-  const running = runningOf(tasks);
+  const open = runningOf(tasks);
+  const running = open.filter((t) => t.kind !== WAIT);
+  const waiting = open.filter((t) => t.kind === WAIT);
   const ended = tasks.filter((t) => t.ended).reverse();
-  const now = useNow(running.length > 0);
+  const now = useNow(open.length > 0);
   // An agent's ended terminal is closed as its tab's close once did; the engines' own the service clears.
   const clear = () => {
     for (const t of ended) if (t.kind === TERMINAL) tell(chat, { type: 'close', id: t.id });
@@ -84,6 +86,14 @@ export function BackgroundView(props: {
               Running <span>{running.length}</span>
             </h3>
             {running.map(row)}
+          </section>
+        )}
+        {waiting.length > 0 && (
+          <section>
+            <h3 className="bg-group">
+              Waiting <span>{waiting.length}</span>
+            </h3>
+            {waiting.map(row)}
           </section>
         )}
         {ended.length > 0 && (
@@ -143,6 +153,8 @@ function Row(props: {
     });
   };
   const name = t.agent && props.face?.(t.agent);
+  // A wait's end, in words.
+  const ended = t.kind === WAIT && t.status && t.status !== 'failed' ? ENDED[t.status] : undefined;
   return (
     <div className="bg-task" data-open={open || undefined}>
       <div className="bg-head">
@@ -163,8 +175,14 @@ function Row(props: {
           <span className="bg-end" data-failed="">
             Failed
           </span>
+        ) : ended ? (
+          <span className="bg-end" data-failed={t.status === 'cant_check' ? '' : undefined}>
+            {ended}
+          </span>
         ) : t.status === 'stopped' ? (
           <span className="bg-end">Stopped</span>
+        ) : t.wait ? (
+          <span className="bg-end">{ranFor(t, now)}</span>
         ) : (
           <span className="bg-end">{since(took, true)}</span>
         )}
@@ -174,6 +192,12 @@ function Row(props: {
           </IconButton>
         )}
       </div>
+      {t.wait && !t.ended && (
+        <div className="bg-check" data-face={name ? '' : undefined}>
+          <code>{t.wait.check}</code>
+          {t.wait.looked && <span>Looked {since(now - Date.parse(t.wait.looked))} ago</span>}
+        </div>
+      )}
       {open && output && (
         <pre className="bg-out">
           {output.text === null ? (

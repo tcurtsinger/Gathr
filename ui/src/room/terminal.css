@@ -156,6 +156,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.room-woke > .room-woke-what {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: color-mix(in oklab, var(--foreground) 80%, var(--background));
+}
 .room-woke > [data-failed] {
   color: var(--destructive);
 }

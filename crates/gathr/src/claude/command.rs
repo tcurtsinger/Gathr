@@ -254,6 +254,7 @@ pub const ASKED_TOOLS: &[&str] = &[
     "add_skill",
     "terminal_run",
     "terminal_send",
+    "wait",
     "browser_open",
     "browser_click",
     "browser_type",

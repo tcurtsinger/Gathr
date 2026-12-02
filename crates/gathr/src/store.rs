@@ -246,7 +246,9 @@ static MESSAGE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
          CASE WHEN m.role = 'user' AND t.opened_by = 'brief' THEN
            (SELECT bt.agent_id FROM messages b JOIN turns bt ON bt.id = b.turn_id WHERE {}) END,
          CASE WHEN m.role = 'user' THEN (SELECT f.app FROM from_app f WHERE f.message_id = m.id) END,
-         t.opened_by
+         t.opened_by,
+         CASE WHEN m.role = 'gathr' AND t.opened_by = 'wait' THEN
+           (SELECT json_object('id', w.id, 'for', w.what, 'how', w.how) FROM checked_waits w WHERE w.woke = m.turn_id) END
          FROM messages m LEFT JOIN turns t ON t.id = m.turn_id",
         crate::proposals::BRIEF_OF
     )
@@ -300,6 +302,10 @@ fn message_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
         && let Some(woke) = row["body"].as_str().and_then(crate::terminal::woke)
     {
         row["terminal"] = woke;
+    }
+    // Gathr's words waking an agent whose wait ended: the wait, its words and how it ended, for the same place.
+    if wake && let Some(wait) = r.get::<_, Option<String>>(15)? {
+        row["wait"] = serde_json::from_str(&wait).unwrap_or_default();
     }
     // A scheduled run's words: when they were due, which the window shows under them.
     if let Some(due) = r.get::<_, Option<i64>>(11)? {

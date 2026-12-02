@@ -49,6 +49,7 @@ mod turns;
 mod ui;
 mod updates;
 mod view;
+mod waiting;
 mod web_tools;
 
 use std::net::{Ipv4Addr, SocketAddr};
