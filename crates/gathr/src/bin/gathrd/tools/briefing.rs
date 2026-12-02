@@ -377,7 +377,9 @@ pub fn text(facts: &Facts) -> String {
     }
     if let Some((own, shared)) = &facts.own {
         lines.push(format!(
-            "Your own folder is \"{}\": keep test data, builds and notes there. The team's shared \
+            "Your own folder is \"{}\": keep test data, builds and notes there. Nothing but you \
+             cleans it: when a piece of work is done, delete the builds, caches, copies and \
+             screenshots it left there, and keep only what someone will read again. The team's shared \
              folder is \"{}\": put plans, reviews and evidence for others there. You can write in \
              both without asking. Gathr deletes your TEMP folder when it closes your session, and \
              a worktree once the chat is archived, keeping its branch and anything not committed.",
