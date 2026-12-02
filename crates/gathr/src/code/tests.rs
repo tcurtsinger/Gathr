@@ -134,16 +134,11 @@ async fn worktrees_share_one_store_and_a_crlf_checkout_keeps_its_own_ranges() {
     let lf = ask(&store, &a, find("Timer/due", true)).await;
     let crlf = ask(&store, &c, find("Timer/due", true)).await;
     assert_eq!(stored(&store), 5, "both files again, in their CRLF form");
-    let whole = "/// When it fires.\n    pub due: u64,";
-    assert_eq!(
-        lf,
-        format!("src/timer.rs:8-9 field Timer/due: pub due: u64\n{whole}")
-    );
-    let whole = whole.replace('\n', "\r\n");
-    assert_eq!(
-        crlf,
-        format!("src/timer.rs:8-9 field Timer/due: pub due: u64\n{whole}")
-    );
+    // Each from its own bytes: a range of the other form would cut the CRLF file's text short.
+    let whole =
+        "src/timer.rs:8-9 field Timer/due: pub due: u64\n/// When it fires.\n    pub due: u64,";
+    assert_eq!(lf, whole);
+    assert_eq!(crlf, whole);
 
     let said = ask(
         &store,

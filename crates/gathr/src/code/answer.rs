@@ -330,7 +330,8 @@ fn find(
             let text = std::fs::read(dir.join(&f.path)).ok();
             let text = text.as_deref().and_then(|t| t.get(f.bytes.0..f.bytes.1));
             if let Some(text) = text {
-                lines.push(String::from_utf8_lossy(text).into_owned());
+                // Line by line, so a long body is cut where the answer ends and not left out whole.
+                lines.extend(String::from_utf8_lossy(text).lines().map(String::from));
                 lines.push(String::new());
             }
         }

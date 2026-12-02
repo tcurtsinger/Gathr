@@ -4,7 +4,7 @@
 //! before is parsed then, and the answer is for that checkout as it is on disk.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rusqlite::Connection;
@@ -23,6 +23,16 @@ pub use checkout::view;
 /// Whether a file's name is of a language the index reads.
 pub fn indexed(path: &str) -> bool {
     lang::for_path(path).is_some()
+}
+
+/// Where a project's store is kept in the data folder.
+pub fn place(data: &Path, project: &str) -> PathBuf {
+    data.join("code").join(format!("{project}.db"))
+}
+
+/// A deleted project's store goes with it: it holds nothing but what its code said.
+pub fn forget(data: &Path, project: &str) {
+    store::remove(&place(data, project));
 }
 
 /// Files over this many bytes aren't read.

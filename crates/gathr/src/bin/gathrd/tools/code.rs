@@ -124,12 +124,7 @@ impl Tools {
             let at = dir.display();
             return Ok(format!("{at} isn't a git checkout, so it isn't indexed."));
         };
-        let store = self
-            .chats
-            .data
-            .path()
-            .join("code")
-            .join(format!("{project}.db"));
+        let store = gathr::code::place(self.chats.data.path(), &project);
         tokio::task::spawn_blocking(move || gathr::code::answer(&store, &dir, files, &ask))
             .await
             .map_err(|e| format!("the code index failed: {e}"))?

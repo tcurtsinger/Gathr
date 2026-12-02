@@ -76,10 +76,7 @@ pub fn open(path: &Path) -> Result<Connection, String> {
     let c = match ready(path) {
         Ok(c) => c,
         Err(_) => {
-            for end in ["", "-wal", "-shm"] {
-                let file = PathBuf::from(format!("{}{end}", path.display()));
-                let _ = std::fs::remove_file(file);
-            }
+            remove(path);
             ready(path).map_err(|e| format!("the code index didn't open: {e}"))?
         }
     };
@@ -102,6 +99,13 @@ pub fn open(path: &Path) -> Result<Connection, String> {
         .map_err(|e| e.to_string())?;
     }
     Ok(c)
+}
+
+/// Removes the store at `path` and the files SQLite keeps beside it.
+pub fn remove(path: &Path) {
+    for end in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{end}", path.display()));
+    }
 }
 
 /// Opened and of this version, made new when empty; an error for any other.
