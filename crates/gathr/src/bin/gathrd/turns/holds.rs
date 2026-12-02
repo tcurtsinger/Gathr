@@ -311,6 +311,11 @@ impl Task {
         let Some(chat) = self.assigned.as_ref().map(|a| a.chat.clone()) else {
             return;
         };
+        // The last one ended: the engine starts its own turn on it next, so its idle count starts
+        // now, not at the turn that started the command, or an idle close cuts that turn off.
+        if self.background > 0 && listed.is_empty() {
+            self.idle_since = std::time::Instant::now();
+        }
         self.background = listed.len();
         let (agent, turn) = (
             self.agent.clone(),

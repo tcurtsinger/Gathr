@@ -58,6 +58,8 @@ pub const KNOWN_TOOLS: &[&str] = &[
     "Glob",
     "Grep",
     "ListAgents",
+    // Offered by 2.1.332 to 2.1.334: reads how a background MCP task is going, and starts nothing.
+    "McpTaskCheck",
     "Monitor",
     "NotebookEdit",
     "PowerShell",
