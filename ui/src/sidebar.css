@@ -174,7 +174,8 @@
   color: var(--muted-foreground);
   font-size: 13px;
 }
-.navbutton svg {
+/* Its own icon only: a chat's mark in the assistant's row keeps its 9px. */
+.navbutton > svg {
   width: 16px;
   height: 16px;
   flex: none;
