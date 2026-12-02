@@ -556,32 +556,11 @@ impl Terminals {
     }
 }
 
-/// The person's shell, or `command` run by it: on Windows PowerShell 7 where it's installed, else
-/// Windows PowerShell; elsewhere the login shell.
+/// The person's shell, or `command` run by it, on a pseudo console.
 fn shell(vars: &Vars, command: Option<&str>) -> CommandBuilder {
-    let var = |name: &str| {
-        let found = vars.iter().find(|(k, _)| k.eq_ignore_ascii_case(name));
-        found.map(|(_, v)| v.clone())
-    };
-    let mut cmd = if cfg!(windows) {
-        let path = var("PATH").unwrap_or_default();
-        let pwsh = crate::platform::find_program("pwsh", &path);
-        let program = pwsh.unwrap_or_else(|| PathBuf::from("powershell.exe"));
-        let mut cmd = CommandBuilder::new(program);
-        cmd.arg("-NoLogo");
-        if let Some(command) = command {
-            cmd.args(["-Command", command]);
-        }
-        cmd
-    } else {
-        let program = var("SHELL").unwrap_or_else(|| OsString::from("/bin/sh"));
-        let mut cmd = CommandBuilder::new(program);
-        cmd.arg("-l");
-        if let Some(command) = command {
-            cmd.args(["-c", command]);
-        }
-        cmd
-    };
+    let (program, args) = shell_program(vars, command);
+    let mut cmd = CommandBuilder::new(program);
+    cmd.args(args);
     cmd.env_clear();
     for (k, v) in vars {
         cmd.env(k, v);
@@ -591,6 +570,28 @@ fn shell(vars: &Vars, command: Option<&str>) -> CommandBuilder {
         cmd.env("COLORTERM", "truecolor");
     }
     cmd
+}
+
+/// The person's shell and its arguments, to run `command` in it or, with none, to type in: on Windows PowerShell 7
+/// where it's installed, else Windows PowerShell; elsewhere the login shell. A wait's check runs in it too.
+pub fn shell_program(vars: &Vars, command: Option<&str>) -> (PathBuf, Vec<String>) {
+    let var = |name: &str| {
+        let found = vars.iter().find(|(k, _)| k.eq_ignore_ascii_case(name));
+        found.map(|(_, v)| v.clone())
+    };
+    let (program, mut args, run) = if cfg!(windows) {
+        let path = var("PATH").unwrap_or_default();
+        let pwsh = crate::platform::find_program("pwsh", &path);
+        let program = pwsh.unwrap_or_else(|| PathBuf::from("powershell.exe"));
+        (program, vec!["-NoLogo".to_string()], "-Command")
+    } else {
+        let program = var("SHELL").unwrap_or_else(|| OsString::from("/bin/sh"));
+        (PathBuf::from(program), vec!["-l".to_string()], "-c")
+    };
+    if let Some(command) = command {
+        args.extend([run.to_string(), command.to_string()]);
+    }
+    (program, args)
 }
 
 /// What a terminal printed as a person reads it: without colours and other escapes, a line redrawn

@@ -8,6 +8,7 @@ use axum::extract::{Extension, Path, State as Extract};
 use axum::http::StatusCode;
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
+use gathr::waits::How;
 use serde_json::json;
 
 use crate::api::{State, Trace};
@@ -63,13 +64,29 @@ fn tail(file: &std::path::Path) -> std::io::Result<(String, bool)> {
 }
 
 /// Stop on a running command: the engine's own stop, by the agent whose engine runs it. It ends
-/// as the engine tells, as any other.
+/// as the engine tells, as any other. Stop on an agent's open wait ends it `stopped`.
 async fn stop(
     Extract(s): Extract<Arc<State>>,
     Extension(t): Extension<Trace>,
     Path((chat, task)): Path<(String, String)>,
 ) -> Answer {
     known(&s, &t, &chat).await?;
+    // An agent's wait ends at once, waking nobody.
+    let (c, id) = (chat.clone(), task.clone());
+    let Json(ended) = db(&s, &t, "Stop failed", move |conn| {
+        Ok(json!(gathr::waits::stop(
+            conn,
+            &c,
+            &id,
+            None,
+            How::Stopped
+        )?))
+    })
+    .await?;
+    if ended == true {
+        crate::waiting::publish(&s.chats, &chat).await;
+        return Ok(Json(json!({ "stopping": true })));
+    }
     let (c, id) = (chat.clone(), task.clone());
     let Json(agent) = db(&s, &t, "Stop failed", move |conn| {
         Ok(match gathr::background::running_in(conn, &c, &id)? {

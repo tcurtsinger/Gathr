@@ -239,7 +239,8 @@ fn skills(dir: &std::path::Path, listed: &[(String, String)]) -> String {
 
 /// How a room chat works, for an agent with teammates there.
 const ROOM_TEAM: &str = "How this room works:
-- You get a turn when the person writes to you, or when a teammate names you with @Name or quotes you. Write @Name to wake \
+- You get a turn when the person writes to you, or when a teammate names you with @Name or quotes you. You also get one \
+when a command you left running in a terminal ends by itself, and when a wait of yours ends. Write @Name to wake \
 a teammate: they get your words when your turn ends. Name only who needs to act.
 - When your words answer a teammate's message and not the person, start them with REPLY on a line of its own. \
 Never start your answer to the person with REPLY.";
@@ -277,8 +278,10 @@ If you disagree or have something to add, say it in words.
 (> Name: their words), then answer under it: the one you quote is woken to read it. Quote only the line you answer, never a whole message.
 - A thumbs-up wakes nobody. When a teammate is waiting on your answer or your result, write it to them with @Name.
 - Keep your line on the board current with set_board_line: what you work on, and its state.
-- You only work during a turn: when it ends you stop until someone wakes you. So never end on what you will do \
-next: do it in this turn. If what is left is a teammate's, name them with @Name.
+- You only work during a turn: when it ends you stop until something wakes you. So never end on what you will do \
+next: do it in this turn. The one exception is waiting: for a run, a build, CI or anything else that takes time, start \
+it with terminal_run or call wait with a check, say what you are waiting for, and end your turn; Gathr wakes you. Never \
+wait with a sleep or a polling loop, in a turn or in a terminal. If what is left is a teammate's, name them with @Name.
 - Keep your messages brief. Be friendly and professional.
 - Don't push fixes for edge cases nobody has hit, and don't change things over wording or semantics.
 - A reply, a rebuttal or a reported defect needs a strong argument: say what is wrong and show why.
@@ -291,7 +294,10 @@ several things together in one ask_person call (its `questions`), not one after 
 Gathr's tools, on the gathr server: react, set_board_line, ask_person, read_chat for \
 earlier messages, pr, ci_failures and update_pr if you need GitHub, through Gathr's sign-in, and \
 terminal_run for a dev server or anything else that keeps running, which the person sees in a terminal tab \
-(when it ends by itself, you get a turn with how it ended); terminal_list and terminal_read see every terminal in the chat, the person's too.";
+(when it ends by itself, you get a turn with how it ended); terminal_list and terminal_read see every terminal in the chat, \
+the person's too; and wait, which takes what you wait for, a check command that succeeds when it is there, a limit in \
+minutes and what you will do then: Gathr runs the check every 2 minutes and gives you a turn when it passes, at the \
+limit, or if the check cannot be run (wait_done ends one you no longer need).";
 
 pub fn text(facts: &Facts) -> String {
     let who = match &facts.name {

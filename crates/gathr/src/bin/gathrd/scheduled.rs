@@ -1,6 +1,6 @@
 //! Scheduled work (`gathr::schedules`): the Scheduled screen's routes, and the look every 30 seconds, and once as the
 //! service starts, for what has come due. A run's turn queues as a turn Gathr starts does (`Chats::start`). Every
-//! change is sent live as `schedules`.
+//! change is sent live as `schedules`. The same tick looks at the agents' waits (`waiting`).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,13 +28,14 @@ pub fn routes() -> Router<Arc<State>> {
         .route("/api/schedules/{id}/run", post(run_now))
 }
 
-/// Looks now, then every 30 seconds, while the service runs.
+/// Looks now, then every 30 seconds (or as often as a wait is looked at, when that is shorter), while the service runs.
 pub async fn every(chats: Arc<Chats>) {
-    let mut tick = tokio::time::interval(EVERY);
+    let mut tick = tokio::time::interval(EVERY.min(gathr::waits::every()));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tick.tick().await;
         look(&chats).await;
+        crate::waiting::look(&chats);
     }
 }
 

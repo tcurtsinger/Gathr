@@ -101,13 +101,13 @@ pub fn gone(conn: &Connection, chat: &str, agent: Option<&str>) -> Result<(), Er
     trim(conn, chat)
 }
 
-/// The person's Clear: the chat's ended commands go.
+/// The person's Clear: the chat's ended commands go, and its ended waits leave the list.
 pub fn clear_ended(conn: &Connection, chat: &str) -> Result<(), Error> {
     conn.execute(
         "DELETE FROM background_ended WHERE turn_id IN (SELECT id FROM turns WHERE chat_id = ?1)",
         [chat],
     )?;
-    Ok(())
+    crate::waits::clear_ended(conn, chat)
 }
 
 /// The agent whose engine runs the command in `chat` (none for turns sent to no agent), while it
@@ -157,17 +157,22 @@ pub fn of(
 
 /// The chat's background commands, oldest first, as the window lists them under their agents:
 /// `{id, agent, turn, description, kind, started}`, with `ended` and `status` once one ended (the
-/// running ones first, then the ended ones).
+/// running ones first, then the ended ones). An agent's wait (`waits`) is one more, of kind `wait`,
+/// with `wait: {check, minutes, looked}` and, ended, its `status` how it ended.
 pub fn in_chat(conn: &Connection, chat: &str) -> Result<Vec<Value>, Error> {
     let mut stmt = conn.prepare_cached(
         "SELECT * FROM (
              SELECT b.id, t.agent_id, b.turn_id, b.description, b.kind, b.started_ts, NULL AS ended,
-                    NULL AS status, 0 AS done, b.output IS NOT NULL
+                    NULL AS status, 0 AS done, b.output IS NOT NULL, NULL, NULL, NULL
              FROM background b JOIN turns t ON t.id = b.turn_id WHERE t.chat_id = ?1
              UNION ALL
              SELECT e.id, t.agent_id, e.turn_id, e.description, e.kind, e.started_ts, e.ended_ts,
-                    e.status, 1, e.output IS NOT NULL
-             FROM background_ended e JOIN turns t ON t.id = e.turn_id WHERE t.chat_id = ?1)
+                    e.status, 1, e.output IS NOT NULL, NULL, NULL, NULL
+             FROM background_ended e JOIN turns t ON t.id = e.turn_id WHERE t.chat_id = ?1
+             UNION ALL
+             SELECT w.id, w.agent_id, coalesce(w.turn_id, ''), w.what, 'wait', w.started_ts, w.ended_ts,
+                    w.how, w.ended_ts IS NOT NULL, 0, w.check_cmd, w.minutes, w.looked_ts
+             FROM checked_waits w WHERE w.chat_id = ?1 AND w.cleared = 0)
          ORDER BY done, COALESCE(ended, started_ts)",
     )?;
     let rows = stmt.query_map([chat], |r| {
@@ -181,6 +186,11 @@ pub fn in_chat(conn: &Connection, chat: &str) -> Result<Vec<Value>, Error> {
         if let Some(ended) = ended {
             one["ended"] = ended.into();
             one["status"] = status.into();
+        }
+        if let Some(check) = r.get::<_, Option<String>>(10)? {
+            let looked = r.get::<_, Option<i64>>(12)?.map(crate::ids::utc);
+            one["wait"] =
+                json!({ "check": check, "minutes": r.get::<_, i64>(11)?, "looked": looked });
         }
         Ok(one)
     })?;

@@ -63,9 +63,10 @@ export interface Message {
   topic?: string | null;
   /** An agent's words that start with REPLY: the teammate's message they answer, not the person. */
   reply_to?: string | null;
-  /** Gathr's quiet line a compaction left ("Compacted Ann · 468K to 52K"); a wake's command, exit code and terminal. */
+  /** Gathr's quiet line a compaction left ("Compacted Ann · 468K to 52K"); a wake's terminal, or wait (`WaitHow`). */
   compacted?: boolean;
   terminal?: { name: string; code: number | null; id: string };
+  wait?: { id: string; for: string; how: WaitHow };
   /** A scheduled run's words, drawn as the person's: when they were due. */
   scheduled?: string;
   /** A project's brief, drawn as the person's: the assistant that wrote it. */
@@ -89,9 +90,14 @@ export interface Background {
   kind: string | null;
   started: string;
   ended?: string;
-  status?: 'done' | 'failed' | 'stopped';
+  status?: 'done' | 'failed' | 'stopped' | WaitHow;
   output: boolean;
+  /** An agent's wait (`kind` `wait`): its check, its limit in minutes, and when Gathr last looked. */
+  wait?: { check: string; minutes: number; looked: string | null };
 }
+
+/** How an agent's wait ended: its `status` once ended, and on the message its end woke the agent with. */
+export type WaitHow = 'ready' | 'timed_out' | 'cant_check' | 'stopped' | 'done';
 
 /** A name picked from the "@" list in the text: where its `@Name` starts and how long it is, in UTF-16 units. */
 export interface PickedName {

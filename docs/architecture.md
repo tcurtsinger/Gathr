@@ -77,13 +77,14 @@ command with the same variables), schedule work in the chat (`schedule`,
 `unschedule`), read or update a pull request (`pr`, `ci_failures`, `update_pr`), run something that keeps running in a terminal tab of the
 chat (`terminal_run`), see and read every terminal of the chat (`terminal_list`, `terminal_read`, colours and secrets taken
 out) and type in one (`terminal_send`; run and send ask as the agent's Approvals say, as its own commands do; at most 5 of an
-agent's run at once in a chat), open, read, look at and act in the person's browser's pages (`browser_pages`, `browser_read`, `browser_look`, `browser_scroll`, `browser_size`, `browser_console`, `browser_network`, and
+agent's run at once in a chat), wait with a check Gathr runs every 2 minutes and be woken when it passes, at its
+limit or when it can't run (`wait`, `wait_done`; `waits.rs`, `gathrd/waiting.rs`), open, read, look at and act in the person's browser's pages (`browser_pages`, `browser_read`, `browser_look`, `browser_scroll`, `browser_size`, `browser_console`, `browser_network`, and
 `browser_open`, `browser_click`, `browser_type`, `browser_script` and `browser_attach`, which ask as the agent's Approvals say), ask the person to run a command themselves (`ask_to_run`, one line: a card with Run, Open in terminal
 and Not now on its turn, as a push's approval is) and, the assistant in its own chat,
 send an agent it brought in back out (`send_out`) or propose a project (`propose_project`) or an agent (`propose_agent`), or a change to one (`propose_project_change`, `propose_agent_change`).
 The team checks the lead's answer in the open ([0080](archive/decisions/0080-the-team-checks-the-leads-answer-in-the-open.md)), in every chat but the assistant's.
 When a turn ends and the chat is quiet (no turn running or queued, not archived or paused, no question, approval or
-sign-in waiting), each agent whose board line still says `doing` and whose engine runs nothing in the background gets
+sign-in waiting), each agent whose board line still says `doing`, whose engine runs nothing in the background and with no wait open gets
 one turn back (`nudge.rs`, opened `nudge`, `gathr.turn.nudge`), once until the person writes in the chat again.
 The assistant's chat (`assistant.rs`): one chat that never ends, its id the `assistant_chat` setting until it is archived or
 deleted. The assistant leads it; an agent its words or the person's name joins as a guest and leaves by `send_out`,

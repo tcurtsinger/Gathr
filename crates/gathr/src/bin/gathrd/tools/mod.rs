@@ -24,6 +24,7 @@ mod send_out;
 mod server;
 mod show;
 mod terminal;
+mod wait;
 mod work;
 
 pub use hook::{HOOK_PATH, PUSH_PATH, routes as hook_routes};
