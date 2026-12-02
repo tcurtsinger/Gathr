@@ -2,7 +2,7 @@ use super::*;
 use std::path::PathBuf;
 
 /// The made-up samples in `tests/code`, one per grammar.
-const SAMPLES: [(&str, &str); 10] = [
+pub(super) const SAMPLES: [(&str, &str); 10] = [
     ("timer.rs", include_str!("../../tests/code/timer.rs")),
     ("timer.ts", include_str!("../../tests/code/timer.ts")),
     (
@@ -19,7 +19,7 @@ const SAMPLES: [(&str, &str); 10] = [
 ];
 
 /// Git in `dir`, with none of the variables that would point it at another repository.
-fn git(dir: &Path, args: &[&str]) {
+pub(super) fn git(dir: &Path, args: &[&str]) {
     let mut command = std::process::Command::new("git");
     for var in crate::platform::env::LOCAL_GIT_VARS {
         command.env_remove(var);
@@ -29,7 +29,7 @@ fn git(dir: &Path, args: &[&str]) {
 }
 
 /// A new repository at `<base>/a` with `files` committed as written, line endings left alone.
-fn repo(base: &Path, files: &[(&str, &str)]) -> PathBuf {
+pub(super) fn repo(base: &Path, files: &[(&str, &str)]) -> PathBuf {
     let dir = base.join("a");
     std::fs::create_dir_all(&dir).unwrap();
     git(&dir, &["init", "--quiet"]);
