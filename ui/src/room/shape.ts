@@ -136,6 +136,9 @@ export function shape(s: RoomState): Shaped {
       if (m.kind === 'tool') return [m.body as ToolBody];
       return m.kind === 'text' && m !== shown && m.body ? [{ note: m.body as string }] : [];
     });
+    // One stopped before it said or did anything shows nothing either: an empty card is shorter than its face.
+    const bare = !text && !blocks.length && !steps.length && !turn.why && !left.has(id);
+    if (turn.status === 'stopped' && bare) continue;
     // Nothing to show yet: no empty card, it is on the working line. One that waits on the person always has a card.
     const quiet = !steps.length || turn.opened === 'check';
     if (open(turn) && !text && !blocks.length && quiet && !s.approvals.some((a) => a.turn === id)) {
