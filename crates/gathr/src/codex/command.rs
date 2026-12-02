@@ -31,8 +31,9 @@ pub const SWITCHES: &[(&str, &str)] = &[
 /// Gathr's tools may hold a call a while: `update_pr` waits for GitHub's new head.
 const TOOL_TIMEOUT_SEC: u32 = 3600;
 
-/// `app-server` with Gathr's switches, and its tools at `mcp` when the engine runs a turn.
-pub fn args(mcp: Option<&str>) -> Vec<String> {
+/// `app-server` with Gathr's switches, and its tools at `mcp` when the engine runs a turn, asked
+/// about as the agent's approvals say.
+pub fn args(mcp: Option<(&str, Approvals)>) -> Vec<String> {
     let mut args = vec!["app-server".to_string()];
     let mut set = |key: &str, value: String| {
         args.push("-c".into());
@@ -41,7 +42,7 @@ pub fn args(mcp: Option<&str>) -> Vec<String> {
     for (key, value) in SWITCHES {
         set(key, value.to_string());
     }
-    if let Some(url) = mcp {
+    if let Some((url, approvals)) = mcp {
         let quoted = |s: &str| serde_json::Value::from(s).to_string();
         set("mcp_servers.gathr.url", quoted(url));
         set("mcp_servers.gathr.bearer_token_env_var", quoted(TOKEN_VAR));
@@ -55,7 +56,7 @@ pub fn args(mcp: Option<&str>) -> Vec<String> {
         );
         // A tool's own mode wins over the server's (Codex's `McpServerMetadata::tool_approval_mode`,
         // 0.166.0). `prompt` asks under any policy but Full's `never` with full access, which allows.
-        for tool in ASKED_TOOLS {
+        for tool in asked(approvals) {
             set(
                 &format!("mcp_servers.gathr.tools.{tool}.approval_mode"),
                 quoted("prompt"),
@@ -114,7 +115,7 @@ pub fn exec(model: Option<&str>, ask: &str) -> Vec<String> {
     args
 }
 
-pub use crate::claude::command::{ASKED_TOOLS, PUSH_VAR, TOKEN_VAR};
+pub use crate::claude::command::{PUSH_VAR, TOKEN_VAR, asked};
 
 /// The sandbox and approval policy for an agent's approvals (0029, 0033).
 pub fn policy(approvals: Approvals) -> (&'static str, &'static str, &'static str) {
@@ -212,12 +213,17 @@ mod tests {
 
     #[test]
     fn gathrs_tools_are_approved_but_the_adding_ones_ask_as_the_approvals_say() {
-        let args = args(Some("http://127.0.0.1:1/mcp")).join(" ");
-        assert!(args.contains(r#"mcp_servers.gathr.default_tools_approval_mode="approve""#));
+        let url = "http://127.0.0.1:1/mcp";
+        let edits = args(Some((url, Approvals::Edits))).join(" ");
+        assert!(edits.contains(r#"mcp_servers.gathr.default_tools_approval_mode="approve""#));
         for tool in ["add_tool", "add_skill"] {
             let own = format!(r#"mcp_servers.gathr.tools.{tool}.approval_mode="prompt""#);
-            assert!(args.contains(&own), "{args}");
+            assert!(edits.contains(&own), "{edits}");
         }
+        // An edit by symbol asks where the engine's own edit does: in Ask only.
+        let edit = r#"mcp_servers.gathr.tools.code_edit.approval_mode="prompt""#;
+        assert!(!edits.contains(edit), "{edits}");
+        assert!(args(Some((url, Approvals::Ask))).join(" ").contains(edit));
     }
 
     #[test]

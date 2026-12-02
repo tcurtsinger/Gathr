@@ -1,4 +1,4 @@
-//! What the three tools answer, as plain text, from the store and the caller's checkout (`co`).
+//! What the three reading tools answer, as plain text, from the store and the caller's checkout (`co`).
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
@@ -59,7 +59,7 @@ pub fn answer(c: &Connection, dir: &Path, ask: &Ask) -> Result<String, String> {
 
 /// `given`, relative to the checkout or absolute inside it, as a path from the checkout with `/`
 /// between steps: empty for the checkout itself.
-fn relative(dir: &Path, given: &str) -> Result<String, String> {
+pub(super) fn relative(dir: &Path, given: &str) -> Result<String, String> {
     let given = given.trim();
     let outside = || format!("{given} is outside your checkout {}.", dir.display());
     let path = Path::new(given);
@@ -103,7 +103,7 @@ fn under(path: &str, within: Option<&str>) -> bool {
 }
 
 /// `lines` joined, cut at about `MOST` characters with a last line saying what was left out.
-fn fit(lines: Vec<String>) -> String {
+pub(super) fn fit(lines: Vec<String>) -> String {
     let mut out = String::new();
     for (i, line) in lines.iter().enumerate() {
         if out.len() + line.len() > MOST {
@@ -238,15 +238,16 @@ fn nested(rows: Vec<Row>) -> Vec<String> {
     out
 }
 
-struct Found {
-    path: String,
-    fid: i64,
+#[derive(Clone)]
+pub(super) struct Found {
+    pub path: String,
+    pub fid: i64,
     parent: Option<i64>,
     kind: String,
-    name_path: String,
-    lines: (i64, i64),
+    pub name_path: String,
+    pub lines: (i64, i64),
     signature: String,
-    bytes: (usize, usize),
+    pub bytes: (usize, usize),
 }
 
 fn find(
@@ -258,6 +259,39 @@ fn find(
     body: bool,
 ) -> rusqlite::Result<Vec<String>> {
     let wanted = name.trim_matches('/');
+    let found = matches(c, wanted, kind, within)?;
+    if found.is_empty() {
+        return Ok(vec![none(wanted, kind, within)]);
+    }
+    let bodies = body && found.len() <= BODIES;
+    let mut lines = Vec::new();
+    for (f, line) in found.iter().zip(listed(c, &found)?) {
+        lines.push(line);
+        if bodies {
+            let text = std::fs::read(dir.join(&f.path)).ok();
+            let text = text.as_deref().and_then(|t| t.get(f.bytes.0..f.bytes.1));
+            if let Some(text) = text {
+                // Line by line, so a long body is cut where the answer ends and not left out whole.
+                lines.extend(String::from_utf8_lossy(text).lines().map(String::from));
+                lines.push(String::new());
+            }
+        }
+    }
+    if body && !bodies {
+        lines.push(format!(
+            "Bodies come with {BODIES} matches or fewer: narrow with kind or in."
+        ));
+    }
+    Ok(lines)
+}
+
+/// The symbols of the name or path `wanted` in the checkout, of `kind` and `within` when given.
+pub(super) fn matches(
+    c: &Connection,
+    wanted: &str,
+    kind: Option<&str>,
+    within: Option<&str>,
+) -> rusqlite::Result<Vec<Found>> {
     let last = wanted.rsplit('/').next().unwrap_or(wanted);
     let mut st = c.prepare(
         "SELECT co.path, s.fid, s.parent, s.kind, s.name_path, s.start_line, s.end_line, s.signature,
@@ -284,22 +318,26 @@ fn find(
             found.push(f);
         }
     }
-    if found.is_empty() {
-        let kind = kind.map(|k| format!(" of kind {k}")).unwrap_or_default();
-        let within = within
-            .filter(|w| !w.is_empty())
-            .map(|w| format!(" in {w}"))
-            .unwrap_or_default();
-        return Ok(vec![format!(
-            "No symbol {wanted}{kind}{within} in your checkout."
-        )]);
-    }
-    // The container's signature, for symbols of one path whose containers differ (a Rust type's
-    // own `impl` and a trait's).
+    Ok(found)
+}
+
+/// What a find says when nothing matches.
+pub(super) fn none(wanted: &str, kind: Option<&str>, within: Option<&str>) -> String {
+    let kind = kind.map(|k| format!(" of kind {k}")).unwrap_or_default();
+    let within = within
+        .filter(|w| !w.is_empty())
+        .map(|w| format!(" in {w}"))
+        .unwrap_or_default();
+    format!("No symbol {wanted}{kind}{within} in your checkout.")
+}
+
+/// One line per symbol found: file, lines, kind, path and signature, and the container's signature
+/// for symbols of one path whose containers differ (a Rust type's own `impl` and a trait's).
+pub(super) fn listed(c: &Connection, found: &[Found]) -> rusqlite::Result<Vec<String>> {
     let mut containers: BTreeMap<&str, Vec<Option<String>>> = BTreeMap::new();
     let mut parent_sig = c.prepare("SELECT signature FROM symbols WHERE fid = ?1 AND id = ?2")?;
     let mut sigs = Vec::new();
-    for f in &found {
+    for f in found {
         let sig = match f.parent {
             Some(p) => parent_sig
                 .query_row(params![f.fid, p], |r| r.get(0))
@@ -313,7 +351,6 @@ fn find(
         sigs.push(sig);
     }
     let mut lines = Vec::new();
-    let bodies = body && found.len() <= BODIES;
     for (f, sig) in found.iter().zip(sigs) {
         let all = &containers[f.name_path.as_str()];
         let differ = all.iter().any(|s| *s != all[0]);
@@ -326,20 +363,6 @@ fn find(
             line.push_str(&format!(" (in {sig})"));
         }
         lines.push(line);
-        if bodies {
-            let text = std::fs::read(dir.join(&f.path)).ok();
-            let text = text.as_deref().and_then(|t| t.get(f.bytes.0..f.bytes.1));
-            if let Some(text) = text {
-                // Line by line, so a long body is cut where the answer ends and not left out whole.
-                lines.extend(String::from_utf8_lossy(text).lines().map(String::from));
-                lines.push(String::new());
-            }
-        }
-    }
-    if body && !bodies {
-        lines.push(format!(
-            "Bodies come with {BODIES} matches or fewer: narrow with kind or in."
-        ));
     }
     Ok(lines)
 }

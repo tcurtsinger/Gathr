@@ -56,6 +56,22 @@ pub fn parse(spec: &Spec, src: &[u8]) -> Option<Tree> {
     p.parse_with_options(&mut read, None, Some(options))
 }
 
+/// The line of the tree's first parse error, if it has one.
+pub fn first_error(tree: &Tree) -> Option<usize> {
+    let mut stack = vec![tree.root_node()];
+    while let Some(n) = stack.pop() {
+        if n.is_error() || n.is_missing() {
+            return Some(n.start_position().row + 1);
+        }
+        if n.has_error() {
+            let mut cur = n.walk();
+            let children: Vec<Node> = n.children(&mut cur).collect();
+            stack.extend(children.into_iter().rev());
+        }
+    }
+    None
+}
+
 pub fn extract(spec: &Spec, src: &[u8], tree: &Tree) -> Extracted {
     let mut w = Walker {
         spec,

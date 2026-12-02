@@ -200,7 +200,7 @@ impl Task {
         let point = self.compact_at(&assigned).await;
         let compact_at = point.as_ref().map(|(at, _)| *at);
         let first = if codex {
-            args = gathr::codex::command::args(Some(&url));
+            args = gathr::codex::command::args(Some((&url, assigned.approvals)));
             args.extend(gathr::codex::command::outside(&outside));
             let opening = gathr::codex::rpc::Opening {
                 resume: session.clone(),
@@ -221,7 +221,14 @@ impl Task {
         } else {
             self.driver = Default::default();
             let names = crate::tools::names();
-            args.extend(command::given(&url, &pass.briefing, &names, &outside));
+            let approvals = assigned.approvals;
+            args.extend(command::given(
+                &url,
+                &pass.briefing,
+                &names,
+                &outside,
+                approvals,
+            ));
             if assigned.slash {
                 args.retain(|a| a != command::NO_SLASH);
             }

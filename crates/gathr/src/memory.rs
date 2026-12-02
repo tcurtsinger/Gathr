@@ -187,7 +187,7 @@ pub fn add(path: &Path, text: &str, by: &str) -> Result<Note, Error> {
             lines.push(format!("{made}{end}"));
         }
     }
-    write(path, &lines.concat())?;
+    write(path, lines.concat())?;
     Ok(note(&made).expect("a line Gathr wrote is a note"))
 }
 
@@ -201,7 +201,7 @@ pub fn replace(path: &Path, was: &str, text: &str, by: &str) -> Result<Note, Err
     let made = line(&text, by);
     let end = &lines[at][body(&lines[at]).len()..];
     lines[at] = format!("{made}{end}");
-    write(path, &lines.concat())?;
+    write(path, lines.concat())?;
     Ok(note(&made).expect("a line Gathr wrote is a note"))
 }
 
@@ -211,7 +211,7 @@ pub fn remove(path: &Path, text: &str) -> Result<(), Error> {
     let mut lines: Vec<String> = file.split_inclusive('\n').map(String::from).collect();
     let at = find(&lines, text)?;
     lines.remove(at);
-    write(path, &lines.concat())
+    write(path, lines.concat())
 }
 
 /// The note's text as kept, or why it can't be one.
@@ -299,8 +299,9 @@ fn read(path: &Path) -> Result<String, Error> {
     }
 }
 
-/// Written beside it, then renamed over it: a crash leaves the old file or the new, never half.
-fn write(path: &Path, text: &str) -> Result<(), Error> {
+/// Written beside it, then renamed over it: a crash leaves the old file or the new, never half. A
+/// file that was there keeps its permissions (a script stays runnable).
+pub(crate) fn write(path: &Path, text: impl AsRef<[u8]>) -> Result<(), Error> {
     let dir = path
         .parent()
         .ok_or_else(|| Error::Other("no folder".into()))?;
@@ -308,6 +309,9 @@ fn write(path: &Path, text: &str) -> Result<(), Error> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let temp = dir.join(format!(".{name}.{}.tmp", crate::ids::span_id()));
     std::fs::write(&temp, text)?;
+    if let Ok(was) = std::fs::metadata(path) {
+        let _ = std::fs::set_permissions(&temp, was.permissions());
+    }
     std::fs::rename(&temp, path).inspect_err(|_| {
         let _ = std::fs::remove_file(&temp);
     })?;

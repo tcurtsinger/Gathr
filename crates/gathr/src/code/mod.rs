@@ -1,7 +1,7 @@
 //! The code index: each project's symbols and uses, read from its files with tree-sitter, for the
-//! agents' `code_outline`, `code_find` and `code_uses`. The store is keyed by file content and
-//! holds no worktree: at each call git says what the caller's checkout holds, content not seen
-//! before is parsed then, and the answer is for that checkout as it is on disk.
+//! agents' `code_outline`, `code_find`, `code_uses` and `code_edit`. The store is keyed by file
+//! content and holds no worktree: at each call git says what the caller's checkout holds, content
+//! not seen before is parsed then, and the answer is for that checkout as it is on disk.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -11,6 +11,9 @@ use rusqlite::Connection;
 
 mod answer;
 mod checkout;
+mod edit;
+#[cfg(test)]
+mod edit_tests;
 mod extract;
 mod lang;
 mod store;
@@ -19,6 +22,7 @@ mod tests;
 
 pub use answer::Ask;
 pub use checkout::view;
+pub use edit::{Edit, Edited, How};
 
 /// Whether a file's name is of a language the index reads.
 pub fn indexed(path: &str) -> bool {
@@ -46,11 +50,33 @@ pub fn answer(
     files: BTreeMap<String, String>,
     ask: &Ask,
 ) -> Result<String, String> {
+    updated(store, dir, files, |c| answer::answer(c, dir, ask))
+}
+
+/// Makes `edit` in the checkout at `dir`, as `answer` answers, and never in `data`, Gathr's data
+/// folder. One edit at a time per store. Blocks: call it from a blocking thread.
+pub fn edit(
+    store: &Path,
+    dir: &Path,
+    files: BTreeMap<String, String>,
+    data: &Path,
+    edit: &Edit,
+) -> Result<Edited, String> {
+    updated(store, dir, files, |c| edit::edit(c, dir, data, edit))
+}
+
+/// `then` on the store at `store` brought up to date for the checkout, as its one writer.
+fn updated<T>(
+    store: &Path,
+    dir: &Path,
+    files: BTreeMap<String, String>,
+    then: impl FnOnce(&Connection) -> Result<T, String>,
+) -> Result<T, String> {
     let lock = store::lock(store);
     let _one_writer = lock.lock().unwrap_or_else(|e| e.into_inner());
     let mut c = store::open(store)?;
     update(&mut c, dir, files).map_err(|e| format!("the code index wasn't updated: {e}"))?;
-    answer::answer(&c, dir, ask)
+    then(&c)
 }
 
 struct Job {
