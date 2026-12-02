@@ -1,12 +1,26 @@
-import { Archive, ArchiveRestore, MoreHorizontal, Pause, Pencil, Play, Settings, Trash2 } from 'lucide-react';
+import {
+  Archive,
+  ArchiveRestore,
+  MoreHorizontal,
+  Pause,
+  Pencil,
+  Play,
+  Settings,
+  Timer,
+  Trash2,
+} from 'lucide-react';
 import { Fragment, type ReactElement, useRef } from 'react';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import type { History } from '../api';
 import type { Run } from '../pauses';
 import { IconButton } from './IconButton';
 
@@ -21,6 +35,8 @@ interface Props {
     /** Resume, after a pause or Stop now. */
     onResume: () => void;
   };
+  /** Work for: the chat's time limit, and setting it from now, or clearing it with null. */
+  timer?: { value: History['timer']; onSet: (minutes: number | null) => void };
   /** An archived chat offers Restore where a listed one offers Archive (F11). */
   archived?: boolean;
   /** Each gets the menu's button, for a confirm to give focus back to. */
@@ -35,14 +51,30 @@ interface Props {
   align?: 'start' | 'end';
 }
 
+const LENGTHS: [number | null, string][] = [
+  [60, '1 hour'],
+  [120, '2 hours'],
+  [300, '5 hours'],
+  [480, '8 hours'],
+  [null, 'No limit'],
+];
+
+/** The time left until `until`, read when the menu opens: "4h 12m left", "12m left", never under "1m left". */
+function Left({ until }: { until: string }) {
+  const all = Math.max(1, Math.ceil((Date.parse(until) - Date.now()) / 60_000));
+  const [h, m] = [Math.floor(all / 60), all % 60];
+  return <>{[h && `${h}h`, (m || !h) && `${m}m`, 'left'].filter(Boolean).join(' ')}</>;
+}
+
 /**
- * A More menu (the prototype's ChatActions): the pause item, then Rename, then Archive or Restore, then Delete;
- * a separator after the pause item and before Delete only. The chat's header has them all, a sidebar row Rename, Archive and Delete, a
- * project's row Settings and Delete.
+ * A More menu (the prototype's ChatActions): the pause item and Work for, then Rename, then Archive or Restore, then
+ * Delete; a separator under Work for and before Delete only. The chat's header has them all, a sidebar row Rename,
+ * Archive and Delete, a project's row Settings and Delete.
  */
 export function ChatMenu({
   label = 'More',
   pause,
+  timer,
   archived,
   onRename,
   onArchive,
@@ -64,6 +96,32 @@ export function ChatMenu({
         {pause.all && !running && ' all'}
       </DropdownMenuItem>,
     ]);
+  if (timer && !archived) {
+    const set = timer.value?.minutes ?? null;
+    items.push([
+      'timer',
+      <DropdownMenuSub key="timer">
+        <DropdownMenuSubTrigger>
+          <Timer />
+          <span className="flex-1">Work for</span>
+          <span className="pl-6 text-muted-foreground">
+            {timer.value ? <Left until={timer.value.until} /> : 'No limit'}
+          </span>
+        </DropdownMenuSubTrigger>
+        <DropdownMenuSubContent sideOffset={6}>
+          {LENGTHS.map(([minutes, name]) => (
+            <DropdownMenuItem
+              key={name}
+              className={minutes === set ? 'bg-accent text-accent-foreground' : undefined}
+              onSelect={() => timer.onSet(minutes)}
+            >
+              {name}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuSubContent>
+      </DropdownMenuSub>,
+    ]);
+  }
   if (onRename)
     items.push([
       'rename',
@@ -104,6 +162,8 @@ export function ChatMenu({
         Delete
       </DropdownMenuItem>,
     ]);
+  // The chat's own items: one separator under them.
+  const top = (key: string) => key === 'pause' || key === 'timer';
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -114,7 +174,7 @@ export function ChatMenu({
       <DropdownMenuContent align={align} sideOffset={8}>
         {items.map(([key, item], i) => (
           <Fragment key={key}>
-            {i > 0 && (key === 'delete' || items[i - 1][0] === 'pause') && <DropdownMenuSeparator />}
+            {i > 0 && (key === 'delete' || (top(items[i - 1][0]) && !top(key))) && <DropdownMenuSeparator />}
             {item}
           </Fragment>
         ))}

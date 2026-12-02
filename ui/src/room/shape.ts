@@ -31,6 +31,8 @@ export interface Card {
   woke?: Woke;
   /** The wait whose end woke the agent for this turn. */
   waited?: Message['wait'];
+  /** The chat's time limit was up: this turn is the agent's wrap-up. */
+  timeUp?: boolean;
 }
 
 /** The person's message. */
@@ -50,8 +52,8 @@ export interface Asked {
 }
 
 /**
- * The quiet centred line a compaction left, "Compacted Ann · 468K to 52K", or in the assistant's chat an agent's stay:
- * its `agent` and "joined" or "left".
+ * The quiet centred line a compaction left, "Compacted Ann · 468K to 52K", one that paused the chat, or in the
+ * assistant's chat an agent's stay: its `agent` and "joined" or "left".
  */
 export interface Line {
   kind: 'line';
@@ -59,6 +61,7 @@ export interface Line {
   text: string;
   at: number;
   agent?: string;
+  paused?: boolean;
 }
 
 export type Item = Card | Said;
@@ -74,10 +77,10 @@ export interface Shaped {
 
 /**
  * The room as the screen shows it, one chat in the order things started (the owner's pick, 2026-11-29): the person's
- * messages and each agent's message, none under another. Of Gathr's own lines only a compaction's shows, as a quiet
- * line, as does each agent joining or leaving the assistant's chat (the line that opens an answered question's turn
- * isn't: the question's card shows the answer); the words waking an agent whose terminal command ended show on that
- * turn's card. A running turn has a card once it has words or steps to show, a check of the lead's answer only once it
+ * messages and each agent's message, none under another. Of Gathr's own lines a compaction's and a pause's
+ * show, as a quiet line, as does each agent joining or leaving the assistant's chat (the line that opens an answered
+ * question's turn isn't: the question's card shows the answer); the words waking an agent whose terminal command ended,
+ * a wait's end or a time limit's end show on that turn's card. A running turn has a card once it has words or steps to show, a check of the lead's answer only once it
  * has words, since most end in a thumbs-up: until then it is in `working`. A turn that said nothing and ended shows
  * nothing (while something it started still runs, a card with only that), nor does a compaction's turn. An agent's
  * question to the person sits in the chat when it was asked.
@@ -88,10 +91,12 @@ export function shape(s: RoomState): Shaped {
   const opener = new Map<string, number>();
   const woke = new Map<string, Woke>();
   const waited = new Map<string, Message['wait']>();
+  const up = new Set<string>();
   for (const m of s.messages) {
     if (m.role === 'user' && m.turn) opener.set(m.turn, time(m.time));
     if (m.terminal && m.turn) woke.set(m.turn, m.terminal);
     if (m.wait && m.turn) waited.set(m.turn, m.wait);
+    if (m.time_up && m.turn) up.add(m.turn);
     if (m.role !== 'assistant' || !m.turn) continue;
     byTurn.set(m.turn, [...(byTurn.get(m.turn) ?? []), m]);
   }
@@ -150,6 +155,7 @@ export function shape(s: RoomState): Shaped {
       at,
       woke: woke.get(id),
       waited: waited.get(id),
+      timeUp: up.has(id),
     });
   }
   const said = s.messages.flatMap((m): Said[] =>
@@ -159,7 +165,9 @@ export function shape(s: RoomState): Shaped {
     (q): Asked => ({ kind: 'question', id: `q${q.id}`, question: q, at: time(q.asked) }),
   );
   const lines = s.messages.flatMap((m): Line[] =>
-    m.compacted ? [{ kind: 'line', id: m.id, text: m.body as string, at: time(m.time) }] : [],
+    m.compacted || m.paused
+      ? [{ kind: 'line', id: m.id, text: m.body as string, at: time(m.time), paused: m.paused }]
+      : [],
   );
   for (const st of s.stays)
     lines.push({

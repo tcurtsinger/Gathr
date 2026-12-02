@@ -387,3 +387,26 @@ fn a_database_from_before_waits_takes_them() {
     assert_eq!(open.len(), 1);
     assert_eq!((open[0].id.as_str(), open[0].gone), (id.as_str(), false));
 }
+
+/// 0092 adds a chat's time limit: a chat from 0091 keeps its rows with none, and takes one.
+#[test]
+fn a_chat_from_before_time_limits_has_none_and_takes_one() {
+    let path = temp_db("timer");
+    let conn = Connection::open(&path).unwrap();
+    for sql in &MIGRATIONS[..91] {
+        conn.execute_batch(sql).unwrap();
+    }
+    conn.execute_batch(
+        "PRAGMA user_version = 91;
+         INSERT INTO chats (id, title, created_ts) VALUES ('c', 'Greenhouse', 1);",
+    )
+    .unwrap();
+    drop(conn);
+    let conn = open(&path).unwrap();
+    let history = crate::store::history(&conn, "c").unwrap();
+    assert_eq!(history["timer"], serde_json::Value::Null);
+    let minutes = serde_json::json!(90);
+    crate::timer::set(&conn, "c", Some(&minutes), "trace").unwrap();
+    let history = crate::store::history(&conn, "c").unwrap();
+    assert_eq!(history["timer"]["minutes"], 90);
+}

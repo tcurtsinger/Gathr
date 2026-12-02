@@ -29,6 +29,8 @@ export interface RoomState {
   background: Background[];
   /** In the assistant's chat, who joined and left, and when. */
   stays: Stay[];
+  /** Its time limit, if one is set. */
+  timer: History['timer'];
 }
 
 export const emptyRoom: RoomState = {
@@ -41,6 +43,7 @@ export const emptyRoom: RoomState = {
   questions: [],
   background: [],
   stays: [],
+  timer: null,
 };
 
 export function fromHistory(h: History): RoomState {
@@ -61,6 +64,7 @@ export function fromHistory(h: History): RoomState {
     questions: h.questions ?? [],
     background: h.background ?? [],
     stays: h.stays ?? [],
+    timer: h.timer ?? null,
   };
 }
 
@@ -138,6 +142,8 @@ export function apply(s: RoomState, e: LiveEvent): RoomState {
       };
     case 'background':
       return { ...s, background: e.background };
+    case 'timer':
+      return { ...s, timer: e.timer };
     case 'stay':
       // One that came while the history loaded is in the history too.
       return s.stays.some((st) => st.agent === e.stay.agent && st.time === e.stay.time)

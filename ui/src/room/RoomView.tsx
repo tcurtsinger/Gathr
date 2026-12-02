@@ -258,6 +258,10 @@ export function RoomView(props: Props) {
                   onPause: () => attempt(() => props.onPause('pause', thisChat)),
                   onResume: resume,
                 }}
+                timer={{
+                  value: state.timer,
+                  onSet: (minutes) => attempt(() => api.setTimer(chat.id, minutes)),
+                }}
                 archived={!!chat.archived}
                 onRename={own ? undefined : props.onRename}
                 onArchive={props.onArchive}

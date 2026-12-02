@@ -1,4 +1,4 @@
-import { Hourglass, Terminal } from 'lucide-react';
+import { Hourglass, Terminal, Timer } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type { Background, Message, WaitHow } from '../api';
 import { since } from '../components/marks';
@@ -93,6 +93,16 @@ export function WaitedFor({ wait }: { wait: NonNullable<Message['wait']> }) {
       <Hourglass aria-hidden="true" />
       <span className="room-woke-what">{wait.for}</span>
       <span data-failed={wait.how === 'cant_check' || undefined}>{ENDED[wait.how]}</span>
+    </span>
+  );
+}
+
+/** At the top of an agent's wrap-up when the chat's time limit was up, as a terminal's line. */
+export function TimeIsUp() {
+  return (
+    <span className="room-woke">
+      <Timer aria-hidden="true" />
+      <span>Time is up</span>
     </span>
   );
 }

@@ -99,6 +99,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0089_drop_reads.sql"),
     include_str!("../migrations/0090_apps_off.sql"),
     include_str!("../migrations/0091_checked_waits.sql"),
+    include_str!("../migrations/0092_chat_timer.sql"),
 ];
 
 /// The schema version this build writes.

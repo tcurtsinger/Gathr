@@ -18,8 +18,9 @@ impl Task {
             trace: start.trace,
             agent: Some(start.agent),
             answers: start.answers,
-            // A scheduled run too: nobody sent it just now, so a pause holds it.
-            person: false,
+            // A scheduled run too: nobody sent it just now, so a pause holds it. A wrap-up runs in the pause its
+            // chat's time limit set.
+            person: gathr::timer::is_wrap_up(&start.text),
         };
         self.queue_given(ids, start.text, start.message).await;
     }

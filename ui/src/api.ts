@@ -65,6 +65,9 @@ export interface Message {
   reply_to?: string | null;
   /** Gathr's quiet line a compaction left ("Compacted Ann · 468K to 52K"); a wake's terminal, or wait (`WaitHow`). */
   compacted?: boolean;
+  /** Gathr's line that paused the chat, and its words opening a wrap-up when the chat's time limit was up. */
+  paused?: boolean;
+  time_up?: boolean;
   terminal?: { name: string; code: number | null; id: string };
   wait?: { id: string; for: string; how: WaitHow };
   /** A scheduled run's words, drawn as the person's: when they were due. */
@@ -75,7 +78,6 @@ export interface Message {
   app?: string;
 }
 
-/** A command an agent's engine still runs in the background: who started it, what it is, since when. */
 /**
  * A command an agent's engine runs, or ran, in the background (0084): the running ones until `ended`, then how it
  * ended. `kind` is the engine's own (`local_bash` a command, `local_agent` a helper, ...); `output` says the tab can
@@ -428,6 +430,8 @@ export interface History {
   background?: Background[];
   /** The assistant's chat's quiet lines, oldest first; none in another chat. */
   stays?: Stay[];
+  /** The chat's time limit, from when it was set: its length and its end; null with none. */
+  timer?: { minutes: number; until: string } | null;
 }
 
 /**
@@ -461,10 +465,7 @@ export interface Given {
   files?: readonly File[];
 }
 
-/**
- * A thumbs-up on an agent's message, the original's id, never Gathr's copy: another agent's, or the person's like
- * (`agent` is `person`, 0057).
- */
+/** A thumbs-up on an agent's message, never Gathr's copy: another agent's, or the person's like (`person`, 0057). */
 export interface Reaction {
   message: string;
   agent: string;
@@ -493,17 +494,13 @@ export interface Account {
   engine: string;
   login: string;
   expires: string | null;
-  /**
-   * A sign-in from Settings: waiting (with its page once there is one, `paste` when the engine takes
-   * the code that page gives, `user_code` for a device code), or failed with why and a reference.
-   */
+  /** A sign-in from Settings: waiting (its page, `paste`, a device's `user_code`), or failed with why and a reference. */
   sign_in:
     | { state: 'waiting'; url?: string; paste?: boolean; user_code?: string }
     | { state: 'failed'; why: string; ref: string; device?: boolean }
     | null;
 }
 
-/** An answer that failed: "… failed", why, and the reference `gathr diag trace` takes. */
 /** Gathr's own version and update, as `GET /api/app` answers (0032). */
 export interface AppState {
   version: string;
@@ -718,6 +715,9 @@ export const api = {
   /** The person's name for a chat, which the background model never replaces. */
   renameChat: (chat: string, title: string) =>
     call<{ chat: string; title: string }>('Rename', 'PATCH', `/api/chats/${chat}`, { title }),
+  /** Sets the chat's time limit to end that many minutes from now, replacing one set; null clears it. */
+  setTimer: (chat: string, minutes: number | null) =>
+    call<Pick<History, 'timer'>>('Work for', 'POST', `/api/chats/${chat}/timer`, { minutes }),
   /** Sends the message, with the files first saved in the chat's folder, a line each after its words. */
   send: async (
     chat: string,

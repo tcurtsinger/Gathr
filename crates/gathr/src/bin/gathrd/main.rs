@@ -43,6 +43,7 @@ mod startup;
 mod team;
 mod terminal_wake;
 mod terminals;
+mod timer;
 mod tool_sign_in;
 mod tools;
 mod turns;

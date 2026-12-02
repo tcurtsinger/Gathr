@@ -4,6 +4,7 @@ import type {
   BoardLine,
   ChatMark,
   Context,
+  History,
   Member,
   Message,
   Pauses,
@@ -75,6 +76,8 @@ export type LiveEvent =
   | { type: 'context'; chat: string; agent: string; context: Context }
   // The chat's background commands, whole, after any engine of it listed its own again.
   | { type: 'background'; chat: string; background: Background[] }
+  // The chat's time limit was set, cleared or is up (then null).
+  | { type: 'timer'; chat: string; timer: History['timer'] }
   // Every pause and usage hold, whole, after any change: a pause, resume, Stop now, a pause going quiet.
   | ({ type: 'pauses' } & Pauses)
   // Gathr's own version and update, whole, after any change to it (0032).

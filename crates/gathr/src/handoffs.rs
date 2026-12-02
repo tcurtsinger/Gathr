@@ -18,8 +18,24 @@ const PAUSED: (&str, &str) = (
     "Paused after ",
     " agent messages in a row. Resume to carry on.",
 );
+/// How every pause line ends, this one and a time limit's (`paused_after`).
+const RESUME: &str = ". Resume to carry on.";
 
-/// The hand-offs a chain may reach before the chat pauses, or `None` for no limit.
+/// The lowest limit the person may pick: 25. `GATHR_HANDOFF_MIN` lowers it in debug builds, for tests that reach
+/// the limit quickly.
+fn least() -> i64 {
+    #[cfg(debug_assertions)]
+    if let Some(n) = std::env::var("GATHR_HANDOFF_MIN")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        return n;
+    }
+    25
+}
+
+/// The hand-offs a chain may reach before the chat pauses, or `None` for no limit. One saved under the lowest
+/// reads as the lowest.
 pub fn limit(conn: &Connection) -> Result<Option<i64>, Error> {
     let saved: Option<String> = conn
         .query_row("SELECT value FROM settings WHERE key = ?1", [KEY], |r| {
@@ -29,14 +45,15 @@ pub fn limit(conn: &Connection) -> Result<Option<i64>, Error> {
     Ok(match saved.as_deref() {
         None => Some(DEFAULT_LIMIT),
         Some(NO_LIMIT) => None,
-        Some(n) => Some(n.parse().unwrap_or(DEFAULT_LIMIT)),
+        Some(n) => Some(n.parse().unwrap_or(DEFAULT_LIMIT).max(least())),
     })
 }
 
-/// Saves the limit: 1 to 1,000 hand-offs, or `None` for no limit.
+/// Saves the limit: 25 to 1,000 hand-offs, or `None` for no limit.
 pub fn set_limit(conn: &Connection, limit: Option<i64>) -> Result<(), Error> {
-    if limit.is_some_and(|n| !(1..=1000).contains(&n)) {
-        return Err(Error::Refused("Use 1 to 1000, or none".into()));
+    let least = least();
+    if limit.is_some_and(|n| !(least..=1000).contains(&n)) {
+        return Err(Error::Refused(format!("Use {least} to 1000, or none")));
     }
     let value = limit.map_or(NO_LIMIT.to_string(), |n| n.to_string());
     conn.execute(
@@ -85,6 +102,17 @@ pub fn record(conn: &Connection, chat: &str, from: &str, to: &str) -> Result<Cou
 /// What the chat says when a chain goes past the limit and pauses it.
 pub fn paused_line(limit: i64) -> String {
     format!("{}{limit}{}", PAUSED.0, PAUSED.1)
+}
+
+/// A pause line naming what the chat paused after: a time limit's (`timer`).
+pub fn paused_after(what: &str) -> String {
+    format!("{}{what}{RESUME}", PAUSED.0)
+}
+
+/// Whether a line of Gathr's paused its chat: at the limit, or at a time limit. History marks it (`paused`) for the
+/// window, which draws it as a compaction's line.
+pub fn is_paused_line(body: &str) -> bool {
+    body.starts_with(PAUSED.0) && body.ends_with(RESUME)
 }
 
 /// A member an agent's words named (0081): what it is told, `{from}: {words}`, and the message of
