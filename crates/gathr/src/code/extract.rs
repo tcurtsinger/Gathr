@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
+use sha2::{Digest, Sha256};
 use streaming_iterator::StreamingIterator;
 use tree_sitter::{Node, ParseOptions, Parser, QueryCursor, Tree};
 
@@ -23,6 +24,8 @@ pub struct Symbol {
     pub start_line: usize,
     pub end_line: usize,
     pub signature: String,
+    /// Its own text's hash (`own`).
+    pub own: i64,
 }
 
 #[derive(Debug, Clone)]
@@ -82,6 +85,7 @@ pub fn extract(spec: &Spec, src: &[u8], tree: &Tree) -> Extracted {
     };
     w.walk(tree.root_node(), None, "");
     w.nest();
+    own(&mut w.symbols, src);
     let uses = uses(spec, src, tree, &w.symbols, &w.name_nodes);
     Extracted {
         symbols: w.symbols,
@@ -231,6 +235,7 @@ impl Walker<'_> {
             start_line: first.start_position().row + 1,
             end_line: end_row(last) + 1,
             signature,
+            own: 0,
         });
         if def.container {
             self.walk(def.body.unwrap_or(c), Some(id), &name_path);
@@ -294,6 +299,46 @@ impl Walker<'_> {
                 self.symbols[id].parent = Some(found);
             }
         }
+    }
+}
+
+/// Sets each symbol's `own`: the first 8 bytes of the SHA-256 of its text with its direct children's
+/// cut out, and the white space around each cut, so a child changed, added or removed leaves its
+/// parent's hash as it was; and with every `\r` left out, so the CRLF and LF forms of one file hash
+/// the same. 8 bytes: only one symbol's versions in two forms of a file are compared, where a chance
+/// clash (one in 2^64) doesn't come up.
+fn own(symbols: &mut [Symbol], src: &[u8]) {
+    let mut children: Vec<Vec<(usize, usize)>> = vec![Vec::new(); symbols.len()];
+    for c in symbols.iter() {
+        if let Some(p) = c.parent {
+            children[p].push((c.start_byte, c.end_byte));
+        }
+    }
+    let blank = |i: usize| src[i].is_ascii_whitespace();
+    for (s, mut cuts) in symbols.iter_mut().zip(children) {
+        cuts.sort();
+        let (mut h, end) = (Sha256::new(), s.end_byte);
+        let mut feed = |from: usize, to: usize| {
+            for part in src[from..to].split(|b| *b == b'\r') {
+                h.update(part);
+            }
+        };
+        let mut at = s.start_byte;
+        // A child may lie outside its parent (a Go method under its type): only what overlaps is cut.
+        for (a, b) in cuts {
+            let mut a = a.clamp(at, end);
+            while a > at && blank(a - 1) {
+                a -= 1;
+            }
+            feed(at, a);
+            at = at.max(b.min(end));
+            while at < end && blank(at) {
+                at += 1;
+            }
+        }
+        feed(at, end);
+        let digest = h.finalize();
+        s.own = i64::from_le_bytes(digest[..8].try_into().expect("a digest of 32 bytes"));
     }
 }
 

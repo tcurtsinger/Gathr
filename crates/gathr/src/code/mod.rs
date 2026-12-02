@@ -1,7 +1,8 @@
 //! The code index: each project's symbols and uses, read from its files with tree-sitter, for the
-//! agents' `code_outline`, `code_find`, `code_uses` and `code_edit`. The store is keyed by file
-//! content and holds no worktree: at each call git says what the caller's checkout holds, content
-//! not seen before is parsed then, and the answer is for that checkout as it is on disk.
+//! agents' `code_outline`, `code_find`, `code_uses`, `code_edit` and `code_changes`. The store is
+//! keyed by file content and holds no worktree: at each call git says what the caller's checkout
+//! holds, content not seen before is parsed then, and the answer is for that checkout as it is on
+//! disk.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -11,6 +12,7 @@ use rusqlite::Connection;
 
 mod answer;
 mod checkout;
+mod compare;
 mod edit;
 #[cfg(test)]
 mod edit_tests;
@@ -22,6 +24,7 @@ mod tests;
 
 pub use answer::Ask;
 pub use checkout::view;
+pub use compare::{Tree, changes};
 pub use edit::{Edit, Edited, How};
 
 /// Whether a file's name is of a language the index reads.
@@ -153,32 +156,42 @@ fn read_all(dir: &Path, jobs: &[Job]) -> Vec<Option<store::NewFile>> {
 
 /// A file read and parsed, or skipped: too large, minified, or too slow to parse.
 fn read(dir: &Path, job: &Job) -> Option<store::NewFile> {
-    let spec = lang::for_path(&job.path)?;
-    let mut nf = store::NewFile {
-        hash: job.hash.clone(),
-        size: job.size,
-        language: spec.name,
-        status: "large",
-        data: None,
-    };
+    lang::for_path(&job.path)?;
     if job.size > LARGEST {
-        return Some(nf);
+        return parsed(&job.path, &job.hash, &[], job.size);
     }
     let src = std::fs::read(dir.join(&job.path)).ok()?;
     // Read between git's look and now, the file may have changed: it is parsed at its next call.
     if src.len() as u64 != job.size {
         return None;
     }
+    parsed(&job.path, &job.hash, &src, job.size)
+}
+
+/// The content `src` of a file at `path`, of `size` bytes, parsed for the store; only marked large
+/// when it is over `LARGEST`.
+fn parsed(path: &str, hash: &str, src: &[u8], size: u64) -> Option<store::NewFile> {
+    let spec = lang::for_path(path)?;
+    let mut nf = store::NewFile {
+        hash: hash.to_string(),
+        size,
+        language: spec.name,
+        status: "large",
+        data: None,
+    };
+    if size > LARGEST {
+        return Some(nf);
+    }
     let lines = src.iter().filter(|b| **b == b'\n').count() + 1;
     if src.len() > 20_000 && src.len() / lines > 300 {
         nf.status = "minified";
         return Some(nf);
     }
-    let Some(tree) = extract::parse(spec, &src) else {
+    let Some(tree) = extract::parse(spec, src) else {
         nf.status = "slow";
         return Some(nf);
     };
-    let x = extract::extract(spec, &src, &tree);
+    let x = extract::extract(spec, src, &tree);
     nf.status = if x.has_error { "errors" } else { "ok" };
     nf.data = Some(x);
     Some(nf)

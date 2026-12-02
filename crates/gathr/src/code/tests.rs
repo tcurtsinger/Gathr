@@ -442,3 +442,58 @@ class Timer [3-21] @SuppressWarnings(\"unused\") public class Timer
     member FIRED [13-13] FIRED
   method fire [16-20] @Override public void fire()
 ";
+
+/// The symbols of `src`, a Rust file, as `code_changes` compares them.
+fn compared(src: &str) -> Vec<compare::Sym> {
+    let spec = lang::for_path("a.rs").unwrap();
+    let tree = extract::parse(spec, src.as_bytes()).unwrap();
+    let x = extract::extract(spec, src.as_bytes(), &tree);
+    (x.symbols.into_iter())
+        .map(|s| compare::Sym {
+            id: s.id as i64,
+            parent: s.parent.map(|p| p as i64),
+            kind: s.kind.into(),
+            name_path: s.name_path,
+            lines: (s.start_line as i64, s.end_line as i64),
+            signature: s.signature,
+            own: s.own,
+        })
+        .collect()
+}
+
+/// Each difference as `what kind path`.
+fn diffs(base: &str, now: &str) -> Vec<String> {
+    (compare::compare(&compared(base), &compared(now)).into_iter())
+        .map(|d| format!("{:?} {} {}", d.what, d.sym.kind, d.sym.name_path))
+        .collect()
+}
+
+#[test]
+fn the_same_code_in_crlf_is_unchanged_and_a_change_in_a_method_leaves_its_impl() {
+    let base = SAMPLES[0].1;
+    assert_eq!(
+        diffs(base, &base.replace('\n', "\r\n")),
+        Vec::<String>::new()
+    );
+    let now = base.replace("self.due = 0;", "self.due = 1;\n        self.due += 1;");
+    assert_eq!(
+        diffs(base, &now.replace('\n', "\r\n")),
+        ["Changed method Timer/fire"]
+    );
+}
+
+#[test]
+fn new_changed_and_gone_symbols_are_told_apart() {
+    let base = "fn a() {}\n\nfn b() {}\n\n#[cfg(unix)]\nfn c() {}\n#[cfg(windows)]\nfn c() {}\n";
+    let now = "fn a() { 1; }\n\n#[cfg(unix)]\nfn c() {}\n#[cfg(windows)]\nfn c() { 2; }\n\n\
+               impl S {\n    fn d() {}\n}\n";
+    assert_eq!(
+        diffs(base, now),
+        [
+            "Changed function a",
+            "Changed function c",
+            "New impl S",
+            "Gone function b"
+        ]
+    );
+}

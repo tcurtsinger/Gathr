@@ -80,7 +80,7 @@ out) and type in one (`terminal_send`; run and send ask as the agent's Approvals
 agent's run at once in a chat), wait with a check Gathr runs every 2 minutes and be woken when it passes, at its
 limit or when it can't run (`wait`, `wait_done`; `waits.rs`, `gathrd/waiting.rs`), open, read, look at and act in the person's browser's pages (`browser_pages`, `browser_read`, `browser_look`, `browser_scroll`, `browser_size`, `browser_console`, `browser_network`, and
 `browser_open`, `browser_click`, `browser_type`, `browser_script` and `browser_attach`, which ask as the agent's Approvals say), outline a file,
-find a symbol or where code names it in its checkout or change one symbol there (`code_outline`, `code_find`, `code_uses`, `code_edit`: below), ask the person to run a command themselves (`ask_to_run`, one line: a card with Run, Open in terminal
+find a symbol or where code names it in its checkout or a teammate's or change one symbol there, or see what each agent changed by symbol (`code_outline`, `code_find`, `code_uses`, `code_edit`, `code_changes`: below), ask the person to run a command themselves (`ask_to_run`, one line: a card with Run, Open in terminal
 and Not now on its turn, as a push's approval is) and, the assistant in its own chat,
 send an agent it brought in back out (`send_out`) or propose a project (`propose_project`) or an agent (`propose_agent`), or a change to one (`propose_project_change`, `propose_agent_change`).
 The code index (`code/`, `gathrd/tools/code.rs`) reads Rust, TypeScript, JavaScript, Python, C, C++, C#, Go and Java with
@@ -93,6 +93,9 @@ before or after it, or deletes it with its lines; it refuses while several symbo
 when the file changed since it was read, or when the edit would add a parse error, and writes the file in one rename.
 Engines report only their own tools' changes, so the tool hands its step the file it changed (`Caller::edited`), kept as a
 file tool's (`changed`, with its diff). An engine asks about it only in Ask, as about its own edits.
+`code_changes` (`code/compare.rs`) takes each worktree's change from `changes::list` and compares each changed file's
+symbols with its blob at the merge-base, read from git and stored when no checkout had it: a symbol's own text (its
+children's cut out, `\r` left out) is hashed in the store, and symbols of one name path and kind are matched by that hash.
 The team checks the lead's answer in the open ([0080](archive/decisions/0080-the-team-checks-the-leads-answer-in-the-open.md)), in every chat but the assistant's.
 When a turn ends and the chat is quiet (no turn running or queued, not archived or paused, no question, approval or
 sign-in waiting), each agent whose board line still says `doing`, whose engine runs nothing in the background and with no wait open gets

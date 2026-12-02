@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use rusqlite::{Connection, OptionalExtension, params};
 
 /// An answer is cut at about this many characters, with a line saying how much was left out.
-const MOST: usize = 12_000;
+pub(super) const MOST: usize = 12_000;
 
 /// Past this many places, `code_uses` gives counts per file.
 const PLACES: usize = 60;
@@ -99,7 +99,7 @@ fn inside(dir: &Path, path: &Path) -> Option<PathBuf> {
 }
 
 /// Whether `path` is `within` or in it; everything is within the checkout itself.
-fn under(path: &str, within: Option<&str>) -> bool {
+pub(super) fn under(path: &str, within: Option<&str>) -> bool {
     match within {
         None | Some("") => true,
         Some(w) => path == w || path.strip_prefix(w).is_some_and(|r| r.starts_with('/')),
@@ -113,7 +113,7 @@ pub(super) fn fit(lines: Vec<String>) -> String {
 
 /// `lines` joined, cut at about `MOST` characters with a last line saying what was left out and `how`
 /// to see it.
-fn cut(lines: Vec<String>, how: &str) -> String {
+pub(super) fn cut(lines: Vec<String>, how: &str) -> String {
     let mut out = String::new();
     for (i, line) in lines.iter().enumerate() {
         if out.len() + line.len() > MOST {

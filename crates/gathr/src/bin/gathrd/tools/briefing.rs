@@ -372,9 +372,10 @@ pub fn text(facts: &Facts) -> String {
         lines.push(format!(
             "Your worktree is \"{}\", from \"{project}\". Make changes and commits only in your \
              worktree. code_outline, code_find and code_uses answer from an index of its code in \
-             Rust, TypeScript, JavaScript, Python, C, C++, C#, Go and Java, and code_edit changes one \
-             symbol without rewriting the file: outlining a file or finding a symbol costs less than \
-             reading the file.",
+             Rust, TypeScript, JavaScript, Python, C, C++, C#, Go and Java, or with of: a teammate's \
+             worktree; code_edit changes one symbol without rewriting the file, and code_changes gives \
+             what each agent changed against the main line, by symbol: outlining a file or finding a \
+             symbol costs less than reading the file.",
             folder.display()
         ));
     }

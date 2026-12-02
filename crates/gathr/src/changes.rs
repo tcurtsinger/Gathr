@@ -71,6 +71,9 @@ pub enum Kind {
 #[derive(Debug, Serialize)]
 pub struct Change {
     pub branch: String,
+    /// The commit it is counted from, for a worktree's.
+    #[serde(skip)]
+    pub base: String,
     pub files: Vec<File>,
     pub more: bool,
 }
@@ -142,6 +145,7 @@ pub async fn list(project: &Path, worktree: &Path, room: usize) -> Result<Change
     let (files, more) = listed(worktree, &base, &[], room, &env).await?;
     Ok(Change {
         branch: branch.unwrap_or_default(),
+        base,
         files,
         more,
     })
@@ -153,6 +157,7 @@ pub async fn uncommitted(top: &Path, paths: &[String], room: usize) -> Result<Ch
     let (files, more) = listed(top, "HEAD", paths, room, &env(top).await?).await?;
     Ok(Change {
         branch: String::new(),
+        base: "HEAD".into(),
         files,
         more,
     })
