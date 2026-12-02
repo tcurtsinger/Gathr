@@ -38,6 +38,7 @@ pub mod from_app;
 pub mod handoffs;
 pub mod http;
 pub mod ids;
+pub mod in_hand;
 pub mod launch;
 pub mod likes;
 pub mod memory;

@@ -26,6 +26,7 @@ mod ended;
 mod given;
 mod heard;
 mod holds;
+mod in_hand;
 mod liked;
 mod message;
 mod opening;

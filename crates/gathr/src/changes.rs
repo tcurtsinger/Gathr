@@ -178,22 +178,25 @@ pub fn written(conn: &Connection, chat: &str) -> Result<Vec<(String, String)>, E
     for row in rows {
         let (agent, body) = row?;
         let body: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
-        let input = &body["input"];
-        // `path` when the step's text isn't the whole path; else the text, less Codex's "+1 more".
-        let path = input["path"].as_str().or_else(|| {
-            let text = input["text"].as_str()?;
-            let more = |n: &str| {
-                n.strip_suffix(" more")
-                    .is_some_and(|n| n.parse::<u32>().is_ok())
-            };
-            Some(match text.rsplit_once(" +") {
-                Some((first, n)) if more(n) => first,
-                _ => text,
-            })
-        });
-        out.extend(path.map(|path| (agent, path.to_string())));
+        out.extend(named(&body["input"]).map(|path| (agent, path.to_string())));
     }
     Ok(out)
+}
+
+/// The file a file tool's step `input` names: its `path` when the step's text isn't the whole path;
+/// else the text, less Codex's "+1 more".
+pub fn named(input: &serde_json::Value) -> Option<&str> {
+    input["path"].as_str().or_else(|| {
+        let text = input["text"].as_str()?;
+        let more = |n: &str| {
+            n.strip_suffix(" more")
+                .is_some_and(|n| n.parse::<u32>().is_ok())
+        };
+        Some(match text.rsplit_once(" +") {
+            Some((first, n)) if more(n) => first,
+            _ => text,
+        })
+    })
 }
 
 /// The checkouts `written` (by agent, a full path each) wrote in, other than the chat's worktrees
