@@ -1,6 +1,6 @@
-import { Terminal } from 'lucide-react';
+import { Hourglass, Terminal } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import type { Background } from '../api';
+import type { Background, Message, WaitHow } from '../api';
 import { since } from '../components/marks';
 import { StateMark } from '../components/StateMark';
 import { BackgroundTasksMark } from './Background';
@@ -9,6 +9,24 @@ import './running.css';
 
 /** The `kind` of an agent's command in one of Gathr's terminals, among the engines' own. */
 export const TERMINAL = 'terminal';
+
+/** The `kind` of an agent's wait with a check. */
+export const WAIT = 'wait';
+
+/** How a wait ended, in words. */
+export const ENDED: Record<WaitHow, string> = {
+  ready: 'Ready',
+  timed_out: 'Timed out',
+  cant_check: "Can't check",
+  stopped: 'Stopped',
+  done: 'Done',
+};
+
+/** How long it has run; a wait's with its limit: "12m of 1h". */
+export function ranFor(t: Background, now: number) {
+  const ran = since(now - Date.parse(t.started));
+  return t.wait ? `${ran} of ${since(t.wait.minutes * 60_000)}` : ran;
+}
 
 /** Whether it is a command, drawn in mono, rather than a helper's words. */
 export const isCommand = (t: Background) => !t.kind || t.kind === 'local_bash' || t.kind === TERMINAL;
@@ -52,12 +70,29 @@ export function leftOf(background: Background[]) {
   return by;
 }
 
-/** Under a message whose turn ended with something still running: Working, the rows at its foot saying how long. */
-export function StillWorking() {
+/**
+ * Under a message whose turn ended with something still running: Working, the rows at its foot saying how long;
+ * Waiting with the hourglass when all it left are waits.
+ */
+export function StillWorking({ waiting }: { waiting?: boolean }) {
   return (
     <span className="room-state live">
-      <StateMark state="working" size={12} spin />
-      Working
+      {waiting ? <Hourglass aria-hidden="true" /> : <StateMark state="working" size={12} spin />}
+      {waiting ? 'Waiting' : 'Working'}
+    </span>
+  );
+}
+
+/** Whether all of these are waits. */
+export const onlyWaits = (tasks: Background[]) => tasks.length > 0 && tasks.every((t) => t.kind === WAIT);
+
+/** At the top of the message of a turn a wait's end opened, as a terminal's line: what it waited for, how it ended. */
+export function WaitedFor({ wait }: { wait: NonNullable<Message['wait']> }) {
+  return (
+    <span className="room-woke">
+      <Hourglass aria-hidden="true" />
+      <span className="room-woke-what">{wait.for}</span>
+      <span data-failed={wait.how === 'cant_check' || undefined}>{ENDED[wait.how]}</span>
     </span>
   );
 }
@@ -86,19 +121,25 @@ export function LeftRunning({ tasks, open }: { tasks: Background[]; open: OpenRo
 export function RunningRow({ task, onOpen }: { task: Background; onOpen?: () => void }) {
   return (
     <button type="button" className="run-row" disabled={!onOpen} onClick={onOpen}>
-      {task.kind === TERMINAL ? <Terminal aria-hidden="true" /> : <BackgroundTasksMark />}
+      {task.kind === TERMINAL ? (
+        <Terminal aria-hidden="true" />
+      ) : task.kind === WAIT ? (
+        <Hourglass aria-hidden="true" />
+      ) : (
+        <BackgroundTasksMark />
+      )}
       <span className="run-what" data-cmd={isCommand(task) || undefined}>
         {task.description}
       </span>
-      <Since started={task.started} />
+      <Since task={task} />
     </button>
   );
 }
 
-/** How long it has run, read again each second: "40s", "18m". */
-function Since({ started }: { started: string }) {
+/** How long it has run, read again each second: "40s", "18m", a wait's "12m of 1h". */
+function Since({ task }: { task: Background }) {
   const now = useNow(true);
-  return <span className="run-since">{since(now - Date.parse(started))}</span>;
+  return <span className="run-since">{ranFor(task, now)}</span>;
 }
 
 /** Now, read again each second while `ticking`: a run's first minute counts in seconds. */

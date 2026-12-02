@@ -32,7 +32,7 @@ import { FilesCard } from './FilesCard';
 import { type Made, notesOf, readNote } from './note';
 import { type OnAnswer, QuestionCard, waits } from './Question';
 import { Quiet } from './Quiet';
-import { LeftRunning, leftOf, StillWorking, useNow } from './Running';
+import { LeftRunning, leftOf, onlyWaits, StillWorking, useNow, WaitedFor } from './Running';
 import { Shown } from './Shown';
 import {
   type Card,
@@ -409,6 +409,7 @@ function Main({ card, ctx }: { card: Card; ctx: Ctx }) {
   const rest = work(card.steps, running);
   // A turn that waits on the person's approval has the blue frame, as a question does, and its clock stops.
   const needs = ctx.approvals.some((a) => a.turn === card.id);
+  const behind = ctx.behind.get(card.id);
   return (
     <div className="room-item room-turn">
       <span className="room-who">
@@ -423,6 +424,7 @@ function Main({ card, ctx }: { card: Card; ctx: Ctx }) {
         aria-label={needs ? `${ctx.people.name(agent)}, needs you` : ctx.people.name(agent)}
       >
         {card.woke && <WokeBy chat={ctx.chat} woke={card.woke} onOpen={ctx.acts.terminal} />}
+        {card.waited && <WaitedFor wait={card.waited} />}
         {card.text && (
           <Words
             className="room-body"
@@ -461,7 +463,11 @@ function Main({ card, ctx }: { card: Card; ctx: Ctx }) {
         <Bar
           name={ctx.people.name(agent)}
           state={
-            ctx.behind.has(card.id) ? <StillWorking /> : card.turn.status !== 'done' && <State card={card} />
+            behind ? (
+              <StillWorking waiting={onlyWaits(behind)} />
+            ) : (
+              card.turn.status !== 'done' && <State card={card} />
+            )
           }
           text={card.text ?? ''}
           said={card.said}

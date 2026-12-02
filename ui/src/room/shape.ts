@@ -29,6 +29,8 @@ export interface Card {
   at: number;
   /** The command in a terminal whose end woke the agent for this turn. */
   woke?: Woke;
+  /** The wait whose end woke the agent for this turn. */
+  waited?: Message['wait'];
 }
 
 /** The person's message. */
@@ -85,9 +87,11 @@ export function shape(s: RoomState): Shaped {
   // The person's message that opened a turn: the service makes the turn just before it, and its card goes after it.
   const opener = new Map<string, number>();
   const woke = new Map<string, Woke>();
+  const waited = new Map<string, Message['wait']>();
   for (const m of s.messages) {
     if (m.role === 'user' && m.turn) opener.set(m.turn, time(m.time));
     if (m.terminal && m.turn) woke.set(m.turn, m.terminal);
+    if (m.wait && m.turn) waited.set(m.turn, m.wait);
     if (m.role !== 'assistant' || !m.turn) continue;
     byTurn.set(m.turn, [...(byTurn.get(m.turn) ?? []), m]);
   }
@@ -134,7 +138,19 @@ export function shape(s: RoomState): Shaped {
       continue;
     }
     const at = Math.max(time(turn.created ?? mine[0]?.time), opener.get(turn.id) ?? 0);
-    cards.push({ kind: 'card', id, turn, text, said, last, steps, blocks, at, woke: woke.get(id) });
+    cards.push({
+      kind: 'card',
+      id,
+      turn,
+      text,
+      said,
+      last,
+      steps,
+      blocks,
+      at,
+      woke: woke.get(id),
+      waited: waited.get(id),
+    });
   }
   const said = s.messages.flatMap((m): Said[] =>
     m.role === 'user' && m.kind === 'text' ? [{ kind: 'said', id: m.id, message: m, at: time(m.time) }] : [],
