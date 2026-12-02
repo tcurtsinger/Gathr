@@ -375,7 +375,8 @@ pub fn text(facts: &Facts) -> String {
              Rust, TypeScript, JavaScript, Python, C, C++, C#, Go and Java, or with of: a teammate's \
              worktree; code_edit changes one symbol without rewriting the file, and code_changes gives \
              what each agent changed against the main line, by symbol: outlining a file or finding a \
-             symbol costs less than reading the file.",
+             symbol costs less than reading the file. In code you don't know, start with \
+             code_outline of a folder.",
             folder.display()
         ));
     }
