@@ -304,6 +304,12 @@ async fn a_crlf_file_is_edited_on_its_own_bytes_and_stays_crlf() {
         )
         .replace('\n', "\r\n");
     assert_eq!(t.read("timer.py"), want);
+
+    // Given with the method's own indentation and a line ending in front, it lands the same.
+    let text =
+        "\n    def fire(self) -> None:\n        \"\"\"Run it again.\"\"\"\n        self.due = 1\n";
+    t.edit("Timer/fire", How::Replace, text).await.unwrap();
+    assert_eq!(t.read("timer.py"), want);
 }
 
 #[tokio::test]

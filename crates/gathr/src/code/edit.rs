@@ -166,7 +166,9 @@ fn apply(old: &[u8], (s, e): (usize, usize), how: How, text: &str) -> (Vec<u8>, 
     let mut out = Vec::with_capacity(old.len() + text.len());
     let at = match how {
         How::Replace => {
-            out.extend_from_slice(&old[..s]);
+            // Text that brings its own indentation takes the place of the symbol's too.
+            let own = trimmed(text).starts_with([' ', '\t']) && blank(start, s);
+            out.extend_from_slice(&old[..if own { start } else { s }]);
             let at = out.len();
             out.extend(lines_of(text, &indent, true, eol));
             out.extend_from_slice(&old[e..]);
@@ -241,10 +243,10 @@ fn text_lines(text: &str) -> i64 {
     trimmed(text).split('\n').count() as i64
 }
 
-/// `text` without its line endings at the end, with `\n` between lines.
+/// `text` without the line endings before and after it, with `\n` between lines.
 fn trimmed(text: &str) -> String {
     let text = text.replace("\r\n", "\n");
-    text.trim_end_matches(['\n', '\r']).to_string()
+    text.trim_matches(['\n', '\r']).to_string()
 }
 
 /// `text` as it goes in: with the symbol's `indent` on each line that isn't empty when its first
