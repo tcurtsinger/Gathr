@@ -7,7 +7,10 @@ use std::time::{Duration, Instant};
 
 use common::feed::Feed;
 use common::update::*;
-use common::{TempDir, TestService, gathr, held_recording, recording, replay_engine, until};
+use common::{
+    TempDir, TestService, call_tool, first_token, gathr, held_recording, recording, replay_engine,
+    text, until,
+};
 use gathr::data::{DataDir, ServiceInfo};
 use gathr::{VERSION, http};
 use serde_json::{Value, json};
@@ -167,6 +170,60 @@ fn a_background_command_never_holds_an_update() {
     assert!(history.to_string().contains(told), "{history}");
     // The carry-on's engine plays the recording again: let its command end.
     std::fs::write(dir.0.join("go"), "").unwrap();
+}
+
+/// A command the agent left running in a terminal is ended by Update: the agent carries on on the
+/// new version, told which command.
+#[test]
+fn a_command_left_running_in_a_terminal_is_named_in_the_update_carry_on() {
+    let dir = TempDir::new();
+    let data = dir.0.join("data");
+    let old = seed_copy(&data, "0.0.1");
+    let (feed, go) = (Feed::start(), dir.0.join("go"));
+    let held = held_recording(&dir.0, "signed_in");
+    let service = TestService::start_program(
+        &old,
+        &data,
+        &[
+            ("GATHR_APP_RELEASES", &feed.url()),
+            ("GATHR_APP_RELEASES_KEY", &release_key()),
+            ("GATHR_CLAUDE_PATH", &replay_engine()),
+            ("GATHR_REPLAY", &held),
+            ("GATHR_REPLAY_HOLD", &go),
+            ("GATHR_REPLAY_ENV", &data.join("env.jsonl")),
+        ],
+    );
+    let _next = Successor(data.clone());
+    let (_, chat) = agent_says(&service, &data, "Build the tiles");
+    let command = match cfg!(windows) {
+        true => "echo made-up-tiles; Start-Sleep 600",
+        false => "echo made-up-tiles; sleep 600",
+    };
+    let token = first_token(&data);
+    let ran = call_tool(
+        service.info.port,
+        &token,
+        "terminal_run",
+        json!({ "command": command }),
+    );
+    assert!(text(&ran).starts_with("Terminal "), "{ran}");
+    std::fs::write(&go, "").unwrap();
+    service.wait_for(&chat, 20, "the turn to end", |h| {
+        h["turns"][0]["status"] == "done"
+    });
+
+    publish(
+        &feed,
+        &dir.0,
+        VERSION,
+        env!("CARGO_BIN_EXE_gathrd"),
+        "new ui",
+    );
+    update_now(&service);
+    let next = successor(&data, service.info.pid);
+    let history = carried_on(&next, &chat);
+    let told = format!("ended the command you left running in a terminal ({command})");
+    assert!(history.to_string().contains(&told), "{history}");
 }
 
 /// An Update with nothing ready, and a release whose download isn't what its manifest names: each

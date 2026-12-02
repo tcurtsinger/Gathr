@@ -143,12 +143,14 @@ pub struct Terminals {
     out: broadcast::Sender<Out>,
     /// Apart from `out`, so a terminal printing fast can't push an end out of a slow listener's reach.
     ends: broadcast::Sender<Ended>,
+    /// The agents' commands still running as the service last stopped, found at load.
+    cut: Arc<[Info]>,
 }
 
 impl Terminals {
     /// The terminals saved in `dir`, each ended: none runs until asked again.
     pub fn load(dir: PathBuf) -> Terminals {
-        let mut terms = HashMap::new();
+        let (mut terms, mut cut) = (HashMap::new(), Vec::new());
         for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
             let path = entry.path();
             if path.extension().is_none_or(|e| e != "json") {
@@ -160,12 +162,16 @@ impl Terminals {
             };
             let log = path.with_extension("log");
             // Still running as the service stopped: it ended about when its output was last saved.
-            if info.running && info.ended_us.is_none() {
+            let stopped_running = info.running && info.ended_us.is_none();
+            if stopped_running {
                 let saved = std::fs::metadata(&log).and_then(|m| m.modified()).ok();
                 let since = saved.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
                 info.ended_us = Some(since.map_or_else(now_us, |d| d.as_micros() as i64));
             }
             info.running = false;
+            if stopped_running && info.agent.is_some() {
+                cut.push(info.clone());
+            }
             let kept = std::fs::read(log).unwrap_or_default();
             let term = Term {
                 info,
@@ -186,7 +192,28 @@ impl Terminals {
             terms: Arc::new(Mutex::new(terms)),
             out: broadcast::channel(256).0,
             ends: broadcast::channel(64).0,
+            cut: cut.into(),
         }
+    }
+
+    /// The agents' commands the last stop ended as they ran: each gets a carry-on (`gathr::carry`).
+    pub fn cut(&self) -> &[Info] {
+        &self.cut
+    }
+
+    /// Their carry-ons are saved: they are saved ended, so the next start reads them so.
+    pub fn settle(&self) {
+        for info in self.cut.iter() {
+            self.save(info, None);
+        }
+    }
+
+    /// The agents' commands running now that nobody stopped.
+    pub fn agents_running(&self) -> Vec<Info> {
+        let terms = self.terms.lock().unwrap();
+        let running = terms.values().filter(|t| t.info.running && !t.stopped);
+        let agents = running.filter(|t| t.info.agent.is_some());
+        agents.map(|t| t.info.clone()).collect()
     }
 
     pub fn watch(&self) -> broadcast::Receiver<Out> {
@@ -529,17 +556,19 @@ impl Terminals {
         }
     }
 
-    /// The service is stopping: what each printed is saved, then each ends.
+    /// The service is stopping: each is saved with what it printed, and one that runs is ended with
+    /// no word, so it stays saved running: the next start (`load`) reads which the stop ended, a crash
+    /// alike. One stopped already is saved ended.
     pub fn stop_all(&self) {
-        let ids: Vec<String> = {
-            let terms = self.terms.lock().unwrap();
-            for t in terms.values().filter(|t| t.info.running) {
-                self.save(&t.info, Some(&t.kept));
+        let terms = std::mem::take(&mut *self.terms.lock().unwrap());
+        for mut t in terms.into_values().filter(|t| t.info.running) {
+            if t.stopped {
+                (t.info.running, t.info.ended_us) = (false, Some(now_us()));
             }
-            terms.keys().cloned().collect()
-        };
-        for id in ids {
-            self.stop(&id);
+            self.save(&t.info, Some(&t.kept));
+            if let Some(killer) = t.killer.as_mut() {
+                let _ = killer.kill();
+            }
         }
     }
 

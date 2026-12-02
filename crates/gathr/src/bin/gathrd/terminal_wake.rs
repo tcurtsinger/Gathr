@@ -1,7 +1,7 @@
 //! The turn an agent gets when a command it ran in a terminal ends by itself (`gathr::terminal`): one turn in that
 //! chat, with Gathr's words saying which terminal, how it ended and its last lines, queued as a turn Gathr starts does
-//! (`Chats::start`), so it waits behind a turn the agent is running. A stopped command, the person's terminals and
-//! those that came back ended after a restart wake nobody.
+//! (`Chats::start`), so it waits behind a turn the agent is running. A stopped command and the person's terminals
+//! wake nobody. One an update or a restart ended is named in its agent's carry-on instead (`gathr::carry`).
 
 use std::sync::Arc;
 
