@@ -94,7 +94,7 @@ pub struct Change {
 impl Tools {
     #[tool(
         description = "A file's symbols, nested, each with its kind, lines and signature; for a folder, each file's \
-                       top-level ones. Cheaper than reading the file."
+                       top-level ones, or its map when too large. Cheaper than reading the file."
     )]
     async fn code_outline(
         &self,

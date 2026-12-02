@@ -89,6 +89,8 @@ tree-sitter: each call asks git for the checkout's files and content hashes, par
 threads; a file over 4 MB, minified or taking over 5 s to parse is skipped) and answers from `<data>/code/<project>.db`,
 one SQLite file per project apart from `gathr.db`, shared by every worktree of it and keyed by content, made again when
 its version changes or it won't open; content no checkout has had for 30 days is dropped when it opens.
+`code_outline` of a folder whose files and top-level symbols don't fit in an answer gives its map instead: each file or
+folder directly in it with its counts and its three top-level symbols whose names code uses most.
 `code_edit` (`code/edit.rs`) replaces a symbol's whole range (what `code_find` with `body` shows), puts text on whole lines
 before or after it, or deletes it with its lines; it refuses while several symbols match until `in` or `line` picks one,
 when the file changed since it was read, or when the edit would add a parse error, and writes the file in one rename.

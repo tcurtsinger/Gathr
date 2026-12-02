@@ -1,6 +1,6 @@
 //! What the three reading tools answer, as plain text, from the store and the caller's checkout (`co`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Component, Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -187,22 +187,34 @@ fn outline(c: &Connection, dir: &Path, rel: &str, from: Option<i64>) -> rusqlite
     let rows = st.query_map([], |r| {
         Ok((r.get::<_, String>(0)?, r.get(1)?, r.get::<_, String>(2)?))
     })?;
-    let mut lines = Vec::new();
+    let mut files = Vec::new();
     for row in rows {
-        let (path, fid, status) = row?;
-        if !under(&path, Some(rel)) {
-            continue;
+        let (path, fid, status): (String, i64, String) = row?;
+        if under(&path, Some(rel)) {
+            files.push((path, fid, status));
         }
-        match skipped(&status) {
+    }
+    let (mut lines, mut size) = (Vec::new(), 0);
+    for (path, fid, status) in &files {
+        let before = lines.len();
+        match skipped(status) {
             Some(why) => lines.push(format!("{path} {why}.")),
             None => {
-                lines.push(path);
+                lines.push(path.clone());
                 lines.extend(
-                    symbols(c, fid, true)?
+                    symbols(c, *fid, true)?
                         .into_iter()
                         .map(|r| format!("  {}", r.line)),
                 );
             }
+        }
+        // What `cut` would cut: the folder's map instead, without outlining the rest first.
+        size += lines[before..].iter().map(|l| l.len() + 1).sum::<usize>();
+        if size > MOST + 1 {
+            return Ok(cut(
+                folder_map(c, rel, &files)?,
+                "give a folder inside it or a file",
+            ));
         }
     }
     if !lines.is_empty() {
@@ -219,6 +231,133 @@ fn outline(c: &Connection, dir: &Path, rel: &str, from: Option<i64>) -> rusqlite
         ),
         _ => format!("No file or folder {rel} in your checkout."),
     })
+}
+
+/// How many of its most used top-level symbols a folder's map gives for each part.
+const TOP: usize = 3;
+
+/// A file or folder directly in a folder, in its map.
+#[derive(Default)]
+struct Part {
+    name: String,
+    files: i64,
+    symbols: i64,
+    skipped: Option<&'static str>,
+    /// Kind and name of each top-level symbol, one per name.
+    top: Vec<(String, String)>,
+}
+
+/// The map of the folder `rel` holding `files`, for when listing them is too long: a line per file
+/// or folder directly in it, with its counts and its most used top-level symbols.
+fn folder_map(
+    c: &Connection,
+    rel: &str,
+    files: &[(String, i64, String)],
+) -> rusqlite::Result<Vec<String>> {
+    // One query for the uses of every name, by name as the index has them.
+    let used: HashMap<String, i64> = c
+        .prepare(
+            "SELECT n.name, count(*) FROM uses u JOIN co ON co.fid = u.fid JOIN names n ON n.id = u.name
+             GROUP BY u.name",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut by_fid: HashMap<i64, (i64, Vec<(String, String)>)> = HashMap::new();
+    let mut st = c.prepare(
+        "SELECT fid, kind, name, parent IS NULL FROM symbols WHERE fid IN (SELECT fid FROM co) ORDER BY fid, id",
+    )?;
+    let rows = st.query_map([], |r| {
+        let row: (i64, String, String, bool) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
+        Ok(row)
+    })?;
+    for row in rows {
+        let (fid, kind, name, top) = row?;
+        let file = by_fid.entry(fid).or_default();
+        file.0 += 1;
+        if top {
+            file.1.push((kind, name));
+        }
+    }
+    let mut parts: Vec<Part> = Vec::new();
+    for (path, fid, status) in files {
+        let inner = path
+            .strip_prefix(rel)
+            .unwrap_or(path)
+            .trim_start_matches('/');
+        let name = match inner.split_once('/') {
+            Some((folder, _)) => format!("{folder}/"),
+            None => inner.to_string(),
+        };
+        // Paths come in order, so a folder's files come together.
+        if parts.last().is_none_or(|p| p.name != name) {
+            parts.push(Part {
+                name,
+                ..Default::default()
+            });
+        }
+        let at = parts.len() - 1;
+        let part = &mut parts[at];
+        part.files += 1;
+        part.skipped = skipped(status);
+        let Some((count, top)) = by_fid.get(fid) else {
+            continue;
+        };
+        part.symbols += count;
+        for (kind, name) in top {
+            match part.top.iter_mut().find(|(_, n)| n == name) {
+                // A Rust type's impl gives way to the type.
+                Some(had) if had.0 == "impl" => had.0 = kind.clone(),
+                Some(_) => {}
+                None => part.top.push((kind.clone(), name.clone())),
+            }
+        }
+    }
+    let whole = if rel.is_empty() { "Your checkout" } else { rel };
+    let symbols = parts.iter().map(|p| p.symbols).sum();
+    let mut lines = vec![format!(
+        "{whole}: {}, {}. Too many to list, so this is its map:",
+        many(files.len() as i64, "file"),
+        many(symbols, "symbol")
+    )];
+    let mut said_uses = false;
+    for mut p in parts {
+        let folder = p.name.ends_with('/');
+        if let (false, Some(why)) = (folder, p.skipped) {
+            lines.push(format!("{} {why}.", p.name));
+            continue;
+        }
+        let uses = |name: &str| used.get(name).copied().unwrap_or(0);
+        p.top.sort_by_key(|(_, name)| std::cmp::Reverse(uses(name)));
+        let mut line = match folder {
+            true => format!(
+                "{} {}, {}",
+                p.name,
+                many(p.files, "file"),
+                many(p.symbols, "symbol")
+            ),
+            false => format!("{} {}", p.name, many(p.symbols, "symbol")),
+        };
+        for (i, (kind, name)) in p.top.iter().take(TOP).enumerate() {
+            line.push_str(if i == 0 { ": " } else { ", " });
+            line.push_str(&match uses(name) {
+                0 => format!("{kind} {name}"),
+                n if !said_uses => format!("{kind} {name} ({})", many(n, "use")),
+                n => format!("{kind} {name} ({n})"),
+            });
+            said_uses |= uses(name) > 0;
+        }
+        lines.push(line);
+    }
+    lines.push("Outline a folder or file from it to go on.".into());
+    Ok(lines)
+}
+
+/// `n` of `what`, made plural when it isn't one.
+fn many(n: i64, what: &str) -> String {
+    match n {
+        1 => format!("1 {what}"),
+        n => format!("{n} {what}s"),
+    }
 }
 
 /// A file's outline lines, each with the line its symbol starts on, as many as fit in about `MOST`
