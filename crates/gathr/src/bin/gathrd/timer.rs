@@ -71,6 +71,9 @@ pub async fn look(chats: &Arc<Chats>) {
 /// wrap-up queued first would be held as Stop now holds what is queued.
 async fn fired(chats: Arc<Chats>, up: Up) {
     chats.publish(json!({ "type": "timer", "chat": up.chat, "timer": null }));
+    if up.held {
+        return;
+    }
     chats.pauses_changed().await;
     let carried: HashSet<String> = up.ended.into_iter().collect();
     let carried = Some(Arc::new(carried));

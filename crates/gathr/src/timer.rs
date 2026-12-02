@@ -121,9 +121,10 @@ pub fn words(minutes: i64, ended: bool) -> String {
 }
 
 /// A chat whose limit is up: the wrap-ups queued, the running turns they take the carry-on's place of, and Gathr's
-/// pause line, when nobody had anything going.
+/// pause line, when nobody had anything going. `held` when the person had paused it already: nothing is done there.
 pub struct Up {
     pub chat: String,
+    pub held: bool,
     pub starts: Vec<Start>,
     pub ended: Vec<String>,
     pub line: Option<Value>,
@@ -147,8 +148,25 @@ pub fn fire(
         let rows = stmt.query_map([now], |r| Ok((r.get(0)?, r.get(1)?)))?;
         rows.collect::<Result<_, _>>()?
     };
+    let paused = crate::pauses::list(&tx)?;
     let mut ups = Vec::new();
     for (chat, minutes) in due {
+        // The person paused this chat, or the app, themself: the limit is used up with no word, and no turn starts.
+        if crate::pauses::holding(&paused, &chat).is_some() {
+            tx.execute(
+                "UPDATE chats SET timer_minutes = NULL, timer_until_ts = NULL WHERE id = ?1",
+                [&chat],
+            )?;
+            let (starts, ended) = (Vec::new(), Vec::new());
+            ups.push(Up {
+                chat,
+                held: true,
+                starts,
+                ended,
+                line: None,
+            });
+            continue;
+        }
         tx.execute(
             "UPDATE chats SET timer_until_ts = NULL WHERE id = ?1",
             [&chat],
@@ -207,6 +225,7 @@ pub fn fire(
         event.attr("wrap_ups", starts.len()).insert(&tx)?;
         ups.push(Up {
             chat,
+            held: false,
             starts,
             ended,
             line,
