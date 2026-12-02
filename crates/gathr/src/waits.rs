@@ -248,9 +248,12 @@ pub fn words(wait: &Wait, how: How) -> String {
             );
         }
         How::TimedOut => {
-            let minutes = wait.minutes;
+            let limit = match wait.minutes {
+                1 => "1 minute".to_string(),
+                n => format!("{n} minutes"),
+            };
             let mut head = format!(
-                "Your wait for \"{what}\" reached its limit of {minutes} minutes and the check still fails."
+                "Your wait for \"{what}\" reached its limit of {limit} and the check still fails."
             );
             if let Some(last) = &last {
                 head = format!("{head}\n\n{last}");
