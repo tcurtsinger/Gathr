@@ -342,13 +342,21 @@ async fn serve(
     }))
 }
 
-/// At start, before the turns left waiting are taken over: turns cut off by the stop carry on. When
-/// that fails, they stay running for the next start, and the error has a reference.
+/// At start, before the turns left waiting are taken over: turns cut off by the stop, and agents'
+/// commands it ended in terminals, carry on. When that fails, they stay so for the next start, and
+/// the error has a reference.
 async fn recover(chats: &chats::Chats) {
-    let recovered = chats.writer.call(gathr::carry::recover).await;
+    let cut = chats.terminals.cut().to_vec();
+    let recovered = chats
+        .writer
+        .call(move |c| gathr::carry::recover(c, &cut))
+        .await;
     let event = Event::point("gathr.turn.recover");
     match recovered {
-        Some(Ok(n)) => chats.writer.record(event.ok().attr("gathr.turn.cut", n)),
+        Some(Ok(n)) => {
+            chats.terminals.settle();
+            chats.writer.record(event.ok().attr("gathr.turn.cut", n))
+        }
         Some(Err(e)) => chats.writer.record(
             event
                 .trace(&ids::trace_id())

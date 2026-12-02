@@ -136,7 +136,9 @@ impl AppUpdates {
         self.chats.set_updating(Some(version.clone())).await;
         let by = format!("Gathr's update to {version}");
         let stopper = by.clone();
-        let save = move |c: &mut rusqlite::Connection| gathr::carry::save_all(c, &stopper);
+        let terminals = self.chats.terminals.agents_running();
+        let save =
+            move |c: &mut rusqlite::Connection| gathr::carry::save_all(c, &stopper, &terminals);
         let saved = match self.chats.writer.call(save).await {
             Some(saved) => saved.map_err(|e| e.to_string()),
             None => Err("the database didn't answer".to_string()),
@@ -178,7 +180,7 @@ impl AppUpdates {
     ) {
         held_by_a_test().await;
         let deadline = tokio::time::Instant::from_std(began + ENDING);
-        let carried: HashSet<String> = carry_ons.iter().map(|c| c.answers.clone()).collect();
+        let carried: HashSet<String> = carry_ons.iter().filter_map(|c| c.answers.clone()).collect();
         let stopping = self.chats.stop_now("app", "", &by, Some(Arc::new(carried)));
         let _ = tokio::time::timeout_at(deadline, stopping).await;
         let event = Event::point("gathr.app.hold")

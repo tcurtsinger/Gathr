@@ -293,7 +293,7 @@ impl Task {
         });
         let Some(ids) = ids else { return };
         if !carried {
-            let ended = gathr::carry::ended(turn_ended, commands.len());
+            let ended = gathr::carry::ended(turn_ended, commands.len(), &[]);
             self.carry_on(&ids, gathr::carry::said(by, &ended)).await;
         }
         self.record(
