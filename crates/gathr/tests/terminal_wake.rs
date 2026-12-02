@@ -1,8 +1,8 @@
 //! An agent's command in a terminal that ends by itself wakes the agent: one turn for it in that chat, with how it
 //! ended and its last line, queued behind the turn it is running. One sent Ctrl+C wakes nobody, nor does one that ended
 //! before terminal_run answered, whose answer says how it ended. Only the wake's own words carry the command, its code
-//! and its terminal for the window, not a teammate's message handed into that turn. Each run would spend the person's
-//! tokens.
+//! and its terminal for the window, not a teammate's message handed into that turn. One a restart ended is named in the
+//! agent's carry-on. Each run would spend the person's tokens.
 
 mod common;
 
@@ -59,6 +59,66 @@ fn run(port: u16, token: &str, command: &str) -> String {
     ));
     assert!(said.starts_with("Terminal "), "{said}");
     said.split_whitespace().nth(1).unwrap().to_string()
+}
+
+/// A restart ends the agent's command left running in a terminal: at the next start the agent gets one carry-on
+/// naming it. One the agent stopped before the restart is not named.
+#[test]
+fn a_command_a_restart_ended_is_named_in_a_carry_on_and_a_stopped_one_is_not() {
+    let data = TempDir::new();
+    let go = data.0.join("go");
+    let _go = LetGo(go.clone());
+    let held = common::held_recording(&data.0, "signed_in");
+    let env_file = data.0.join("env.jsonl");
+    let env = [
+        ("GATHR_REPLAY", held.as_path()),
+        ("GATHR_REPLAY_HOLD", go.as_path()),
+        ("GATHR_REPLAY_ENV", env_file.as_path()),
+    ];
+    let service = TestService::with_engine(&data.0, &env);
+    let (_, chat) = common::update::agent_says(&service, &data.0, "Build the tiles");
+    let token = common::first_token(&data.0);
+    let port = service.info.port;
+    let sleeps = |name: &str, secs: u32| match cfg!(windows) {
+        true => format!("echo {name}; Start-Sleep {secs}"),
+        false => format!("echo {name}; sleep {secs}"),
+    };
+    // Sent Ctrl+C, the stopped one ends soon whether or not it heeds it.
+    let (left, stopped) = (sleeps("made-up-tiles", 600), sleeps("made-up-stopped", 5));
+    run(port, &token, &left);
+    let id = run(port, &token, &stopped);
+    call_tool(
+        port,
+        &token,
+        "terminal_send",
+        json!({ "id": id, "stop": true }),
+    );
+    until(20, "the stopped command's end", || {
+        let listed = text(&call_tool(port, &token, "terminal_list", json!({})));
+        let line = listed.lines().find(|l| l.starts_with(&id))?;
+        line.ends_with("ended").then_some(())
+    });
+    std::fs::write(&go, "").unwrap();
+    service.wait_for(&chat, 20, "the turn to end", |h| {
+        h["turns"][0]["status"] == "done"
+    });
+    assert!(service.stop().success());
+
+    let service = TestService::with_engine(&data.0, &env);
+    let history = service.wait_for(&chat, 20, "the carry-on", |h| {
+        h["turns"].as_array().is_some_and(|t| t.len() > 1)
+    });
+    let turns = history["turns"].as_array().unwrap();
+    assert_eq!(turns.len(), 2, "{history}");
+    let told = history["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["turn"] == turns[1]["id"]);
+    let told = told.and_then(|m| m["body"].as_str()).unwrap_or_default();
+    let named =
+        format!("Gathr's restart ended the command you left running in a terminal ({left}).");
+    assert!(told.starts_with(&named), "{history}");
 }
 
 #[test]
