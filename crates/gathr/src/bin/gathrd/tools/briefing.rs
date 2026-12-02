@@ -371,7 +371,9 @@ pub fn text(facts: &Facts) -> String {
     if let Some((folder, project)) = &facts.worktree {
         lines.push(format!(
             "Your worktree is \"{}\", from \"{project}\". Make changes and commits only in your \
-             worktree.",
+             worktree. code_outline, code_find and code_uses answer from an index of its code in \
+             Rust, TypeScript, JavaScript, Python, C, C++, C#, Go and Java: outlining a file or \
+             finding a symbol costs less than reading the file.",
             folder.display()
         ));
     }

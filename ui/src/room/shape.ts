@@ -250,6 +250,9 @@ const COUNTED: Record<string, [string, string]> = {
   mcp__gathr__browser_click: ['Clicked', 'time'],
   mcp__gathr__browser_type: ['Typed', 'time'],
   mcp__gathr__browser_look: ['Looked at', 'page'],
+  mcp__gathr__code_outline: ['Outlined', 'file'],
+  mcp__gathr__code_find: ['Looked up', 'symbol'],
+  mcp__gathr__code_uses: ['Looked up', 'symbol'],
 };
 
 /**
