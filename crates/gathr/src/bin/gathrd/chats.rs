@@ -150,6 +150,8 @@ pub struct Chats {
     pub states: Arc<crate::chat_state::States>,
     /// The person's one browser, which agents use too: a turn's end ends its agent's control of a page.
     pub browser: gathr::browser::Browser,
+    /// The chats' terminals: the hand-back skips an agent whose command runs in one.
+    pub terminals: gathr::terminal::Terminals,
     /// One renewal gate per account folder, for every start on it: chats, sign-ins, model asks.
     gates: Mutex<HashMap<PathBuf, Gate>>,
     /// Each agent's task by `agent:<id>`, and each chat's for turns to no agent by `chat:<id>`.
@@ -191,6 +193,7 @@ impl Chats {
     ) -> Arc<Chats> {
         Arc::new(Chats {
             browser: gathr::browser::Browser::new(data.path().join("browser"), writer.clone()),
+            terminals: gathr::terminal::Terminals::load(data.path().join("terminals")),
             writer,
             data,
             port,

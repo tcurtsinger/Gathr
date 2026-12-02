@@ -1,6 +1,7 @@
 //! Messages between agents, counted (0010's hand-off counter): `@Name` in an agent's words when its
 //! turn ends (0081), or a quote of a member's line (`> Name: …`). Each is a record, never memory: its depth is the sender's chain plus one, and a
-//! chain starts over after the person writes in the chat. Past the limit the chat pauses.
+//! chain starts over after the person writes in the chat, or after the line that paused it at the limit. Past the limit the chat pauses,
+//! and what it named waits for Resume.
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
@@ -12,6 +13,11 @@ pub const DEFAULT_LIMIT: i64 = 50;
 const KEY: &str = "handoff_limit";
 /// How a limit of none is saved: the settings table holds text.
 const NO_LIMIT: &str = "none";
+/// The pause line at the limit, around the limit: `paused_line`, and how `record` finds it.
+const PAUSED: (&str, &str) = (
+    "Paused after ",
+    " agent messages in a row. Resume to carry on.",
+);
 
 /// The hand-offs a chain may reach before the chat pauses, or `None` for no limit.
 pub fn limit(conn: &Connection) -> Result<Option<i64>, Error> {
@@ -48,13 +54,20 @@ pub struct Counted {
 
 /// Records a message from `from` to `to` in the chat as a hand-off.
 pub fn record(conn: &Connection, chat: &str, from: &str, to: &str) -> Result<Counted, Error> {
-    // Only the person's words start a chain over.
+    // The person's words start a chain over, and so does the line that paused the chat at the limit: after
+    // Resume, what it held counts from there.
     let person: Option<i64> = conn.query_row(
         "SELECT max(ts) FROM messages WHERE chat_id = ?1 AND role = 'user'",
         [chat],
         |r| r.get(0),
     )?;
-    let since = person.unwrap_or(0);
+    let person = person.unwrap_or(0);
+    let paused: Option<i64> = conn.query_row(
+        "SELECT max(ts) FROM messages WHERE chat_id = ?1 AND ts > ?2 AND role = 'gathr' AND body LIKE ?3",
+        params![chat, person, format!("{}%{}", PAUSED.0, PAUSED.1)],
+        |r| r.get(0),
+    )?;
+    let since = paused.unwrap_or(person);
     let chain: Option<i64> = conn.query_row(
         "SELECT max(depth) FROM handoffs WHERE chat_id = ?1 AND to_agent = ?2 AND created_ts > ?3",
         params![chat, from, since],
@@ -71,7 +84,7 @@ pub fn record(conn: &Connection, chat: &str, from: &str, to: &str) -> Result<Cou
 
 /// What the chat says when a chain goes past the limit and pauses it.
 pub fn paused_line(limit: i64) -> String {
-    format!("Paused after {limit} agent messages in a row. Resume to carry on.")
+    format!("{}{limit}{}", PAUSED.0, PAUSED.1)
 }
 
 /// A member an agent's words named (0081): what it is told, `{from}: {words}`, and the message of
@@ -84,11 +97,9 @@ pub struct Named {
     pub depth: i64,
 }
 
-/// The member a chain went past the limit at: nobody from it on is woken.
+/// The member a chain went past the limit at, and so paused the chat.
 #[derive(Debug)]
 pub struct Over {
-    pub to: String,
-    pub message: String,
     pub limit: i64,
     pub depth: i64,
     /// The pause line, as saved.
@@ -110,8 +121,8 @@ pub struct Mentions {
 
 /// The members `turn`'s words name with `@Name` (0081), then those of the chat whose line they quote
 /// (`> Name: …`), but its own agent and, for a check, the lead it checks, each once and recorded as a
-/// hand-off from the turn's agent. Its words are its last words (`room::last_words`), never its working notes. Past the limit the chat pauses, the line saying
-/// so goes in the turn, and nobody from that member on is named. In a chat with no project, an agent
+/// hand-off from the turn's agent. Its words are its last words (`room::last_words`), never its working notes. Past the limit the chat pauses and the line saying
+/// so goes in the turn; that member and the rest are still named, and the pause holds their turns. In a chat with no project, an agent
 /// of the person's from outside it joins it when named, while the chat has room. None in an archived
 /// chat.
 pub fn mentions(conn: &Connection, turn: &str, trace: &str) -> Result<Mentions, Error> {
@@ -181,13 +192,10 @@ pub fn mentions(conn: &Connection, turn: &str, trace: &str) -> Result<Mentions, 
             let line =
                 crate::store::add_message(conn, &chat, turn, "gathr", "text", &paused_line(limit))?;
             woke.over = Some(Over {
-                to: member.agent.clone(),
-                message: message.clone(),
                 limit,
                 depth: counted.depth,
                 line,
             });
-            break;
         }
         woke.named.push(Named {
             to: member.agent.clone(),

@@ -48,11 +48,13 @@ fn said(lines: &[String]) -> String {
 
 /// At the moment a turn of `chat` ended: once the chat is quiet, unpaused and waits on nobody
 /// (`asks`: an approval waits there, which is in no table), queues one turn for each agent whose
-/// line still says doing, in one transaction. The turns to start.
+/// line still says doing, in one transaction, but an agent in `running`: its command in a terminal
+/// of the chat runs, and its end wakes the agent. The turns to start.
 pub fn hand_back(
     conn: &mut Connection,
     chat: &str,
     asks: bool,
+    running: &[String],
     trace: &str,
 ) -> Result<Vec<Start>, Error> {
     let tx = conn.transaction()?;
@@ -65,11 +67,12 @@ pub fn hand_back(
     if asks || paused || quiet != Some(true) {
         return Ok(Vec::new());
     }
-    let doing: Vec<(String, String)> = {
+    let mut doing: Vec<(String, String)> = {
         let mut stmt = tx.prepare_cached(DOING)?;
         let rows = stmt.query_map([chat], |r| Ok((r.get(0)?, r.get(1)?)))?;
         rows.collect::<Result<_, _>>()?
     };
+    doing.retain(|(owner, _)| !running.contains(owner));
     let mut starts = Vec::new();
     for (agent, lines) in by_owner(doing) {
         let start = Start::queue(&tx, (chat, &agent), None, Opened::Nudge, said(&lines))?;
