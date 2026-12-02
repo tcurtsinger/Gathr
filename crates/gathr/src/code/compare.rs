@@ -48,6 +48,54 @@ pub async fn changes(
 ) -> Result<String, String> {
     let within = within.map(|w| relative(home, w)).transpose()?;
     let one = trees.len() == 1;
+    Ok(fitted(
+        compared(store, project, trees, within, one).await?,
+        one,
+    ))
+}
+
+/// What the worktree at `dir` changed, as `changes` tells one agent's but without its first line
+/// or signatures, in about `room` characters: in full, else with a count of symbols per file, cut
+/// with how many files were left out; and how many files it changed. Empty when it changed none.
+pub async fn yours(
+    store: &Path,
+    project: &Path,
+    dir: PathBuf,
+    room: usize,
+) -> Result<(String, usize), String> {
+    let name = String::new();
+    let told = compared(store, project, vec![Tree { name, dir }], None, false).await?;
+    let Some(told) = told.into_iter().next() else {
+        return Ok((String::new(), 0));
+    };
+    if told.files == 0 {
+        return Err(told.full.concat());
+    }
+    let size = |lines: &[String]| lines.iter().map(|l| l.len() + 1).sum::<usize>();
+    if size(&told.full[1..]) <= room {
+        return Ok((told.full[1..].join("\n"), told.files));
+    }
+    let short = &told.short[1..];
+    let mut out = Vec::new();
+    for (i, line) in short.iter().enumerate() {
+        // Room for the last line.
+        if i > 0 && size(&out) + line.len() + 20 > room {
+            out.push(format!("  … {} more files", short.len() - i));
+            break;
+        }
+        out.push(line.clone());
+    }
+    Ok((out.join("\n"), told.files))
+}
+
+/// Each worktree's part, `sigs`: with a file's signatures when it is the only one changed.
+async fn compared(
+    store: &Path,
+    project: &Path,
+    trees: Vec<Tree>,
+    within: Option<String>,
+    sigs: bool,
+) -> Result<Vec<Told>, String> {
     let mut set = tokio::task::JoinSet::new();
     for (i, tree) in trees.into_iter().enumerate() {
         let project = project.to_path_buf();
@@ -69,7 +117,7 @@ pub async fn changes(
         .map_err(|e| format!("the code index failed: {e}"))??;
     let blobs = blobs(project, &missing).await;
     let store = store.to_path_buf();
-    tokio::task::spawn_blocking(move || told(&store, reads, &missing, blobs, within, one))
+    tokio::task::spawn_blocking(move || told(&store, reads, &missing, blobs, within, sigs))
         .await
         .map_err(|e| format!("the code index failed: {e}"))?
 }
@@ -309,8 +357,8 @@ fn told(
     missing: &[(String, u64)],
     blobs: HashMap<String, Vec<u8>>,
     within: Option<String>,
-    one: bool,
-) -> Result<String, String> {
+    sigs: bool,
+) -> Result<Vec<Told>, String> {
     let lock = store::lock(store);
     let _one_writer = lock.lock().unwrap_or_else(|e| e.into_inner());
     let mut c = store::open(store)?;
@@ -359,7 +407,7 @@ fn told(
         super::update(&mut c, &r.dir, r.now)
             .map_err(|e| format!("the code index wasn't updated: {e}"))?;
         let mut told = Told::new(r.name, change.branch, files.len(), change.more);
-        let sigs = one && files.len() == 1;
+        let sigs = sigs && files.len() == 1;
         for f in files {
             let mut diffs = None;
             if f.kind != Kind::Deleted && !f.binary && indexed(&f.path) {
@@ -387,26 +435,29 @@ fn told(
         }
         agents.push(told);
     }
-    Ok(fitted(agents, one))
+    Ok(agents)
 }
 
-/// One agent's part of the answer: in full, and with a count of symbols per file.
+/// One agent's part of the answer: in full, and with a count of symbols per file; and how many
+/// files it changed, none when they weren't read.
 struct Told {
     full: Vec<String>,
     short: Vec<String>,
+    files: usize,
 }
 
 impl Told {
     fn new(name: String, branch: String, files: usize, more: bool) -> Self {
-        let files = match (files, more) {
+        let count = match (files, more) {
             (_, true) => format!("over {files} files"),
             (1, _) => "1 file".into(),
             _ => format!("{files} files"),
         };
-        let head = format!("{name}, on {branch}, {files}:");
+        let head = format!("{name}, on {branch}, {count}:");
         Told {
             full: vec![head.clone()],
             short: vec![head],
+            files,
         }
     }
 
@@ -415,6 +466,7 @@ impl Told {
         Told {
             full: vec![line.clone()],
             short: vec![line],
+            files: 0,
         }
     }
 

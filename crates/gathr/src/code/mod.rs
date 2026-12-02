@@ -24,7 +24,7 @@ mod tests;
 
 pub use answer::Ask;
 pub use checkout::view;
-pub use compare::{Tree, changes};
+pub use compare::{Tree, changes, yours};
 pub use edit::{Edit, Edited, How};
 
 /// Whether a file's name is of a language the index reads.
