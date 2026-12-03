@@ -15,8 +15,9 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::debug::{Filter, Kept, Ready};
 use super::size::{Set, Sizing};
-use super::{Actor, BLANK, Out, address, stay};
+use super::{Actor, BLANK, Out, stay};
 use crate::browser::act::{self, Seen, Spot, Watch};
+use crate::browser::address::address;
 use crate::browser::cdp::Cdp;
 use crate::browser::look::{self, Picture};
 use crate::browser::read::{self, Asked, Frames, Ref};
@@ -30,6 +31,8 @@ const LOAD: Duration = Duration::from_secs(15);
 const TOOK: &str = "The person took back control of the browser and stopped your last turn.";
 const STARTING: &str = "The browser didn't start. Try again in a moment.";
 pub(super) const NAME_ONE: &str = "Name a page: browser_pages lists them.";
+const NOT_WEB: &str = "The browser opens web addresses only: a file on this computer doesn't open in it. \
+    A design for the person to look at goes in your designs folder and opens in their Designs tab.";
 const ASKING: &str = "The page is asking the person something.";
 
 /// Who calls: the agent, its chat, and the turn the call is in.
@@ -489,7 +492,10 @@ impl Actor {
         (typed, page, new, go): (Option<String>, Option<String>, bool, Option<Go>),
         reply: Reply,
     ) {
-        let url = typed.as_deref().map(address).unwrap_or_default();
+        let url = match typed.as_deref().map(address) {
+            Some(None) if go.is_none() => return reply.send(Err(NOT_WEB.into())),
+            url => url.flatten().unwrap_or_default(),
+        };
         if url.is_empty() && go.is_none() {
             return reply.send(Err("Give an address, or go.".into()));
         }

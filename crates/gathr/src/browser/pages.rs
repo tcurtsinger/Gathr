@@ -10,6 +10,7 @@ use axum::body::Bytes;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc};
 
+use super::address::address;
 use super::cdp::{Cdp, Heard};
 use super::{Cmd, Live, Watchers};
 use crate::writer::Writer;
@@ -370,10 +371,11 @@ impl Actor {
     /// Goes to what was typed in the address, in the page shown; or opens a new page (`None`, or
     /// `new`), or one for the address when none is shown, and shows it.
     async fn open(&mut self, typed: Option<&str>, new: bool) {
-        let url = typed.map_or_else(|| BLANK.to_string(), address);
-        if url.is_empty() {
+        // A file or another kind of address is neither opened nor searched.
+        let url = typed.map_or_else(|| Some(BLANK.to_string()), address);
+        let Some(url) = url.filter(|u| !u.is_empty()) else {
             return;
-        }
+        };
         self.start().await;
         let Some(cdp) = self.cdp() else {
             // Not running yet: it opens once the browser starts.
@@ -920,36 +922,6 @@ fn metrics(size: Size) -> Value {
 const SELECTION: &str = "(() => { const a = document.activeElement; \
     if (a && typeof a.selectionStart === 'number' && typeof a.value === 'string') \
     return a.value.slice(a.selectionStart, a.selectionEnd); return String(getSelection()); })()";
-
-/// What the person typed as an address: a web address as typed, a site's name made one, and any other
-/// words searched for with Bing.
-pub(super) fn address(typed: &str) -> String {
-    let typed = typed.trim();
-    let lower = typed.to_ascii_lowercase();
-    if lower.starts_with("http://") || lower.starts_with("https://") || typed.is_empty() {
-        return typed.to_string();
-    }
-    let host = typed.split(['/', '?', '#']).next().unwrap_or_default();
-    let local = ["localhost", "127.0.0.1", "[::1]"]
-        .iter()
-        .any(|l| host.starts_with(l));
-    let named = host.contains('.') && !host.starts_with('.') && !host.ends_with('.');
-    if !typed.contains(char::is_whitespace) && (local || named) {
-        let scheme = if local { "http" } else { "https" };
-        return format!("{scheme}://{typed}");
-    }
-    let mut q = String::new();
-    for byte in typed.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                q.push(byte as char)
-            }
-            b' ' => q.push('+'),
-            _ => q.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    format!("https://www.bing.com/search?q={q}")
-}
 
 /// Standard base64, as the browser sends a frame.
 pub fn decode(text: &str) -> Option<Vec<u8>> {
