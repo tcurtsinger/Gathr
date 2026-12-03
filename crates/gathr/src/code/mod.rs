@@ -24,7 +24,7 @@ mod tests;
 
 pub use answer::Ask;
 pub use checkout::view;
-pub use compare::{Tree, changes, yours};
+pub use compare::{CHECKOUTS, Tree, changes, yours};
 pub use edit::{Edit, Edited, How};
 
 /// Whether a file's name is of a language the index reads.
@@ -57,15 +57,17 @@ pub fn answer(
 }
 
 /// Makes `edit` in the checkout at `dir`, as `answer` answers, and never in `data`, Gathr's data
-/// folder. One edit at a time per store. Blocks: call it from a blocking thread.
+/// folder; not when `asks` says the person is asked first about writing the file. One edit at a
+/// time per store. Blocks: call it from a blocking thread.
 pub fn edit(
     store: &Path,
     dir: &Path,
     files: BTreeMap<String, String>,
     data: &Path,
     edit: &Edit,
+    asks: impl Fn(&Path) -> bool,
 ) -> Result<Edited, String> {
-    updated(store, dir, files, |c| edit::edit(c, dir, data, edit))
+    updated(store, dir, files, |c| edit::edit(c, dir, data, edit, asks))
 }
 
 /// `then` on the store at `store` brought up to date for the checkout, as its one writer.

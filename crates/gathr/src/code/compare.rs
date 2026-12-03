@@ -1,7 +1,7 @@
-//! `code_changes`: what agents changed in their worktrees against the project's main line, as
+//! `code_changes`: what agents changed in their checkouts against each one's main line, as
 //! `crate::changes` lists it, told by symbol. A changed file's version at the merge-base is found in
 //! the store by its blob, most often there already because some checkout holds it unchanged; else
-//! it is read from git and stored as any content is.
+//! it is read from that checkout's git and stored as any content is.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -19,16 +19,22 @@ const LIMIT: Duration = Duration::from_secs(30);
 /// 32,767.
 const ARGS: usize = 20_000;
 
-/// An agent's worktree: the name the answer gives it ("You" for the caller's) and its folder.
+/// The most checkouts of one agent compared in one call, besides its Gathr worktree: its newest.
+pub const CHECKOUTS: usize = 5;
+
+/// An agent's checkout: the name the answer gives it ("You" for the caller's), its folder, and
+/// whether the answer names the folder: one that isn't the agent's Gathr worktree.
 pub struct Tree {
     pub name: String,
     pub dir: PathBuf,
+    pub named: bool,
 }
 
-/// A worktree's change, and what tells it by symbol.
+/// A checkout's change, and what tells it by symbol.
 struct Read {
     name: String,
     dir: PathBuf,
+    named: bool,
     change: Result<Change, String>,
     /// Its changed files of an indexed language as they are now: path and blob hash.
     now: BTreeMap<String, String>,
@@ -36,9 +42,10 @@ struct Read {
     base: HashMap<String, (String, u64)>,
 }
 
-/// What the worktrees `trees` of the project at `project` changed, in their order, with the
-/// symbols new, changed or gone in each file, from the store at `store`; only files `within` (a
-/// file or folder, from `home` or a full path in it). With one tree, a file's signatures too.
+/// What the checkouts `trees` changed, in their order, with the symbols new, changed or gone in
+/// each file, from the store at `store`; only files `within` (a file or folder, from `home` or a
+/// full path in it). A checkout whose repository has no main line of its own is counted from the
+/// project at `project` (`changes::list`). With one tree, a file's signatures too.
 pub async fn changes(
     store: &Path,
     project: &Path,
@@ -54,28 +61,36 @@ pub async fn changes(
     ))
 }
 
-/// What the worktree at `dir` changed, as `changes` tells one agent's but without its first line
-/// or signatures, in about `room` characters: in full, else with a count of symbols per file, cut
-/// with how many files were left out; and how many files it changed. Empty when it changed none.
+/// What the checkouts `trees` of one agent changed, as `changes` tells them but without signatures
+/// or the first line of one not `named` (its Gathr worktree), in about `room` characters: in full,
+/// else with a count of symbols per file, cut with how many files were left out; and how many files
+/// they changed. Empty when they changed none. A named checkout whose change wasn't read is left
+/// out; the Gathr worktree's fails the call.
 pub async fn yours(
     store: &Path,
     project: &Path,
-    dir: PathBuf,
+    trees: Vec<Tree>,
     room: usize,
 ) -> Result<(String, usize), String> {
-    let name = String::new();
-    let told = compared(store, project, vec![Tree { name, dir }], None, false).await?;
-    let Some(told) = told.into_iter().next() else {
-        return Ok((String::new(), 0));
-    };
-    if told.files == 0 {
-        return Err(told.full.concat());
+    let mut parts = Vec::new();
+    for told in compared(store, project, trees, None, false).await? {
+        match (told.files, told.named) {
+            (0, false) => return Err(told.full.concat()),
+            (0, true) => {}
+            _ => parts.push(told),
+        }
     }
     let size = |lines: &[String]| lines.iter().map(|l| l.len() + 1).sum::<usize>();
-    if size(&told.full[1..]) <= room {
-        return Ok((told.full[1..].join("\n"), told.files));
+    let lines = |t: &Told, short: bool| {
+        let all = if short { &t.short } else { &t.full };
+        all[usize::from(!t.named)..].to_vec()
+    };
+    let full: Vec<String> = parts.iter().flat_map(|t| lines(t, false)).collect();
+    let files = parts.iter().map(|t| t.files).sum();
+    if size(&full) <= room {
+        return Ok((full.join("\n"), files));
     }
-    let short = &told.short[1..];
+    let short: Vec<String> = parts.iter().flat_map(|t| lines(t, true)).collect();
     let mut out = Vec::new();
     for (i, line) in short.iter().enumerate() {
         // Room for the last line.
@@ -85,10 +100,10 @@ pub async fn yours(
         }
         out.push(line.clone());
     }
-    Ok((out.join("\n"), told.files))
+    Ok((out.join("\n"), files))
 }
 
-/// Each worktree's part, `sigs`: with a file's signatures when it is the only one changed.
+/// Each checkout's part, `sigs`: with a file's signatures when it is the only one changed.
 async fn compared(
     store: &Path,
     project: &Path,
@@ -103,7 +118,7 @@ async fn compared(
     }
     let mut reads = Vec::new();
     while let Some(done) = set.join_next().await {
-        reads.push(done.map_err(|e| format!("a worktree wasn't read: {e}"))?);
+        reads.push(done.map_err(|e| format!("a checkout wasn't read: {e}"))?);
     }
     reads.sort_by_key(|(i, _)| *i);
     let reads: Vec<Read> = reads.into_iter().map(|(_, r)| r).collect();
@@ -115,7 +130,20 @@ async fn compared(
     let missing = tokio::task::spawn_blocking(move || missing(&path, all))
         .await
         .map_err(|e| format!("the code index failed: {e}"))??;
-    let blobs = blobs(project, &missing).await;
+    // Each blob from the first checkout whose base holds it: another repository has its own.
+    let (mut asked, mut taken) = (tokio::task::JoinSet::new(), HashSet::new());
+    for r in &reads {
+        let wanted: Vec<(String, u64)> = (missing.iter())
+            .filter(|b| r.base.values().any(|own| own == *b) && taken.insert(b.0.clone()))
+            .cloned()
+            .collect();
+        let dir = r.dir.clone();
+        asked.spawn(async move { blobs(&dir, &wanted).await });
+    }
+    let mut blobs = HashMap::new();
+    while let Some(got) = asked.join_next().await {
+        blobs.extend(got.map_err(|e| format!("a checkout wasn't read: {e}"))?);
+    }
     let store = store.to_path_buf();
     tokio::task::spawn_blocking(move || told(&store, reads, &missing, blobs, within, sigs))
         .await
@@ -126,6 +154,7 @@ async fn read(project: &Path, tree: Tree) -> Read {
     let mut read = Read {
         name: tree.name,
         dir: tree.dir,
+        named: tree.named,
         change: Err(String::new()),
         now: BTreeMap::new(),
         base: HashMap::new(),
@@ -207,20 +236,21 @@ fn missing(store: &Path, blobs: Vec<(String, u64)>) -> Result<Vec<(String, u64)>
     Ok(blobs.collect())
 }
 
-/// The content of `blobs` under `LARGEST`, read from git in one call, by hash; none when git
-/// fails or a blob isn't UTF-8 (git's output is read as text, so the sizes no longer split it).
-async fn blobs(project: &Path, blobs: &[(String, u64)]) -> HashMap<String, Vec<u8>> {
+/// The content of `blobs` under `LARGEST`, read from the git of the checkout at `dir` in one call,
+/// by hash; none when git fails or a blob isn't UTF-8 (git's output is read as text, so the sizes
+/// no longer split it).
+async fn blobs(dir: &Path, blobs: &[(String, u64)]) -> HashMap<String, Vec<u8>> {
     let mut wanted: Vec<&(String, u64)> = blobs.iter().filter(|(_, s)| *s <= LARGEST).collect();
     wanted.truncate(ARGS / 41);
     if wanted.is_empty() {
         return HashMap::new();
     }
-    let Ok(env) = crate::files::git_env(project, std::env::vars_os().collect()).await else {
+    let Ok(env) = crate::files::git_env(dir, std::env::vars_os().collect()).await else {
         return HashMap::new();
     };
     let mut args = vec!["show", "--no-textconv"];
     args.extend(wanted.iter().map(|(h, _)| h.as_str()));
-    let shown = crate::worktree::git_printed(&env, project, &args, LIMIT).await;
+    let shown = crate::worktree::git_printed(&env, dir, &args, LIMIT).await;
     let Ok(shown) = shown.map(String::into_bytes) else {
         return HashMap::new();
     };
@@ -390,7 +420,7 @@ fn told(
         let change = match r.change {
             Ok(change) => change,
             Err(e) => {
-                agents.push(Told::failed(r.name, e));
+                agents.push(Told::failed(r.name, r.named.then_some(&r.dir), e));
                 continue;
             }
         };
@@ -406,7 +436,8 @@ fn told(
         }
         super::update(&mut c, &r.dir, r.now)
             .map_err(|e| format!("the code index wasn't updated: {e}"))?;
-        let mut told = Told::new(r.name, change.branch, files.len(), change.more);
+        let at = r.named.then_some(&r.dir);
+        let mut told = Told::new(r.name, at, change.branch, files.len(), change.more);
         let sigs = sigs && files.len() == 1;
         for f in files {
             let mut diffs = None;
@@ -438,35 +469,38 @@ fn told(
     Ok(agents)
 }
 
-/// One agent's part of the answer: in full, and with a count of symbols per file; and how many
-/// files it changed, none when they weren't read.
+/// One checkout's part of the answer: in full, and with a count of symbols per file; how many files
+/// it changed, none when they weren't read; and whether it names the checkout's folder.
 struct Told {
     full: Vec<String>,
     short: Vec<String>,
     files: usize,
+    named: bool,
 }
 
 impl Told {
-    fn new(name: String, branch: String, files: usize, more: bool) -> Self {
+    fn new(name: String, at: Option<&PathBuf>, branch: String, files: usize, more: bool) -> Self {
         let count = match (files, more) {
             (_, true) => format!("over {files} files"),
             (1, _) => "1 file".into(),
             _ => format!("{files} files"),
         };
-        let head = format!("{name}, on {branch}, {count}:");
+        let head = format!("{}, on {branch}, {count}:", who(name, at));
         Told {
             full: vec![head.clone()],
             short: vec![head],
             files,
+            named: at.is_some(),
         }
     }
 
-    fn failed(name: String, why: String) -> Self {
-        let line = format!("{name}: its changes weren't read: {why}");
+    fn failed(name: String, at: Option<&PathBuf>, why: String) -> Self {
+        let line = format!("{}: its changes weren't read: {why}", who(name, at));
         Told {
             full: vec![line.clone()],
             short: vec![line],
             files: 0,
+            named: at.is_some(),
         }
     }
 
@@ -523,6 +557,15 @@ impl Told {
                 self.full.push(format!("      now {}", s.signature));
             }
         }
+    }
+}
+
+/// The agent's name, and the checkout's folder when it is named.
+fn who(name: String, at: Option<&PathBuf>) -> String {
+    match (name.is_empty(), at) {
+        (_, None) => name,
+        (true, Some(at)) => format!("In {}", at.display()),
+        (false, Some(at)) => format!("{name}, in {}", at.display()),
     }
 }
 

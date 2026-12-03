@@ -371,10 +371,11 @@ pub fn text(facts: &Facts) -> String {
     if let Some((folder, project)) = &facts.worktree {
         lines.push(format!(
             "Your worktree is \"{}\", from \"{project}\". Make changes and commits only in your \
-             worktree. code_outline, code_find and code_uses answer from an index of its code in \
-             Rust, TypeScript, JavaScript, Python, C, C++, C#, Go and Java, or with of: a teammate's \
-             worktree; code_edit changes one symbol without rewriting the file, and code_changes gives \
-             what each agent changed against the main line, by symbol: outlining a file or finding a \
+             worktree. code_outline, code_find and code_uses answer from an index of code in Rust, \
+             TypeScript, JavaScript, Python, C, C++, C#, Go and Java: a full path picks the git \
+             checkout it is in, else your latest one, or with of: a teammate's latest; code_edit \
+             changes one symbol without rewriting the file, and code_changes gives what each agent \
+             changed in its checkouts against the main line, by symbol: outlining a file or finding a \
              symbol costs less than reading the file. In code you don't know, start with \
              code_outline of a folder.",
             folder.display()

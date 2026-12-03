@@ -32,7 +32,7 @@ mod message;
 mod opening;
 mod process;
 mod pushes;
-pub use pushes::RUN;
+pub use pushes::{RUN, WRITE};
 mod reading;
 mod records;
 mod send;

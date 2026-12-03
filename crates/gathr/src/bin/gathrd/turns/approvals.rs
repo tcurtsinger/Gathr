@@ -36,6 +36,9 @@ impl Task {
         // It waited on the person until now: that was no silence of its own (0052).
         turn.progress_at = std::time::Instant::now();
         if let Some((kind, reply)) = turn.service_approvals.remove(request_id) {
+            if allow && kind == super::WRITE {
+                self.cover(&tool, &input, site);
+            }
             return self.answer_service(kind, request_id, allow, reply);
         }
         if allow && gathr::approvals::runs_push(&tool, &input) {

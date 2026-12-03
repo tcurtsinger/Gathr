@@ -21,7 +21,9 @@ the chat's lines the agent hasn't heard, and `@Name` in an agent's words wakes t
 ([0081](archive/decisions/0081-agents-hear-the-room-and-name-each-other.md)), and quoting a member's line (`> Name: …`)
 wakes that member too. Switching closes the old process gently;
 after compaction, the conversation's next turn hears the chat's last lines, then what the agent had in hand from Gathr's
-record of its steps (`in_hand.rs`): what it changed against the main line and the files it named most.
+record of its steps (`in_hand.rs`): what it changed against the main line, in its worktree and each checkout its steps
+named (under the checkout's folder), and the files it named most, those of another checkout on a line after its folder.
+The same record says where an agent works for the code tools: every git checkout its steps name, newest first.
 Stop uses the provider's interrupt; an engine that hasn't ended the turn 10 s later is closed as shutdown
 closes one, and the agent's next turn resumes the conversation on a new engine.
 The turn boundary uses a `Driver` enum and shared `Frame` values, not the originally planned shared trait. Shared process cleanup follows 0031.
@@ -97,8 +99,9 @@ before or after it, or deletes it with its lines; it refuses while several symbo
 when the file changed since it was read, or when the edit would add a parse error, and writes the file in one rename.
 Engines report only their own tools' changes, so the tool hands its step the file it changed (`Caller::edited`), kept as a
 file tool's (`changed`, with its diff). An engine asks about it only in Ask, as about its own edits.
-`code_changes` (`code/compare.rs`) takes each worktree's change from `changes::list` and compares each changed file's
-symbols with its blob at the merge-base, read from git and stored when no checkout had it: a symbol's own text (its
+`code_changes` (`code/compare.rs`) takes each checkout's change from `changes::list` (a checkout of another repository
+with no `origin/HEAD` is counted from its own HEAD) and compares each changed file's symbols with its blob at the
+merge-base, read from that checkout's git and stored when no checkout had it: a symbol's own text (its
 children's cut out, `\r` left out) is hashed in the store, and symbols of one name path and kind are matched by that hash.
 The team checks the lead's answer in the open ([0080](archive/decisions/0080-the-team-checks-the-leads-answer-in-the-open.md)), in every chat but the assistant's.
 When a turn ends and the chat is quiet (no turn running or queued, not archived or paused, no question, approval or

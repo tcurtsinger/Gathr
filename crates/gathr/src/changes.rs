@@ -113,8 +113,9 @@ pub enum LineKind {
     Removed,
 }
 
-/// The commit the worktree's change is counted from: the merge-base of its HEAD with the project's
-/// `origin/HEAD` when it has one, else with the project's own HEAD.
+/// The commit the worktree's change is counted from: the merge-base of its HEAD with its own
+/// `origin/HEAD` when it has one, else with the project's HEAD; in a checkout of another repository
+/// that has neither, its own HEAD, so what isn't committed still shows.
 async fn base(project: &Path, worktree: &Path, env: &Vars) -> Result<String, String> {
     let remote = ["merge-base", "HEAD", "refs/remotes/origin/HEAD"];
     if let Ok(base) = git(env, worktree, &remote, LIMIT).await {
@@ -122,7 +123,10 @@ async fn base(project: &Path, worktree: &Path, env: &Vars) -> Result<String, Str
     }
     let head = ["rev-parse", "--verify", "HEAD^{commit}"];
     let start = git(env, project, &head, LIMIT).await?;
-    git(env, worktree, &["merge-base", "HEAD", &start], LIMIT).await
+    match git(env, worktree, &["merge-base", "HEAD", &start], LIMIT).await {
+        Ok(base) => Ok(base),
+        Err(_) => git(env, worktree, &head, LIMIT).await,
+    }
 }
 
 /// `crate::files::git_env` for `dir`.

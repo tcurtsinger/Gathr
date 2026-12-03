@@ -56,21 +56,40 @@ impl Task {
             Some(Ok(read)) => read,
             failed => return Err(format!("the steps weren't read: {failed:?}")),
         };
-        // The code tools work only in a git worktree of a chat's project.
-        let tree = project.filter(|_| cwd.join(".git").exists());
-        let (changed, files) = match &tree {
-            Some((id, project)) => {
-                let store = gathr::code::place(self.chats.data.path(), id);
-                gathr::code::yours(&store, project, cwd.clone(), CHANGED).await?
-            }
-            None => (String::new(), 0),
-        };
-        let looked = tokio::task::spawn_blocking(move || {
-            gathr::in_hand::looked(&steps, &cwd, |p| p.is_file())
+        let own = Some(gathr::folders::real(&cwd)).filter(|c| c.join(".git").exists());
+        let (named, looked) = tokio::task::spawn_blocking(move || {
+            let named = gathr::in_hand::checkouts(&steps, gathr::in_hand::top);
+            let is_file = |p: &std::path::Path| p.is_file();
+            (
+                named,
+                gathr::in_hand::looked(&steps, &cwd, is_file, gathr::in_hand::top),
+            )
         })
         .await
         .map_err(|e| format!("the files weren't looked at: {e}"))?;
-        let said = gathr::in_hand::told(&changed, &looked, tree.is_some());
+        // Its Gathr worktree first, then the checkouts its steps name, newest first.
+        let others = named.into_iter().filter(|c| Some(c) != own.as_ref());
+        let others: Vec<_> = others
+            .take(gathr::code::CHECKOUTS)
+            .map(|dir| (dir, true))
+            .collect();
+        let trees: Vec<_> = (own.map(|dir| (dir, false)).into_iter().chain(others))
+            .map(|(dir, named)| gathr::code::Tree {
+                name: String::new(),
+                dir,
+                named,
+            })
+            .collect();
+        // The code tools work only in a git checkout of a chat with a project.
+        let tools = project.is_some() && !trees.is_empty();
+        let (changed, files) = match project.filter(|_| tools) {
+            Some((id, project)) => {
+                let store = gathr::code::place(self.chats.data.path(), &id);
+                gathr::code::yours(&store, &project, trees, CHANGED).await?
+            }
+            None => (String::new(), 0),
+        };
+        let said = gathr::in_hand::told(&changed, &looked, tools);
         Ok((said, files, looked.len()))
     }
 }
