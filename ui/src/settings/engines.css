@@ -103,21 +103,8 @@
 .key-panel .pathfield > :not(label) {
   width: 100%;
 }
-/* Amazon Bedrock's placeholder mark. */
-.bedrock-logo {
-  display: inline-grid;
-  place-items: center;
-  border-radius: 5px;
-  background: var(--input);
-  color: var(--muted-foreground);
-  font-size: 10.5px;
-  font-weight: 650;
-  line-height: 1;
-}
 /* Add's menu: each kind's logo before its name. */
 [role="menuitem"] .engine-logo {
   width: 16px;
   height: 16px;
-  font-size: 8.5px;
-  border-radius: 4px;
 }

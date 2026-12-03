@@ -1,5 +1,6 @@
 import { ClaudeLogo, OpenAILogo } from '@/components/assistant-ui/elements/logos';
 import { ConnectMark } from './ConnectMark';
+import bedrock from './logos/bedrock.svg';
 
 /**
  * The providers' logos, from assistant-ui's logos element, unchanged (designs/notices/engine-logos.txt): the one
@@ -13,13 +14,9 @@ export function EngineLogo({ engine, className }: { engine: string; className?: 
   return Logo ? <Logo className={className} /> : null;
 }
 
-/** Amazon Bedrock's mark: a placeholder, a rounded square with its initial, until its own. */
+/** Amazon Bedrock's mark, in its colours, from its file unchanged (designs/notices/bedrock-logo.txt). */
 export function BedrockLogo({ className }: { className?: string }) {
-  return (
-    <span className={`bedrock-logo ${className ?? ''}`} aria-hidden="true">
-      B
-    </span>
-  );
+  return <img src={bedrock} alt="" className={className} />;
 }
 
 /** An app outside Gathr, from the name it gave: its brand, and the engine whose logo it shows. */

@@ -22,6 +22,7 @@ struct File {
 struct Bedrock {
     #[serde(default)]
     api_key: Present,
+    region: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -43,6 +44,13 @@ impl<'de> Deserialize<'de> for Present {
 /// The login file in an account's Codex folder (its `CODEX_HOME`).
 pub fn credentials(folder: &Path) -> PathBuf {
     folder.join("auth.json")
+}
+
+/// The Region a Bedrock key was saved with: a new key for the account keeps it.
+pub fn region(folder: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(credentials(folder)).ok()?;
+    let file = serde_json::from_str::<File>(&text).ok()?;
+    file.bedrock_api_key?.region
 }
 
 /// Signed in when the file holds a refresh token or a key, OpenAI's or Bedrock's; signed out when it's missing.
@@ -102,5 +110,11 @@ mod tests {
         };
         assert_eq!(with(Some(&bedrock("made-up"))), Login::SignedIn);
         assert_eq!(with(Some(&bedrock(""))), Login::SignedOut);
+        let dir = std::env::temp_dir().join(format!("gathr-codex-login-{}", crate::ids::uuid()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(region(&dir), None);
+        std::fs::write(credentials(&dir), bedrock("made-up")).unwrap();
+        assert_eq!(region(&dir).as_deref(), Some("us-west-2"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

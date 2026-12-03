@@ -162,7 +162,8 @@ async fn start(
                 .map(str::trim);
             value.filter(|v| !v.is_empty()).map(String::from)
         };
-        let (Some(key), Some(region)) = (given("key"), given("region")) else {
+        let kept = || gathr::codex::login::region(&account.folder(&s.data));
+        let (Some(key), Some(region)) = (given("key"), given("region").or_else(kept)) else {
             let why = "Give the API key and the Region";
             return Err(failed(StatusCode::BAD_REQUEST, why, &t.0));
         };

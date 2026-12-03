@@ -820,7 +820,7 @@ export const api = {
     call<Account>('Rename', 'PATCH', `/api/accounts/${account}`, { name }),
   removeAccount: (account: string) => call<unknown>('Remove', 'DELETE', `/api/accounts/${account}`),
   signOut: (account: string) => call<unknown>('Sign out', 'POST', `/api/accounts/${account}/sign-out`),
-  signIn: (account: string, given?: { device: true } | { key: string; region: string }) =>
+  signIn: (account: string, given?: { device: true } | { key: string; region?: string }) =>
     call<unknown>('Sign-in', 'POST', `/api/accounts/${account}/sign-in`, given),
   signInCode: (account: string, code: string) =>
     call<unknown>('Sign-in', 'POST', `/api/accounts/${account}/sign-in/code`, { code }),

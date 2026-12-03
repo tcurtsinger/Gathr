@@ -158,6 +158,8 @@ interface FormProps {
 function AccountForm({ account, kind, keying, onClose, onFailure }: FormProps) {
   const of = account ?? kind ?? kinds[0];
   const withKey = of.kind === 'bedrock' && (!account || keying);
+  /** A refused key's account keeps its Region: only the key is asked for again. */
+  const withRegion = withKey && !account?.refused;
   const [name, setName] = useState(account?.name ?? '');
   const [key, setKey] = useState('');
   const [region, setRegion] = useState('us-east-1');
@@ -171,7 +173,8 @@ function AccountForm({ account, kind, keying, onClose, onFailure }: FormProps) {
       setBusy(false);
       onFailure(f);
     };
-    const signIn = (id: string) => api.signIn(id, withKey ? { key: key.trim(), region } : undefined);
+    const given = { key: key.trim(), region: withRegion ? region : undefined };
+    const signIn = (id: string) => api.signIn(id, withKey ? given : undefined);
     if (account && keying) {
       signIn(account.id).then(onClose, failed);
       return;
@@ -243,10 +246,12 @@ function AccountForm({ account, kind, keying, onClose, onFailure }: FormProps) {
                 onChange={(e) => setKey(e.target.value)}
               />
             </div>
-            <div className="pathfield">
-              <label htmlFor={`${ids}region`}>Region</label>
-              <Dropdown id={`${ids}region`} value={region} onChange={setRegion} choices={regions} />
-            </div>
+            {withRegion && (
+              <div className="pathfield">
+                <label htmlFor={`${ids}region`}>Region</label>
+                <Dropdown id={`${ids}region`} value={region} onChange={setRegion} choices={regions} />
+              </div>
+            )}
           </div>
         )}
       </form>
