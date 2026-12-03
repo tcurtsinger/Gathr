@@ -87,7 +87,7 @@ limit or when it can't run (`wait`, `wait_done`; `waits.rs`, `gathrd/waiting.rs`
 `browser_open`, `browser_click`, `browser_type`, `browser_script` and `browser_attach`, which ask as the agent's Approvals say), outline a file,
 find a symbol or where code names it in its checkout or a teammate's or change one symbol there, or see what each agent changed by symbol (`code_outline`, `code_find`, `code_uses`, `code_edit`, `code_changes`: below), ask the person to run a command themselves (`ask_to_run`, one line: a card with Run, Open in terminal
 and Not now on its turn, as a push's approval is) and, the assistant in its own chat,
-send an agent it brought in back out (`send_out`) or propose a project (`propose_project`) or an agent (`propose_agent`), or a change to one (`propose_project_change`, `propose_agent_change`).
+send an agent it brought in back out (`send_out`) or propose a project (`propose_project`) or an agent (`propose_agent`), or a change to one (`propose_project_change`, `propose_agent_change`) or its delete (`propose_project_delete`, `propose_agent_delete`).
 The code index (`code/`, `gathrd/tools/code.rs`) reads Rust, TypeScript, JavaScript, Python, C, C++, C#, Go and Java with
 tree-sitter: each call asks git for the checkout's files and content hashes, parses only content it hasn't stored (at most 8
 threads; a file over 4 MB, minified or taking over 5 s to parse is skipped) and answers from `<data>/code/<project>.db`,

@@ -79,6 +79,7 @@ impl Tools {
             + Tools::send_out_router()
             + Tools::propose_router()
             + Tools::propose_change_router()
+            + Tools::propose_delete_router()
             + Tools::terminal_router()
             + Tools::wait_router()
             + Tools::ask_run_router()

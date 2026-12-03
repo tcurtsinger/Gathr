@@ -107,3 +107,10 @@
 .proposal-leaves b {
   text-decoration: line-through;
 }
+/* A proposed delete: what goes with it, in the delete confirm's words. */
+.proposal-goes {
+  margin: 0;
+  padding: 10px 14px;
+  color: var(--muted-foreground);
+  font-size: 14px;
+}

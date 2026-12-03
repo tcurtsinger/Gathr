@@ -612,10 +612,15 @@ fn check_math(math: &Math) -> Result<(), String> {
 /// "[flow: Planting, 7 steps]", "[math: Compost, 4 steps]", "[diagram: Beds]", "[page: beds.html]"; a proposed project
 /// (`propose_project`) "[project: Garden app, proposed]" or "[project: Garden app, made]", a proposed agent
 /// (`propose_agent`) "[agent: Kit, proposed]" or "[agent: Kit, added]", a proposed change (`propose_agent_change`,
-/// `propose_project_change`) "[agent change: Kit, proposed]" or "[project change: Garden app, saved]".
+/// `propose_project_change`) "[agent change: Kit, proposed]" or "[project change: Garden app, saved]", a proposed
+/// delete (`propose_agent_delete`, `propose_project_delete`) "[agent delete: Kit]".
 pub(super) fn line(body: &str) -> String {
     let block: Value = serde_json::from_str(body).unwrap_or_default();
     let kind = block["kind"].as_str().unwrap_or("block");
+    if kind == "agent_delete" || kind == "project_delete" {
+        let name = block[kind]["name"].as_str().unwrap_or_default();
+        return format!("[{}: {name}]", kind.replace('_', " "));
+    }
     if kind == "agent_change" || kind == "project_change" {
         let change = &block[kind];
         let state = if change["saved"] == true {

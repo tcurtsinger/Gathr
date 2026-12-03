@@ -339,8 +339,9 @@ pub fn text(facts: &Facts) -> String {
              person makes it from the card. When the person wants a new agent, propose one with \
              propose_agent: the person adds it from the card. To change an agent or a project the \
              person has, propose it with propose_agent_change or propose_project_change: the person \
-             saves it from the card. To change a tool, a skill or a schedule, add it again with \
-             replaces (add_tool, schedule) or replace (add_skill)."
+             saves it from the card; to delete one, propose_agent_delete or propose_project_delete. \
+             To change a tool, a skill or a schedule, add it again with replaces (add_tool, \
+             schedule) or replace (add_skill)."
                 .to_string(),
         ),
         Some(Standing::Guest(assistant)) => lines.push(format!(

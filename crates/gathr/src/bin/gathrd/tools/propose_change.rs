@@ -8,6 +8,7 @@ use std::time::Instant;
 use axum::http::request::Parts;
 use gathr::Error;
 use gathr::agents::{Agent, Refused};
+use gathr::projects::Project;
 use gathr::proposals::{AgentChange, AgentSet, ProjectChange, ProjectSet};
 use rmcp::handler::server::tool::Extension;
 use rmcp::handler::server::wrapper::Parameters;
@@ -193,7 +194,7 @@ impl Tools {
     }
 
     /// Keeps `body` as a block of the caller's turn: the message.
-    async fn keep(&self, chat: &str, turn: &str, body: String) -> Result<Value, String> {
+    pub(super) async fn keep(&self, chat: &str, turn: &str, body: String) -> Result<Value, String> {
         let (chat, turn) = (chat.to_string(), turn.to_string());
         self.chats
             .writer
@@ -202,6 +203,38 @@ impl Tools {
             .unwrap_or_else(|| Err(Error::Other("the database didn't answer".into())))
             .map_err(|e| e.to_string())
     }
+}
+
+/// The person's agent called `name`, ignoring case and an `@`; or which agents they have.
+pub(super) fn named_agent<'a>(agents: &'a [Agent], name: &str) -> Result<&'a Agent, Error> {
+    let wanted = name.trim().trim_start_matches('@').to_lowercase();
+    agents
+        .iter()
+        .find(|a| a.name.to_lowercase() == wanted)
+        .ok_or_else(|| {
+            let all: Vec<&str> = agents.iter().map(|a| a.name.as_str()).collect();
+            Error::Refused(format!(
+                "The person has no agent called {}: their agents are {}.",
+                name.trim(),
+                all.join(", ")
+            ))
+        })
+}
+
+/// The person's project called `name`, ignoring case; or which projects they have.
+pub(super) fn named_project<'a>(projects: &'a [Project], name: &str) -> Result<&'a Project, Error> {
+    let wanted = name.trim().to_lowercase();
+    projects
+        .iter()
+        .find(|p| p.name.to_lowercase() == wanted)
+        .ok_or_else(|| {
+            let all: Vec<&str> = projects.iter().map(|p| p.name.as_str()).collect();
+            Error::Refused(format!(
+                "The person has no project called {}: their projects are {}.",
+                name.trim(),
+                all.join(", ")
+            ))
+        })
 }
 
 fn nothing() -> String {
@@ -218,15 +251,7 @@ fn agent_change(
     let refuse = |why: String| Err(Error::Refused(why));
     assistants_own(c, caller, "a change to an agent")?;
     let agents = gathr::agents::list(c)?;
-    let wanted = ask.agent.trim().trim_start_matches('@').to_lowercase();
-    let Some(agent) = agents.iter().find(|a| a.name.to_lowercase() == wanted) else {
-        let all: Vec<&str> = agents.iter().map(|a| a.name.as_str()).collect();
-        return refuse(format!(
-            "The person has no agent called {}: their agents are {}.",
-            ask.agent.trim(),
-            all.join(", ")
-        ));
-    };
+    let agent = named_agent(&agents, &ask.agent)?;
     let was = AgentSet::of(agent);
     let mut to = was.clone();
     if let Some(name) = &ask.name {
@@ -323,15 +348,7 @@ fn project_change(
     let refuse = |why: String| Err(Error::Refused(why));
     assistants_own(c, caller, "a change to a project")?;
     let projects = gathr::projects::list(c)?;
-    let wanted = ask.project.trim().to_lowercase();
-    let Some(project) = projects.iter().find(|p| p.name.to_lowercase() == wanted) else {
-        let all: Vec<&str> = projects.iter().map(|p| p.name.as_str()).collect();
-        return refuse(format!(
-            "The person has no project called {}: their projects are {}.",
-            ask.project.trim(),
-            all.join(", ")
-        ));
-    };
+    let project = named_project(&projects, &ask.project)?;
     let was = ProjectSet::of(project);
     let mut to = was.clone();
     if let Some(name) = &ask.name {
