@@ -15,7 +15,8 @@ import { LeadMark, type People, Words } from './Room';
 import '../components/popover-panel.css';
 import './questions.css';
 
-/** Whether the question waits for the person's answer: not answered, nor closed (its chat archived, its agent deleted). */
+/** Whether the question waits for the person's answer: not answered, nor closed (its chat archived, its agent deleted,
+ * taken back or asked again by its agent, dismissed by the person). */
 export const waits = (q: Question) => !q.answered && !q.closed;
 
 /** Sends the person's answer, or with `all` an answer to each of several questions: it fails with the service's refusal. */
@@ -27,16 +28,43 @@ export type OnAnswer = (
   all?: readonly Given[],
 ) => Promise<unknown>;
 
+/** Why a closed question is closed, as its card says. */
+const closedLine = (q: Question) => {
+  if (q.closed_why === 'taken_back') return `${q.name} took this back`;
+  if (q.closed_why === 'asked_again') return `${q.name} asked again`;
+  if (q.closed_why === 'dismissed') return 'Dismissed';
+  return q.agent_deleted ? `${q.name} was deleted` : 'Closed when archived';
+};
+
 /**
  * An agent's question to the person, as a card of its own where it was asked: the question and, while it is open, its
  * choices as rows to pick and Answer (none in an archived chat, which reads only). Its blue frame says it waits on the
- * person. Answered, the answer sits under it; the asker's name is under the card.
+ * person. Answered, the answer sits under it; the asker's name is under the card, and while it is open, Dismiss.
  */
-export function QuestionCard(props: { question: Question; people: People; onAnswer?: OnAnswer }) {
-  const { question: q, people, onAnswer } = props;
+export function QuestionCard(props: {
+  question: Question;
+  people: People;
+  onAnswer?: OnAnswer;
+  onDismiss?: (question: Question) => Promise<unknown>;
+}) {
+  const { question: q, people, onAnswer, onDismiss } = props;
   const open = waits(q);
   const answer = split(q.words ?? '');
-  const closed = q.agent_deleted ? `${q.name} was deleted` : 'Closed when archived';
+  const closed = closedLine(q);
+  const [dismissing, setDismissing] = useState(false);
+  const [refused, setRefused] = useState<Failure>();
+  useCard(refused);
+  const dismiss = () => {
+    if (!onDismiss || dismissing) return;
+    setDismissing(true);
+    onDismiss(q).then(
+      () => setRefused(undefined),
+      (f: Failure) => {
+        setRefused(f);
+        setDismissing(false);
+      },
+    );
+  };
   return (
     <div className="room-item room-turn">
       <span className="room-who">
@@ -112,6 +140,11 @@ export function QuestionCard(props: { question: Question; people: People; onAnsw
               Answered
             </span>
           )
+        )}
+        {open && onDismiss && (
+          <Button type="button" size="xs" variant="ghost" disabled={dismissing} onClick={dismiss}>
+            Dismiss
+          </Button>
         )}
       </div>
     </div>

@@ -290,7 +290,7 @@ wait with a sleep or a polling loop, in a turn or in a terminal. If what is left
 - A reply, a rebuttal or a reported defect needs a strong argument: say what is wrong and show why.
 - When you need the person to decide, allow or answer something, ask with ask_person, never in a message: a \
 question in a message doesn't reach them as a question. Ask only what is theirs to decide, and ask \
-several things together in one ask_person call (its `questions`), not one after another.
+several things together in one ask_person call (its `questions`), not one after another; replace one of yours that goes stale (`replaces`) or take it back (take_back_question).
 - A file the person attaches is named in their message by a line \"Attached: <full path>\": open it from there.
 - To show the person a picture, save it in your working folder or Shared and write it in your last words as \
 ![what it shows](<full path>), with the angle brackets.

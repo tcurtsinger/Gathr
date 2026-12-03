@@ -452,11 +452,16 @@ export interface Question {
   closed: string | null;
   /** Closed because its agent was deleted, not because the chat was archived. */
   agent_deleted: boolean;
+  /** Who closed it, when its agent or the person did: taken back, asked again in its place, or dismissed. */
+  closed_why: 'taken_back' | 'asked_again' | 'dismissed' | null;
   /** Several questions asked together, answered whole: each with a word or two naming it. Null when asked alone. */
   parts: { topic: string; question: string; choices: { label: string; detail: string | null }[] }[] | null;
   /** Once answered, the answer to each of `parts`, in order. */
   answers: { pick: string | null; words: string | null }[] | null;
 }
+
+/** A question as the person's answer or Dismiss left it, and the asking agent's turn that it started. */
+type Asked = { question: Question; turn: string };
 
 /** The person's answer to one of several questions: a pick, their own words and files, or both. */
 export interface Given {
@@ -784,18 +789,11 @@ export const api = {
           return { pick: g.pick, words: g.words, files: named.length ? named : undefined };
         }),
       ));
-    return call<{ question: Question; turn: string }>(
-      'Answer',
-      'POST',
-      `/api/questions/${question.id}/answer`,
-      {
-        pick,
-        words,
-        files: saved.length ? saved : undefined,
-        answers,
-      },
-    );
+    const body = { pick, words, files: saved.length ? saved : undefined, answers };
+    return call<Asked>('Answer', 'POST', `/api/questions/${question.id}/answer`, body);
   },
+  /** Closes a room chat's open question unanswered: its agent hears it was dismissed. */
+  dismissQuestion: (q: Question) => call<Asked>('Dismiss', 'POST', `/api/questions/${q.id}/dismiss`),
   /** Takes the like back: the mark goes, and nothing it did is undone. */
   unlike: (chat: string, message: string) =>
     call<{ removed: boolean }>('Like', 'DELETE', `/api/chats/${chat}/messages/${message}/like`),

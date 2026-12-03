@@ -341,3 +341,116 @@ fn a_member_hears_the_leads_question_and_the_answer() {
     let line = "Gathr: Lead asked the person \\\"Which name?\\\". They answered: Picked: Brook. Their words: Go.";
     assert_eq!(read.matches(line).count(), 1, "{read}");
 }
+
+/// Through the tools and the route: asking again closes the old question, a take-back closes one and the chat stops
+/// needing the person, and the person's Dismiss closes one and starts its asker's turn once.
+#[test]
+fn a_question_is_asked_again_taken_back_or_dismissed() {
+    let data = TempDir::new();
+    let _go = LetGo(data.0.join("go"));
+    let (service, chat, lead) = team(&data.0, &turns(&data.0, &[0], 2), &[]);
+    let sent = service.send(
+        "POST",
+        &format!("/api/chats/{chat}/messages"),
+        json!({ "text": "Name the walk", "agent": lead }),
+    );
+    assert_eq!(sent.status, 200, "{}", sent.body);
+    let (port, token) = (service.info.port, first_token(&data.0));
+    let ids = |s: &TestService| -> Vec<(i64, Value, Value)> {
+        let history = s.call("GET", &format!("/api/chats/{chat}")).json();
+        let all = history["questions"].as_array().unwrap().iter();
+        all.map(|q| {
+            (
+                q["id"].as_i64().unwrap(),
+                q["closed"].clone(),
+                q["closed_why"].clone(),
+            )
+        })
+        .collect()
+    };
+    let needs = |s: &TestService| {
+        let listed = s.call("GET", "/api/chats").json();
+        let row = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == chat.as_str());
+        row.unwrap()["needs"].clone()
+    };
+
+    let asked = call_tool(port, &token, "ask_person", json!({ "what": "Which name?" }));
+    assert_eq!(asked["isError"], false, "{asked}");
+    let first = ids(&service)[0].0;
+    let wrong = call_tool(
+        port,
+        &token,
+        "ask_person",
+        json!({ "what": "Which?", "replaces": [first + 5] }),
+    );
+    assert_eq!(wrong["isError"], true, "{wrong}");
+    assert_eq!(ids(&service).len(), 1, "nothing asked");
+    let again = json!({ "what": "Which name, Ridge or Brook?", "replaces": [first] });
+    let asked = call_tool(port, &token, "ask_person", again);
+    assert_eq!(asked["isError"], false, "{asked}");
+    let all = ids(&service);
+    assert!(all[0].1.is_string(), "{all:?}");
+    assert_eq!(
+        (&all[0].2, &all[1].2),
+        (&json!("asked_again"), &Value::Null)
+    );
+
+    let taken = call_tool(
+        port,
+        &token,
+        "take_back_question",
+        json!({ "question": all[1].0 }),
+    );
+    assert_eq!(taken["isError"], false, "{taken}");
+    let again = call_tool(
+        port,
+        &token,
+        "take_back_question",
+        json!({ "question": all[1].0 }),
+    );
+    assert_eq!(again["isError"], true, "{again}");
+    assert_eq!(ids(&service)[1].2, "taken_back");
+    assert_eq!(needs(&service), false);
+
+    let asked = call_tool(port, &token, "ask_person", json!({ "what": "Which day?" }));
+    assert_eq!(asked["isError"], false, "{asked}");
+    let third = ids(&service)[2].0;
+    let fourth = call_tool(port, &token, "ask_person", json!({ "what": "Which time?" }));
+    let said = fourth["content"][0]["text"].as_str().unwrap_or_default();
+    assert!(
+        said.contains(&format!("{third} \"Which day?\"")),
+        "{fourth}"
+    );
+    std::fs::write(data.0.join("go"), "").unwrap();
+    service.wait_for(&chat, 30, "the turn to end", |h| {
+        h["turns"][0]["status"] == "done"
+    });
+    let missing = service.call("POST", "/api/questions/999/dismiss");
+    assert_eq!(missing.status, 404, "{}", missing.body);
+    let closed = service.call("POST", &format!("/api/questions/{first}/dismiss"));
+    assert_eq!(closed.status, 409, "{}", closed.body);
+    let dismissed = service.call("POST", &format!("/api/questions/{third}/dismiss"));
+    assert_eq!(dismissed.status, 200, "{}", dismissed.body);
+    let turn = dismissed.json()["turn"].clone();
+    let twice = service.call("POST", &format!("/api/questions/{third}/dismiss"));
+    assert_eq!(twice.status, 409, "{}", twice.body);
+    let answer = service.send(
+        "POST",
+        &format!("/api/questions/{third}/answer"),
+        json!({ "words": "Monday." }),
+    );
+    assert_eq!(answer.status, 409, "{}", answer.body);
+    let history = service.wait_for(&chat, 10, "the dismiss's turn", |h| {
+        let turns = h["turns"].as_array().cloned().unwrap_or_default();
+        turns.iter().any(|t| t["id"] == turn)
+    });
+    assert_eq!(history["turns"].as_array().unwrap().len(), 2, "{history}");
+    assert_eq!(
+        history["questions"][2]["closed_why"], "dismissed",
+        "{history}"
+    );
+}

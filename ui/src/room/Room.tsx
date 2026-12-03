@@ -10,7 +10,15 @@ import {
   useState,
 } from 'react';
 import { Button } from '@/components/ui/button';
-import { api, type Background, type Member, type Message, type Reaction, type Turn } from '../api';
+import {
+  api,
+  type Background,
+  type Member,
+  type Message,
+  type Question,
+  type Reaction,
+  type Turn,
+} from '../api';
 import { type Approval, AskApproval } from '../components/Approval';
 import { DesignsMark } from '../components/DesignsMark';
 import { AppLogo, appName } from '../components/EngineLogo';
@@ -93,6 +101,8 @@ export interface Acts {
   background?: () => void;
   /** Answers a question from its card; unset in an archived chat. */
   answer?: OnAnswer;
+  /** Dismisses a question from its card; unset in an archived chat. */
+  dismiss?: (question: Question) => Promise<unknown>;
   /** Sends the person's message that started a failed turn again, to the same agent. Unset in an archived chat. */
   retry?: (message: Message, agent: string) => void;
 }
@@ -208,7 +218,15 @@ const Items = memo(function Items({
         if (item.kind === 'said') return <You key={item.id} said={item} ctx={ctx} />;
         if (item.kind === 'card') return <Main key={item.id} card={item} ctx={ctx} />;
         if (item.kind === 'line') return <Quiet key={item.id} line={item} people={people} />;
-        return <QuestionCard key={item.id} question={item.question} people={people} onAnswer={acts.answer} />;
+        return (
+          <QuestionCard
+            key={item.id}
+            question={item.question}
+            people={people}
+            onAnswer={acts.answer}
+            onDismiss={acts.dismiss}
+          />
+        );
       })}
       <AtWork turns={working} people={people} />
     </>

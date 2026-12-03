@@ -474,3 +474,47 @@ fn accounts_made_again_keep_every_row_and_take_antigravity() {
     let studio = crate::accounts::add(&conn, "antigravity", "Studio", Some("gemini"));
     assert_eq!(studio.unwrap().unwrap().engine, "antigravity");
 }
+
+/// 0095 adds why a question was closed: questions from 0094, open, answered or closed by an archive, keep their
+/// state and read with no why.
+#[test]
+fn questions_from_before_keep_their_state_and_have_no_why() {
+    let path = temp_db("closed-why");
+    let conn = Connection::open(&path).unwrap();
+    for sql in &MIGRATIONS[..94] {
+        conn.execute_batch(sql).unwrap();
+    }
+    conn.execute_batch(
+        "PRAGMA user_version = 94;
+         INSERT INTO chats (id, title, created_ts) VALUES ('c', 'Greenhouse', 1);
+         INSERT INTO questions (id, chat_id, agent, question, words, asked_ts, answered_ts, closed_ts) VALUES
+             (1, 'c', 'ann', 'Open?', NULL, 1, NULL, NULL),
+             (2, 'c', 'ann', 'Answered?', 'Yes.', 1, 2, NULL),
+             (3, 'c', 'ann', 'Archived?', NULL, 1, NULL, 3);",
+    )
+    .unwrap();
+    drop(conn);
+    let conn = open(&path).unwrap();
+    let questions = crate::questions::of_chat(&conn, "c").unwrap();
+    let kept: Vec<_> = (questions.as_array().unwrap().iter())
+        .map(|q| {
+            let (answered, closed) = (q["answered"].is_string(), q["closed"].is_string());
+            (
+                q["id"].as_i64().unwrap(),
+                q["words"].clone(),
+                answered,
+                closed,
+                q["closed_why"].clone(),
+            )
+        })
+        .collect();
+    let none = serde_json::Value::Null;
+    assert_eq!(
+        kept,
+        [
+            (1, none.clone(), false, false, none.clone()),
+            (2, serde_json::json!("Yes."), true, false, none.clone()),
+            (3, none.clone(), false, true, none),
+        ]
+    );
+}
