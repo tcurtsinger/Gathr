@@ -32,9 +32,17 @@ impl Try {
             text: text.into(),
             within: within.map(String::from),
             line,
+            whole: false,
         };
         let store = self.base.join("code.db");
-        super::edit(&store, &self.dir, files, &self.base.join("data"), &edit)
+        super::edit(
+            &store,
+            &self.dir,
+            files,
+            &self.base.join("data"),
+            &edit,
+            |_| false,
+        )
     }
 
     fn read(&self, path: &str) -> String {

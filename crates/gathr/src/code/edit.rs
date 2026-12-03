@@ -1,7 +1,7 @@
 //! `code_edit`: one symbol of the caller's checkout replaced, or text added before or after it, or
 //! the symbol deleted, by its whole range in the store, without the agent reading the file.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 
@@ -16,6 +16,7 @@ pub enum How {
     Delete,
 }
 
+#[derive(Clone)]
 pub struct Edit {
     /// A name or path, matched as `code_find` matches it.
     pub symbol: String,
@@ -24,26 +25,39 @@ pub struct Edit {
     /// A file or folder, and a line inside the one meant: to pick one of several.
     pub within: Option<String>,
     pub line: Option<i64>,
+    /// The answer names the file by its full path: one outside the agent's Gathr worktree.
+    pub whole: bool,
 }
 
-/// What an edit answers, and the file it changed, if it wrote one.
+/// What an edit answers, and the file it changed, if it wrote one; or the file it would write,
+/// written only once the person allows it (`asks`).
 #[derive(Debug)]
 pub struct Edited {
     pub said: String,
     pub changed: Option<Changed>,
+    pub asks: Option<PathBuf>,
 }
 
 fn said(said: String) -> Edited {
     Edited {
         said,
         changed: None,
+        asks: None,
     }
 }
 
 /// Lines of context around a change in its diff, as `git diff` gives.
 const CONTEXT: usize = 3;
 
-pub fn edit(c: &Connection, dir: &Path, data: &Path, e: &Edit) -> Result<Edited, String> {
+/// The edit `e` in the checkout at `dir`, never in `data`; not written when `asks` says the
+/// person is asked first about writing the file.
+pub fn edit(
+    c: &Connection,
+    dir: &Path,
+    data: &Path,
+    e: &Edit,
+    asks: impl Fn(&Path) -> bool,
+) -> Result<Edited, String> {
     let within = (e.within.as_deref())
         .map(|w| answer::relative(dir, w))
         .transpose()?;
@@ -85,6 +99,12 @@ pub fn edit(c: &Connection, dir: &Path, data: &Path, e: &Edit) -> Result<Edited,
             f.path
         ));
     }
+    if asks(&path) {
+        return Ok(Edited {
+            asks: Some(path),
+            ..said(String::new())
+        });
+    }
     let spec = lang::for_path(&f.path).ok_or("its language isn't read")?;
     let again = || format!("{} changed just now, try again.", f.path);
     let old = std::fs::read(&path).map_err(|e| format!("{} wasn't read: {e}", f.path))?;
@@ -122,7 +142,11 @@ pub fn edit(c: &Connection, dir: &Path, data: &Path, e: &Edit) -> Result<Edited,
         return Err(again());
     }
     crate::memory::write(&path, &new).map_err(|e| format!("{} wasn't written: {e}", f.path))?;
-    let (name, file, (a, b)) = (&f.name_path, &f.path, f.lines);
+    let file = match e.whole {
+        true => path.display().to_string(),
+        false => f.path.clone(),
+    };
+    let (name, (a, b)) = (&f.name_path, f.lines);
     let said = match e.how {
         How::Replace => format!(
             "Replaced {name} in {file}: lines {a}-{b} are now {a}-{}.",
@@ -141,6 +165,7 @@ pub fn edit(c: &Connection, dir: &Path, data: &Path, e: &Edit) -> Result<Edited,
     Ok(Edited {
         said,
         changed: Some(changed(&path, &old, &new)),
+        asks: None,
     })
 }
 
