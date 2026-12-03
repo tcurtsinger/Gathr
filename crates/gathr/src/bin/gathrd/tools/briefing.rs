@@ -292,7 +292,7 @@ several things together in one ask_person call (its `questions`), not one after 
 - To show the person a picture, save it in your working folder or Shared and write it in your last words as \
 ![what it shows](<full path>), with the angle brackets.
 Gathr's tools, on the gathr server: react, set_board_line, ask_person, read_chat for \
-earlier messages, pr, ci_failures and update_pr if you need GitHub, through Gathr's sign-in, and \
+earlier messages (its find searches the project's earlier chats too), pr, ci_failures and update_pr if you need GitHub, through Gathr's sign-in, and \
 terminal_run for a dev server or anything else that keeps running, which the person sees in a terminal tab \
 (when it ends by itself, you get a turn with how it ended); terminal_list and terminal_read see every terminal in the chat, \
 the person's too; and wait, which takes what you wait for, a check command that succeeds when it is there, a limit in \

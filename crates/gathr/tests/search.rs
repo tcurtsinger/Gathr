@@ -157,6 +157,43 @@ fn case_and_accents_fold() {
 }
 
 #[test]
+fn read_chats_find_reaches_its_projects_chats_only() {
+    let dir = TempDir::new();
+    let conn = store(&dir);
+    let road = say(&conn, "road", "user", "The sandbar hangs");
+    let other = say(&conn, "other", "user", "A sandbar again");
+    let said = |chat| -> Vec<String> {
+        let found = gathr::search::said(&conn, chat, "sandbar", 10).unwrap();
+        found.into_iter().map(|s| s.id).collect()
+    };
+    assert_eq!(
+        said("road"),
+        std::slice::from_ref(&road),
+        "a chat with no project reads only itself"
+    );
+    conn.execute_batch(
+        "INSERT INTO projects (id, name, name_key, folder, created_ts) VALUES ('a', 'A', 'a', 'x', 1), ('b', 'B', 'b', 'y', 1);
+         UPDATE chats SET project_id = 'a' WHERE id = 'road'; UPDATE chats SET project_id = 'b' WHERE id = 'other';",
+    )
+    .unwrap();
+    assert_eq!(
+        said("road"),
+        std::slice::from_ref(&road),
+        "another project's chat is never found"
+    );
+    conn.execute(
+        "UPDATE chats SET project_id = 'a', archived_ts = 5 WHERE id = 'other'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        said("road"),
+        [other, road],
+        "the project's archived chat is found, newest first"
+    );
+}
+
+#[test]
 fn tool_rows_are_never_hits() {
     let dir = TempDir::new();
     let conn = store(&dir);
