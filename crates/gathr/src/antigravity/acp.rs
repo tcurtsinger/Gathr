@@ -89,9 +89,10 @@ pub fn authenticate(id: u64, key: &str) -> Value {
 }
 
 /// What agy says when Google refused its key: it comes as the agent's own words, the turn then ending as usual
-/// (agy 1.5.23, a made-up key).
+/// (agy 1.5.23, a made-up key). Both agy's own opening and Google's reason are asked for, so an agent that only
+/// talks about such an error is never taken for one.
 pub fn refused(text: &str) -> bool {
-    text.contains("API_KEY_INVALID") || text.contains("API key not valid")
+    text.contains("agent executor error") && text.contains("API_KEY_INVALID")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
