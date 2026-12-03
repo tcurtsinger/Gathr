@@ -596,7 +596,10 @@ impl Task {
             (self.chats.copy(), gathr::claude::command::PATH_VAR)
         };
         // No copy yet holds the saved turn until one downloads. A dev/test override that is wrong still fails.
-        if self.engine.is_none()
+        // Antigravity's turn isn't held: `turns.held` takes only claude and codex, so it fails as missing.
+        let agy = assigned.as_ref().is_some_and(|a| a.engine == "antigravity");
+        if !agy
+            && self.engine.is_none()
             && copy.is_none()
             && std::env::var_os(override_var).is_none_or(|p| p.is_empty())
         {
@@ -873,10 +876,10 @@ impl Task {
     }
 
     fn engine_label(&self) -> &str {
-        if self.engine_name() == "codex" {
-            "Codex"
-        } else {
-            "Claude Code"
+        match self.engine_name() {
+            "codex" => "Codex",
+            "antigravity" => "Antigravity",
+            _ => "Claude Code",
         }
     }
 

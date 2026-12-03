@@ -191,8 +191,8 @@ impl Task {
                         Some(_) => {}
                     }
                 }
-                // Codex names its model as the thread opens, never on a call; Claude Code's calls do.
-                if self.engine_name() == "codex" {
+                // Codex and Antigravity name their model as the session opens, never on a call; Claude Code's calls do.
+                if self.engine_name() != "claude" {
                     self.ran_on(model).await;
                 }
                 self.check_tools(&tools);
@@ -461,6 +461,8 @@ impl Task {
             };
             expected = format!("{sandbox} {policy}");
             expected.as_str()
+        } else if assigned.engine == "antigravity" {
+            gathr::antigravity::acp::mode(assigned.approvals)
         } else {
             command::mode(assigned.approvals)
         };

@@ -27,6 +27,7 @@ use crate::turns::CLOSE_GRACE;
 
 /// How long Claude Code has to print its sign-in page (it took 0.2 s in task 893).
 mod codex;
+pub mod gemini;
 pub use codex::log_out as codex_log_out;
 
 const PAGE_WAIT: Duration = Duration::from_secs(30);
@@ -154,6 +155,16 @@ async fn start(
     body: Option<Json<Value>>,
 ) -> Answer {
     let account = find(&s, &t, &account, "Sign-in failed").await?;
+    if account.gemini() {
+        let key = body
+            .as_ref()
+            .and_then(|b| b.0["key"].as_str())
+            .map(str::trim);
+        let Some(key) = key.filter(|k| !k.is_empty()).map(String::from) else {
+            return Err(failed(StatusCode::BAD_REQUEST, "Give the API key", &t.0));
+        };
+        return gemini::key(s, t, account, key).await;
+    }
     if account.bedrock() {
         let given = |field: &str| {
             let value = body
@@ -418,6 +429,9 @@ async fn code(
             &t.0,
         ));
     }
+    if account.gemini() {
+        return Err(failed(StatusCode::CONFLICT, "Give the API key", &t.0));
+    }
     let code = body.code.trim().to_string();
     let running = s
         .sign_ins
@@ -480,7 +494,11 @@ pub async fn pass_gate(s: &State, folder: &std::path::Path) -> Result<login::Hol
     }
 }
 
-async fn log_out(s: &State, folder: &std::path::Path) -> Result<(), String> {
+pub async fn log_out(s: &State, folder: &std::path::Path) -> Result<(), String> {
+    if crate::chats::antigravity(folder) {
+        let id = folder.parent().and_then(std::path::Path::file_name);
+        return gemini::log_out(s, &id.unwrap_or_default().to_string_lossy()).await;
+    }
     if folder.file_name().is_some_and(|n| n == "codex") {
         let _gate = pass_gate(s, folder).await?;
         return codex::log_out(s, folder).await;

@@ -34,6 +34,11 @@ pub fn routes() -> Router<Arc<State>> {
         .route("/api/engines/claude/update", post(update_engine))
         .route("/api/engines/codex", get(codex_engine))
         .route("/api/engines/codex/update", post(update_codex_engine))
+        .route("/api/engines/antigravity", get(antigravity_engine))
+        .route(
+            "/api/engines/antigravity/update",
+            post(update_antigravity_engine),
+        )
         .route("/api/live", get(live))
 }
 
@@ -434,6 +439,25 @@ async fn update_codex_engine(
         ));
     }
     Ok(Json(json!({"checking":true})))
+}
+
+async fn antigravity_engine(Extract(s): Extract<Arc<State>>) -> Json<Value> {
+    let copy = gathr::antigravity::copies::storage(&s.data).program();
+    let found = gathr::antigravity::command::find(copy);
+    let found_at = found.as_ref().ok().map(|p| p.display().to_string());
+    let copy = s.antigravity_updates.view();
+    Json(json!({"found":found_at, "why_not_found":found.err(), "copy":copy}))
+}
+
+async fn update_antigravity_engine(
+    Extract(s): Extract<Arc<State>>,
+    Extension(t): Extension<Trace>,
+) -> Answer {
+    if !s.antigravity_updates.check_now() {
+        let why = "this dev build has no release feed: set GATHR_ANTIGRAVITY_RELEASES";
+        return Err(fail(StatusCode::CONFLICT, "Update failed", why, &t.0));
+    }
+    Ok(Json(json!({ "checking": true })))
 }
 
 async fn update_engine(Extract(s): Extract<Arc<State>>, Extension(t): Extension<Trace>) -> Answer {

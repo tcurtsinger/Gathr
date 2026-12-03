@@ -1,5 +1,6 @@
 import { ClaudeLogo, OpenAILogo } from '@/components/assistant-ui/elements/logos';
 import { ConnectMark } from './ConnectMark';
+import antigravity from './logos/antigravity.svg';
 import bedrock from './logos/bedrock.svg';
 
 /**
@@ -10,6 +11,8 @@ const LOGOS: Record<string, typeof ClaudeLogo> = { claude: ClaudeLogo, codex: Op
 
 /** An engine's logo, by its id as the service names it; nothing for an engine it doesn't know. */
 export function EngineLogo({ engine, className }: { engine: string; className?: string }) {
+  // Antigravity's mark, in its colours, from its file unchanged (designs/notices/antigravity-logo.txt).
+  if (engine === 'antigravity') return <img src={antigravity} alt="" className={className} />;
   const Logo = LOGOS[engine];
   return Logo ? <Logo className={className} /> : null;
 }
@@ -18,6 +21,9 @@ export function EngineLogo({ engine, className }: { engine: string; className?: 
 export function BedrockLogo({ className }: { className?: string }) {
   return <img src={bedrock} alt="" className={className} />;
 }
+
+/** Google's Gemini mark, for a Gemini account. */
+export { GeminiLogo } from '@/components/assistant-ui/elements/logos';
 
 /** An app outside Gathr, from the name it gave: its brand, and the engine whose logo it shows. */
 function brandOf(app: string): { name: string; engine?: string } {

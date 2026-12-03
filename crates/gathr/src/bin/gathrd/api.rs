@@ -28,6 +28,7 @@ pub struct State {
     pub chats: Arc<crate::chats::Chats>,
     pub updates: Arc<crate::updates::Updates>,
     pub codex_updates: Arc<crate::updates::Updates>,
+    pub antigravity_updates: Arc<crate::updates::Updates>,
     pub app: Arc<crate::app_update::AppUpdates>,
     pub sign_ins: Arc<crate::sign_in::SignIns>,
     pub terminals: gathr::terminal::Terminals,
