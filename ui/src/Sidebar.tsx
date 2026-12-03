@@ -52,7 +52,7 @@ export function Sidebar(props: Props) {
         <span>{c.title}</span>
         {c.mark && (
           <i className="chat-mark" role="img" aria-label={WORD[FROM_SERVICE[c.mark]]}>
-            <StateMark state={FROM_SERVICE[c.mark]} size={9} spin={c.mark === 'working'} />
+            <StateMark state={FROM_SERVICE[c.mark]} size={8} spin={c.mark === 'working'} />
           </i>
         )}
       </button>
@@ -95,7 +95,7 @@ export function Sidebar(props: Props) {
               <i className="chat-mark" role="img" aria-label={WORD[FROM_SERVICE[assistant.mark]]}>
                 <StateMark
                   state={FROM_SERVICE[assistant.mark]}
-                  size={9}
+                  size={8}
                   spin={assistant.mark === 'working'}
                 />
               </i>
