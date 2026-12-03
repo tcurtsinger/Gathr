@@ -3,7 +3,16 @@ import { createContext, useContext, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { engineDefault, modes } from '../agents/AgentPage';
 import { chosen } from '../agents/models';
-import { type Account, type Agent, type Approvals, api, type Failure, type Model } from '../api';
+import {
+  type Account,
+  type Agent,
+  type Approvals,
+  api,
+  type Failure,
+  type Model,
+  type Named,
+  type Project,
+} from '../api';
 import { useCard } from '../components/Corner';
 import { Face } from '../components/Face';
 import { AgentsMark } from '../Rail';
@@ -64,11 +73,13 @@ export const approvalsName = (approvals?: Approvals) =>
   modes.find(([m]) => m === (approvals ?? 'auto'))?.[1] ?? '';
 
 /**
- * What a proposal's card needs of the window: the person's agents, Change's form, a chat, the Agents screen or a
- * project's settings to open.
+ * What a proposal's card needs of the window: the person's agents, the removed ones and the projects (none until read),
+ * Change's form, a chat, the Agents screen or a project's settings to open.
  */
 export const ProposalActs = createContext<{
   agents: Agent[];
+  removed: Named[] | null;
+  projects: Project[] | null;
   change: (proposing: Proposing) => void;
   open: (chat: string) => void;
   toAgents: (at: AgentsAt) => void;

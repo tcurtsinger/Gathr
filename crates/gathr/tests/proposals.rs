@@ -1,5 +1,6 @@
 //! A project the person's assistant proposes (`propose_project`) is made from its card once: a second Make is refused,
-//! and no second project, chat or turn is made, so the person's tokens are never spent twice.
+//! and no second project, chat or turn is made, so the person's tokens are never spent twice. A proposed delete
+//! deletes nothing until the person presses Delete.
 
 mod common;
 
@@ -83,5 +84,89 @@ fn a_proposal_is_made_once() {
     assert_eq!(brief["role"], "user", "{history}");
     assert_eq!(brief["from"], mira.as_str(), "{history}");
     assert_eq!(history["turns"][0]["agent"], ann.as_str(), "{history}");
+    std::fs::write(&go, "").unwrap();
+}
+
+/// Proposing a delete deletes nothing: the agent and the project stay, with their chats, until the person presses
+/// Delete on the card. A name the person has no agent or project by is refused.
+#[test]
+fn a_proposed_delete_deletes_nothing() {
+    let data = TempDir::new();
+    let repos = TempDir::new();
+    let (folder, _) = project(&repos.0);
+    let go = data.0.join("go");
+    let service = TestService::with_engine(
+        &data.0,
+        &[
+            ("GATHR_REPLAY", &held_recording(&data.0, "signed_in")),
+            ("GATHR_REPLAY_HOLD", &go),
+            ("GATHR_REPLAY_ENV", &data.0.join("env.jsonl")),
+        ],
+    );
+    let account = service.add_account("Team");
+    sign_in_account(&data.0, &account);
+    let agent = |name: &str| {
+        let body = json!({ "name": name, "account": account });
+        let made = service.send("POST", "/api/agents", body);
+        assert_eq!(made.status, 200, "{}", made.body);
+        made.json()["id"].as_str().unwrap().to_string()
+    };
+    let (_mira, ann) = (agent("Mira"), agent("Ann"));
+    let team = json!([{ "agent": ann, "role": "supervisor" }]);
+    let made = service.send(
+        "POST",
+        "/api/projects",
+        json!({ "name": "Larder", "folder": folder, "members": team }),
+    );
+    assert_eq!(made.status, 200, "{}", made.body);
+    let larder = made.json()["id"].as_str().unwrap().to_string();
+    let in_larder = service.send("POST", "/api/chats", json!({ "project": larder }));
+    assert_eq!(in_larder.status, 200, "{}", in_larder.body);
+    let chat = service.send("POST", "/api/chats", json!({ "assistant": true }));
+    let chat = chat.json()["id"].as_str().unwrap().to_string();
+    let message = json!({ "text": "Delete Ann and the larder" });
+    let sent = service.send("POST", &format!("/api/chats/{chat}/messages"), message);
+    assert_eq!(sent.status, 200, "{}", sent.body);
+    let token = first_token(&data.0);
+
+    for (tool, ask) in [
+        ("propose_agent_delete", json!({ "agent": "ann" })),
+        ("propose_project_delete", json!({ "project": "Larder" })),
+    ] {
+        let said = call_tool(service.info.port, &token, tool, ask);
+        assert!(text(&said).contains("card is shown"), "{said}");
+    }
+    let history = service.call("GET", &format!("/api/chats/{chat}")).json();
+    let kinds: Vec<&str> = (history["messages"].as_array().unwrap().iter())
+        .filter(|m| m["kind"] == "block")
+        .filter_map(|m| m["body"]["kind"].as_str())
+        .collect();
+    assert_eq!(kinds, ["agent_delete", "project_delete"], "{history}");
+
+    let count = |sql: &str| rows(&data.0, sql)[0]["n"].as_i64().unwrap();
+    let ann_there =
+        format!("SELECT count(*) AS n FROM agents WHERE id = '{ann}' AND removed_ts IS NULL");
+    assert_eq!(count(&ann_there), 1);
+    let larder_there = format!("SELECT count(*) AS n FROM projects WHERE id = '{larder}'");
+    assert_eq!(count(&larder_there), 1);
+    let larder_chats = format!("SELECT count(*) AS n FROM chats WHERE project_id = '{larder}'");
+    assert_eq!(count(&larder_chats), 1);
+
+    for (tool, ask, names) in [
+        (
+            "propose_agent_delete",
+            json!({ "agent": "Zed" }),
+            "their agents are Mira, Ann",
+        ),
+        (
+            "propose_project_delete",
+            json!({ "project": "Pantry" }),
+            "their projects are Larder",
+        ),
+    ] {
+        let refused = call_tool(service.info.port, &token, tool, ask);
+        assert_eq!(refused["isError"], true, "{refused}");
+        assert!(text(&refused).contains(names), "{refused}");
+    }
     std::fs::write(&go, "").unwrap();
 }

@@ -16,6 +16,7 @@ import { Flow } from './Flow';
 import { PageFrame } from './PageFrame';
 import { AgentProposal, Proposal } from './Proposal';
 import { AgentChangeCard, ProjectChangeCard } from './ProposedChange';
+import { AgentDeleteCard, ProjectDeleteCard } from './ProposedDelete';
 import './shown.css';
 
 type Table = NonNullable<Block['table']>;
@@ -208,6 +209,10 @@ function draw(chat: string, block: Block, onPage?: (page: string) => void) {
     return <AgentChangeCard message={block.message} change={block.agent_change} />;
   if (block.kind === 'project_change' && block.message && Array.isArray(block.project_change?.to?.team))
     return <ProjectChangeCard message={block.message} change={block.project_change} />;
+  if (block.kind === 'agent_delete' && typeof block.agent_delete?.agent === 'string')
+    return <AgentDeleteCard proposal={block.agent_delete} />;
+  if (block.kind === 'project_delete' && typeof block.project_delete?.project === 'string')
+    return <ProjectDeleteCard proposal={block.project_delete} />;
   return null;
 }
 

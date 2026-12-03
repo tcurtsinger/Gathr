@@ -74,6 +74,8 @@ export function App() {
   // Every agent's face by id, removed ones too, so a place that knows only an agent's id draws its face.
   const faces = useMemo(() => new Map([...agents, ...removed].map((a) => [a.id, a])), [agents, removed]);
   const [projects, setProjects] = useState<Project[]>([]);
+  // Each list read once: a proposed delete's card never takes one not read yet for its agent or project gone.
+  const [read, setRead] = useState({ agents: false, projects: false });
   const [newProject, setNewProject] = useState(false);
   // Change, on a project the assistant proposed: New project's form, filled in with it.
   const [proposing, setProposing] = useState<Proposing | null>(null);
@@ -177,6 +179,7 @@ export function App() {
       api.agents().then((a) => {
         setAgents(a.agents);
         setRemoved(a.removed);
+        setRead((r) => ({ ...r, agents: true }));
       }, quiet);
     load();
     return listen((event) => {
@@ -210,7 +213,11 @@ export function App() {
   }, [loadYou]);
 
   useEffect(() => {
-    const load = () => api.projects().then(setProjects, quiet);
+    const load = () =>
+      api.projects().then((p) => {
+        setProjects(p);
+        setRead((r) => ({ ...r, projects: true }));
+      }, quiet);
     load();
     return listen((event) => {
       if (event.type === 'project' || event.type === 'lagged') load();
@@ -536,6 +543,8 @@ export function App() {
               <ProposalActs.Provider
                 value={{
                   agents,
+                  removed: read.agents ? removed : null,
+                  projects: read.projects ? projects : null,
                   change: setProposing,
                   open: openChat,
                   toAgents,

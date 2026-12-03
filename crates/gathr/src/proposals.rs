@@ -4,7 +4,9 @@
 //! person's, which starts the lead's turn as their message would. An agent (`propose_agent`), its body `{kind: "agent",
 //! agent: {name, description, account, model, effort, approvals, shape, eyes, colour, added?}}`: the person adds it. The block then records
 //! what was made or added. A change to an agent or a project the person has (`propose_agent_change`,
-//! `propose_project_change`) is kept the same way, with what it was and what it becomes, and saved from its card.
+//! `propose_project_change`) is kept the same way, with what it was and what it becomes, and saved from its card. A
+//! delete of one (`propose_agent_delete`, `propose_project_delete`) keeps only what it names: its card calls the
+//! agent's or project's own delete, and shows it deleted once it is gone.
 
 use std::collections::HashSet;
 
@@ -449,6 +451,65 @@ pub fn find_project_change(
     message: &str,
 ) -> Result<Option<ProjectChange>, Error> {
     proposed(conn, message, "project_change")
+}
+
+/// A delete of one of the person's agents the assistant proposed (`propose_agent_delete`), its body
+/// `{kind: "agent_delete", agent_delete: {agent, name, shape, eyes, colour}}`: the person deletes it from its card with
+/// the agent's own delete. Its name and face are kept so the card still names and draws it once it is gone.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentDelete {
+    /// The agent's id.
+    pub agent: String,
+    pub name: String,
+    #[serde(default)]
+    pub shape: Option<String>,
+    #[serde(default)]
+    pub eyes: Option<String>,
+    #[serde(default)]
+    pub colour: Option<String>,
+}
+
+impl AgentDelete {
+    pub fn of(agent: &Agent) -> AgentDelete {
+        AgentDelete {
+            agent: agent.id.clone(),
+            name: agent.name.clone(),
+            shape: agent.shape.clone(),
+            eyes: agent.eyes.clone(),
+            colour: agent.colour.clone(),
+        }
+    }
+
+    /// The block's body as kept.
+    pub fn body(&self) -> String {
+        json!({ "kind": "agent_delete", "agent_delete": self }).to_string()
+    }
+}
+
+/// A delete of one of the person's projects the assistant proposed (`propose_project_delete`), its body
+/// `{kind: "project_delete", project_delete: {project, name, folder}}`: the person deletes it from its card with the
+/// project's own delete.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectDelete {
+    /// The project's id.
+    pub project: String,
+    pub name: String,
+    pub folder: String,
+}
+
+impl ProjectDelete {
+    pub fn of(project: &crate::projects::Project) -> ProjectDelete {
+        ProjectDelete {
+            project: project.id.clone(),
+            name: project.name.clone(),
+            folder: project.folder.clone(),
+        }
+    }
+
+    /// The block's body as kept.
+    pub fn body(&self) -> String {
+        json!({ "kind": "project_delete", "project_delete": self }).to_string()
+    }
 }
 
 /// Keeps `body` as the proposal's block once its change is saved: the block as it is now, and the chat it is in.
