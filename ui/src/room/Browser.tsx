@@ -21,6 +21,7 @@ import {
 import { api, type Failure } from '../api';
 import { useCard } from '../components/Corner';
 import { Face, KnownFaces } from '../components/Face';
+import { OpenFile, typedFile } from '../components/files';
 import { IconButton } from '../components/IconButton';
 import { clock } from '../components/marks';
 import { StateMark } from '../components/StateMark';
@@ -62,6 +63,7 @@ export function BrowserView({ open }: { open: boolean }) {
   const address = useRef<HTMLInputElement>(null);
   // A new page, once shown, has the keys in the address, to type where it goes.
   const fresh = useRef(false);
+  const openFile = useContext(OpenFile);
   const url = page?.url === BLANK ? '' : page?.url;
   useEffect(() => {
     if (!fresh.current || !page || url) return;
@@ -102,9 +104,14 @@ export function BrowserView({ open }: { open: boolean }) {
           onSubmit={(e) => {
             e.preventDefault();
             if (!typed?.trim()) return;
-            say({ type: 'open', address: typed });
             setTyped(undefined);
-            screen.current?.focus();
+            // A file opens in its own tab, in Gathr's viewer, as a file link in a chat does.
+            const file = typedFile(typed.trim());
+            if (file && openFile) openFile(file);
+            else {
+              say({ type: 'open', address: typed });
+              screen.current?.focus();
+            }
           }}
         >
           {secure ? <Lock aria-hidden="true" /> : <Globe aria-hidden="true" />}

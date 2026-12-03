@@ -24,7 +24,9 @@ pub fn asked(tool: &str, input: &Value) -> Option<Step> {
     // A move back, forward or reload is in the page, whatever address is given too, as the tool reads it.
     let typed = input["address"].as_str().filter(|a| !a.trim().is_empty());
     Some(match typed {
-        Some(typed) if input["go"].is_null() => Step::At(site(&super::pages::address(typed))),
+        Some(typed) if input["go"].is_null() => {
+            Step::At(super::address::address(typed).and_then(|url| site(&url)))
+        }
         _ => Step::Page(input["page"].as_str().map(|p| p.trim().to_string())),
     })
 }
@@ -89,6 +91,10 @@ mod tests {
             at(json!({ "address": "export of orders" })),
             host("www.bing.com"),
             "a search"
+        );
+        assert_eq!(
+            at(json!({ "address": "file:///C:/made-up/a.html" })),
+            Some(Step::At(None))
         );
         let back = json!({ "address": "orders.example.com", "go": "back", "page": " p1 " });
         assert_eq!(at(back), Some(Step::Page(Some("p1".into()))));

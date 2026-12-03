@@ -5,6 +5,7 @@
 //! answers back (`pages`). Agents open, read, act in and look at its pages with Gathr's tools (`pages::agents`).
 
 mod act;
+mod address;
 mod cdp;
 mod look;
 mod pages;
