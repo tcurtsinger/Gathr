@@ -338,7 +338,7 @@ function AccountRow({ account, engineWaits, onRename, onKey, onFailure }: RowPro
   );
 
   return (
-    <li className="account-row" data-confirming={confirming || undefined}>
+    <li className="account-row" data-more data-confirming={confirming || undefined}>
       <Row
         name={<span id={name}>{account.name}</span>}
         line={kindName(account) ?? engineName(account.engine)}

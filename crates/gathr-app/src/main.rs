@@ -234,6 +234,8 @@ fn window(
         .visible(false)
         // A file dropped on the chat reaches the page: on Windows, Tauri's own handler takes the drop.
         .disable_drag_drop_handler()
+        // The right-click menu's Paste reads the clipboard: without this, WebView2 refuses the read.
+        .enable_clipboard_access()
         // With no handler, the webview drops a link's new window: nothing opens.
         .on_new_window(|url, _| {
             open_in_browser(&url);

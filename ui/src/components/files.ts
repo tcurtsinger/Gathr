@@ -12,6 +12,9 @@ export const OpenFile = createContext<((path: string, agent?: string) => void) |
  */
 export const OpenLink = createContext<((url: string) => boolean) | undefined>(undefined);
 
+/** What starts a file link's address in a message: the file's path follows, encoded. */
+export const FILE = '#file:';
+
 /** A full path on Windows (`C:\…`, `C:/…`) or a Mac (`/Users/…`), never a URL. */
 const LOCAL = /^(?:[A-Za-z]:[\\/]|\/(?!\/))/;
 

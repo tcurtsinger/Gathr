@@ -145,6 +145,7 @@ Theme, Text size and panel widths persist in the client, per computer. Vite buil
 [0012](archive/decisions/0012-ui-shell.md), [0016](archive/decisions/0016-macos.md), [0022](archive/decisions/0022-ui-tooling.md).
 
 The window has a rail (Home, Agents, Memory, Plugins, Designs, Scheduled, Settings), the chat list and the chat.
+A right-click anywhere opens Gathr's one menu, `ui/src/components/ContextMenu.tsx`, never the webview's.
 A chat's right panel is tabs: each view the top line's shortcuts open (Task board, Files, Terminal, Browser, Designs, and
 Changes, Computer and Background under More panels), then a tab for each browser page, each of the chat's terminals and each file
 or design opened. Terminals are shells the service runs on a

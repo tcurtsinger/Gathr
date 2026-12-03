@@ -13,6 +13,7 @@ import {
   type Settings,
 } from './api';
 import { Confirm } from './components/Confirm';
+import { ContextMenu } from './components/ContextMenu';
 import { Corner, useCard } from './components/Corner';
 import { KnownFaces } from './components/Face';
 import type { Picked } from './components/mention';
@@ -632,6 +633,7 @@ export function App() {
         onProjectGoes={goes}
       />
       <Corner onReference={openReference} />
+      <ContextMenu />
     </div>
   );
   return <KnownFaces.Provider value={faces}>{app}</KnownFaces.Provider>;

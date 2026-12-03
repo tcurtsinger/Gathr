@@ -248,7 +248,7 @@ export function RoomView(props: Props) {
     <OpenFile.Provider value={openFile}>
       <OpenLink.Provider value={openLink}>
         <TopLine>
-          <div className="room-title">
+          <div className="room-title" data-more>
             {mine && <Face agent={mine} size={20} />}
             <h1>{mine?.name ?? chat.title}</h1>
             {!fresh && (

@@ -10,6 +10,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { copy, ownMenu, paste } from '../components/ContextMenu';
 import { IconButton } from '../components/IconButton';
 import type { Woke } from './shape';
 import { follow, openTerminal, type TerminalInfo, tell, useTerminals } from './terminals';
@@ -135,6 +136,10 @@ export function TerminalView({ info, by, open, folders, onLink, typedIn }: ViewP
       },
     });
     const unfollow = follow(chat, id, (bytes) => (bytes ? x.write(bytes) : x.reset()));
+    // Right-click copies and pastes as the terminal's own copy and paste do: its selection, and its paste.
+    const unmenu = ownMenu(el, () => [
+      [...(x.hasSelection() ? [copy(x.getSelection())] : []), paste((t) => x.paste(t))],
+    ]);
     const sized = new ResizeObserver(() => {
       if (el.offsetWidth && el.offsetHeight) fitting.fit();
     });
@@ -145,6 +150,7 @@ export function TerminalView({ info, by, open, folders, onLink, typedIn }: ViewP
     themed.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
     return () => {
       unfollow();
+      unmenu();
       sized.disconnect();
       themed.disconnect();
       x.dispose();

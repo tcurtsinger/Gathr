@@ -2,7 +2,7 @@ import { code } from '@streamdown/code';
 import { type ComponentProps, type MouseEvent, useContext, useMemo } from 'react';
 import { createRoot } from 'react-dom/client';
 import { defaultRehypePlugins, defaultRemarkPlugins, Streamdown } from 'streamdown';
-import { linkedFile, OpenFile, OpenLink } from './files';
+import { FILE, linkedFile, OpenFile, OpenLink } from './files';
 import './markdown.css';
 
 interface Node {
@@ -51,7 +51,6 @@ function mentions(names: readonly string[]) {
   return walk;
 }
 
-const FILE = '#file:';
 /** A link to a file carries its path as an in-page address, which Harden lets through: it drops a file's own. */
 function fileLinks() {
   const walk = (node: Node & { url?: string }) => {

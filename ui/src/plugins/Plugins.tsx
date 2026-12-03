@@ -142,7 +142,7 @@ export function Plugins({ at }: { at?: PluginAt }) {
   };
 
   const skillRow = (s: Skill) => (
-    <li key={`s-${s.name}`} className="screen-row" data-disabled={!s.enabled || undefined}>
+    <li key={`s-${s.name}`} className="screen-row" data-more data-disabled={!s.enabled || undefined}>
       <button type="button" className="screen-open" onClick={() => openSkill(s.name)}>
         <span className="plugin-tile" aria-hidden="true">
           <BookOpen />
@@ -163,7 +163,7 @@ export function Plugins({ at }: { at?: PluginAt }) {
   const toolRow = (t: WebTool) => {
     const state = stateOf(t);
     return (
-      <li key={`t-${t.id}`} className="screen-row" data-disabled={!t.enabled || undefined}>
+      <li key={`t-${t.id}`} className="screen-row" data-more data-disabled={!t.enabled || undefined}>
         <button type="button" className="screen-open" onClick={() => openTool(t.id)}>
           <span className="plugin-tile" aria-hidden="true">
             <Plug />

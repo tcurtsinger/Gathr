@@ -42,7 +42,7 @@ export function Sidebar(props: Props) {
   const [archiveOpen, setArchiveOpen] = useState(false);
   const plain = chats.filter((c) => !c.project || !projects.some((p) => p.id === c.project));
   const row = (c: Chat) => (
-    <div key={c.id} className="chatrow" data-current={c.id === selected || undefined}>
+    <div key={c.id} className="chatrow" data-more data-current={c.id === selected || undefined}>
       <button
         type="button"
         className="chat-link"
@@ -109,7 +109,7 @@ export function Sidebar(props: Props) {
           const own = chats.filter((c) => c.project === p.id);
           return (
             <section key={p.id}>
-              <div className="project-row">
+              <div className="project-row" data-more>
                 <h2>
                   <button
                     type="button"
