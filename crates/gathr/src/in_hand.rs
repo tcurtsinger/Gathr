@@ -248,7 +248,8 @@ pub fn looked(
                 let real = crate::folders::real(&path);
                 Some(match top(&real) {
                     Some(top) => (Some(top.clone()), shown(&top, &real)),
-                    None => (None, shown(dir, &path)),
+                    // As the disk names it: one file reached two ways (`../x`) is one file.
+                    None => (None, shown(dir, &real)),
                 })
             });
             if let Some(file) = file.clone().filter(|f| once.insert(f.clone())) {
