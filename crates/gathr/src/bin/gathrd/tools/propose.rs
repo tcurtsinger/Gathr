@@ -1,7 +1,7 @@
-//! `propose_project` and `propose_agent`: the person's assistant, in its own chat, proposes a project with its team and
-//! the brief its lead starts from, or an agent. Nothing is made: the proposal is a block of its turn
-//! (`gathr::proposals`), drawn as a card the person makes the project or adds the agent from. What would stop that is
-//! refused here.
+//! `propose_project` and `propose_agent`: the person's assistant, in its own chat, proposes a project with its team,
+//! the person's agents or new ones, and the brief its lead starts from, or an agent. Nothing is made: the proposal is a
+//! block of its turn (`gathr::proposals`), drawn as a card the person makes the project or adds the agent from. What
+//! would stop that is refused here.
 
 use std::time::Instant;
 
@@ -24,7 +24,7 @@ pub struct ProposeProject {
     /// The project's folder, a full path to a folder that exists. One not in a git repository is made one when the
     /// person makes the project.
     folder: String,
-    /// 1 to 5 of the person's agents, by name.
+    /// 1 to 5 agents by name: the person's, or ones in new_agents.
     team: Vec<String>,
     /// The one of them who leads.
     lead: String,
@@ -32,6 +32,9 @@ pub struct ProposeProject {
     chat: String,
     /// What the lead starts from. At most 4,000 characters.
     brief: String,
+    /// Agents to add with the project, each as propose_agent takes one, and each in the team.
+    #[serde(default)]
+    new_agents: Vec<ProposeAgent>,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -61,7 +64,9 @@ impl Tools {
     #[tool(
         description = "In your own chat as the person's assistant: propose a project, its team and the brief its lead \
                        starts from. Its folder must exist; one that isn't a git repository is made one when the \
-                       person makes the project. The person makes it from the card shown; nothing is made before."
+                       person makes the project. A team member the person doesn't have yet goes in new_agents, and \
+                       is added with the project. The person makes it from the card shown; nothing is made or added \
+                       before."
     )]
     async fn propose_project(
         &self,
@@ -72,14 +77,19 @@ impl Tools {
         let started = Instant::now();
         let folder = folder(std::path::Path::new(ask.folder.trim())).await;
         let (chat, agent) = (caller.chat.clone(), caller.agent.clone());
-        let proposed = match (folder, caller.on()) {
-            (Err(why), _) => Err(why),
-            (_, None) => Err("you have no turn running in this chat".into()),
-            (Ok(folder), Some(on)) => self
+        let new = match (&folder, caller.on()) {
+            (Ok(_), Some(on)) => self.new_agents(&caller, &on, ask.new_agents).await,
+            _ => Ok(Vec::new()),
+        };
+        let proposed = match (folder, caller.on(), new) {
+            (Err(why), _, _) | (_, _, Err(why)) => Err(why),
+            (_, None, _) => Err("you have no turn running in this chat".into()),
+            (Ok(folder), Some(on), Ok(new)) => self
                 .chats
                 .writer
                 .call(move |c| {
-                    let proposal = proposal(c, (&chat, agent.as_deref()), ask, folder)?;
+                    let ask = (ask.name, ask.team, ask.lead, ask.chat, ask.brief);
+                    let proposal = proposal(c, (&chat, agent.as_deref()), ask, (folder, new))?;
                     gathr::store::add_message(
                         c,
                         &chat,
@@ -139,6 +149,43 @@ impl Tools {
         on: &super::OnTurn,
         ask: ProposeAgent,
     ) -> Result<Value, String> {
+        let proposal = self.checked_agent((chat, caller), on, ask).await?;
+        let (chat, turn) = (chat.to_string(), on.turn.clone());
+        self.chats
+            .writer
+            .call(move |c| {
+                gathr::store::add_message(c, &chat, &turn, "assistant", "block", &proposal.body())
+            })
+            .await
+            .unwrap_or_else(|| Err(Error::Other("the database didn't answer".into())))
+            .map_err(|e| e.to_string())
+    }
+
+    /// The new agents proposed with a project, each checked as `propose_agent` checks one, the first refused naming it.
+    async fn new_agents(
+        &self,
+        caller: &super::Caller,
+        on: &super::OnTurn,
+        asks: Vec<ProposeAgent>,
+    ) -> Result<Vec<NewAgent>, String> {
+        let mut new = Vec::new();
+        for ask in asks {
+            let name = ask.name.trim().to_string();
+            let by = (caller.chat.as_str(), caller.agent.clone());
+            let checked = self.checked_agent(by, on, ask).await;
+            new.push(checked.map_err(|why| format!("New agent {name}: {why}"))?);
+        }
+        Ok(new)
+    }
+
+    /// The agent as proposed, its model and effort checked against what its account's engine lists; or what would
+    /// stop it being added.
+    async fn checked_agent(
+        &self,
+        (chat, caller): (&str, Option<String>),
+        on: &super::OnTurn,
+        ask: ProposeAgent,
+    ) -> Result<NewAgent, String> {
         let writer = &self.chats.writer;
         let id = chat.to_string();
         let asked = (ask.model.clone(), ask.effort.clone());
@@ -161,14 +208,7 @@ impl Tools {
                 proposal.effort = Some(effort.to_string());
             }
         }
-        let (chat, turn) = (chat.to_string(), on.turn.clone());
-        writer
-            .call(move |c| {
-                gathr::store::add_message(c, &chat, &turn, "assistant", "block", &proposal.body())
-            })
-            .await
-            .unwrap_or_else(|| Err(Error::Other("the database didn't answer".into())))
-            .map_err(|e| e.to_string())
+        Ok(proposal)
     }
 }
 
@@ -380,25 +420,26 @@ pub(super) fn listed_model(
 fn proposal(
     c: &rusqlite::Connection,
     (chat, caller): (&str, Option<&str>),
-    ask: ProposeProject,
-    folder: String,
+    (name, team_names, lead, chat_name, brief): (String, Vec<String>, String, String, String),
+    (folder, new_agents): (String, Vec<NewAgent>),
 ) -> Result<Proposal, Error> {
     let refuse = |why: String| Err(Error::Refused(why));
     assistants_own(c, (chat, caller), "a project")?;
-    let name = project_name(c, &ask.name)?;
-    let chat_name = gathr::titles::checked(&ask.chat)
+    let name = project_name(c, &name)?;
+    let chat_name = gathr::titles::checked(&chat_name)
         .map_err(|e| Error::Refused(format!("chat: {e}.")))?
         .to_string();
-    let brief = ask.brief.trim();
+    let brief = brief.trim();
     let n = brief.chars().count();
     if n == 0 || n > BRIEF_MOST {
         return refuse(format!("The brief is {n} characters: give 1 to 4,000."));
     }
-    let team = team(c, &ask.team, &ask.lead)?;
+    let team = team(c, &team_names, &lead, &new_agents)?;
     Ok(Proposal {
         name,
         folder,
         team,
+        new_agents,
         chat: chat_name,
         brief: brief.to_string(),
         made: None,
@@ -416,38 +457,65 @@ pub(super) fn project_name(c: &rusqlite::Connection, name: &str) -> Result<Strin
     Ok(name.to_string())
 }
 
-/// A project's team from 1 to 5 of the person's agents by name, `lead` leading and listed first; or what is wrong.
+/// A project's team from 1 to 5 agents by name, the person's or ones in `new` (its seat named by the new agent's
+/// name), `lead` leading and listed first; or what is wrong.
 pub(super) fn team(
     c: &rusqlite::Connection,
     names: &[String],
     lead: &str,
+    new: &[NewAgent],
 ) -> Result<Vec<Seat>, Error> {
     let refuse = |why: String| Err(Error::Refused(why));
     if names.is_empty() || names.len() > gathr::team::MOST {
         return refuse(format!("The team is {} agents: give 1 to 5.", names.len()));
     }
+    let key = |name: &str| name.trim().trim_start_matches('@').to_lowercase();
+    for (i, agent) in new.iter().enumerate() {
+        if new[..i].iter().any(|a| key(&a.name) == key(&agent.name)) {
+            return refuse(format!(
+                "Two new agents are called {}: give each its own name.",
+                agent.name
+            ));
+        }
+    }
     let agents = gathr::agents::list(c)?;
+    // A seat: the agent's id or new agent's name, the name it's called by, and whether it is new.
     let by_name = |name: &str| {
-        let name = name.trim().trim_start_matches('@').to_lowercase();
-        agents.iter().find(|a| a.name.to_lowercase() == name)
+        let name = key(name);
+        let found = agents.iter().find(|a| a.name.to_lowercase() == name);
+        let found = found.map(|a| (a.id.as_str(), a.name.as_str(), false));
+        found.or_else(|| {
+            let fresh = new.iter().find(|a| key(&a.name) == name);
+            fresh.map(|a| (a.name.as_str(), a.name.as_str(), true))
+        })
     };
     let mut team: Vec<Seat> = Vec::new();
     for name in names {
-        let Some(agent) = by_name(name) else {
+        let Some((agent, called, fresh)) = by_name(name) else {
             let all: Vec<&str> = agents.iter().map(|a| a.name.as_str()).collect();
             return refuse(format!(
                 "The person has no agent called {name}: their agents are {}.",
                 all.join(", ")
             ));
         };
-        if team.iter().any(|s| s.agent == agent.id) {
-            return refuse(format!("{} is in the team twice.", agent.name));
+        if team.iter().any(|s| s.agent == agent) {
+            return refuse(format!("{called} is in the team twice."));
         }
-        let leads = by_name(lead).is_some_and(|l| l.id == agent.id);
+        let leads = by_name(lead).is_some_and(|(l, _, _)| l == agent);
         team.push(Seat {
-            agent: agent.id.clone(),
+            agent: agent.to_string(),
             lead: leads,
+            new: fresh,
         });
+    }
+    if let Some(left) = new
+        .iter()
+        .find(|a| !team.iter().any(|s| s.new && s.agent == a.name))
+    {
+        return refuse(format!(
+            "{} is a new agent but not in the team: put it in the team, or leave it out.",
+            left.name
+        ));
     }
     if !team.iter().any(|s| s.lead) {
         return refuse(format!("The lead, {lead}, isn't in the team."));

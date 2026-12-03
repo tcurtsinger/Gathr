@@ -229,6 +229,9 @@ pub(super) fn named_project<'a>(projects: &'a [Project], name: &str) -> Result<&
         .find(|p| p.name.to_lowercase() == wanted)
         .ok_or_else(|| {
             let all: Vec<&str> = projects.iter().map(|p| p.name.as_str()).collect();
+            if all.is_empty() {
+                return Error::Refused("The person has no projects.".into());
+            }
             Error::Refused(format!(
                 "The person has no project called {}: their projects are {}.",
                 name.trim(),
@@ -377,7 +380,7 @@ fn project_change(
             (None, None) if names.len() == 1 => names[0].clone(),
             (None, None) => return refuse("Say who leads, one of the team.".into()),
         };
-        to.team = team(c, &names, &lead)?;
+        to.team = team(c, &names, &lead, &[])?;
     }
     if to == was {
         return refuse(nothing());

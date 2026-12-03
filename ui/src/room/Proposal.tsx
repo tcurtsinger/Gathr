@@ -23,8 +23,10 @@ import './proposal.css';
 export interface ProposedProject {
   name: string;
   folder: string;
-  /** The lead first. */
-  team: { agent: string; lead?: boolean }[];
+  /** The lead first. A new agent's seat names it by its name until the project is made. */
+  team: { agent: string; lead?: boolean; new?: boolean }[];
+  /** Agents proposed with it, added when it is made. */
+  new_agents?: ProposedAgent[];
   /** The first chat's name. */
   chat: string;
   brief: string;
@@ -127,6 +129,8 @@ export function Proposal({ message, project }: Proposing) {
         <span>{project.folder}</span>
       </div>
       {project.team.map((seat) => {
+        const fresh = !made && seat.new && project.new_agents?.find((a) => a.name === seat.agent);
+        if (fresh) return <NewSeat key={seat.agent} agent={fresh} lead={seat.lead} />;
         const agent = acts?.agents.find((a) => a.id === seat.agent);
         return (
           <div key={seat.agent} className="proposal-row">
@@ -161,6 +165,26 @@ export function Proposal({ message, project }: Proposing) {
           </>
         )}
       </div>
+    </div>
+  );
+}
+
+/** A new agent on a proposed project's team: its face, name, New and what it is for, then what it would run on. */
+function NewSeat({ agent, lead }: { agent: ProposedAgent; lead?: boolean }) {
+  const { account, model } = useRunsOn(agent);
+  const runsOn = [account, model, effortName(agent.effort), approvalsName(agent.approvals)];
+  return (
+    <div className="proposal-row proposal-new">
+      <Face agent={{ id: agent.name, ...agent }} size={20} />
+      <span>
+        <span>
+          <b>{agent.name}</b>
+          {lead && <span className="room-tag">Lead</span>}
+          <span className="room-tag">New</span>
+          {agent.description && <span className="proposal-about">{agent.description}</span>}
+        </span>
+        <span className="proposal-runs">{runsOn.filter(Boolean).join(' · ')}</span>
+      </span>
     </div>
   );
 }

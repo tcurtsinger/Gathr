@@ -1,12 +1,13 @@
 //! What the person's assistant proposes in its own chat, each a block (0078's `block` messages) the person acts on from
-//! its card, once. A project (`propose_project`), its body `{kind: "project", project: {name, folder, team, chat, brief,
-//! made?}}`: the person makes the project, its first chat and the brief as that chat's first message, drawn as the
-//! person's, which starts the lead's turn as their message would. An agent (`propose_agent`), its body `{kind: "agent",
-//! agent: {name, description, account, model, effort, approvals, shape, eyes, colour, added?}}`: the person adds it. The block then records
-//! what was made or added. A change to an agent or a project the person has (`propose_agent_change`,
-//! `propose_project_change`) is kept the same way, with what it was and what it becomes, and saved from its card. A
-//! delete of one (`propose_agent_delete`, `propose_project_delete`) keeps only what it names: its card calls the
-//! agent's or project's own delete, and shows it deleted once it is gone.
+//! its card, once. A project (`propose_project`), its body `{kind: "project", project: {name, folder, team,
+//! new_agents?, chat, brief, made?}}`: the person adds its new agents and makes the project, its first chat and the
+//! brief as that chat's first message, drawn as the person's, which starts the lead's turn as their message would. An
+//! agent (`propose_agent`), its body `{kind: "agent", agent: {name, description, account, model, effort, approvals,
+//! shape, eyes, colour, added?}}`: the person adds it. The block then records what was made or added. A change to an
+//! agent or a project the person has (`propose_agent_change`, `propose_project_change`) is kept the same way, with what
+//! it was and what it becomes, and saved from its card. A delete of one (`propose_agent_delete`,
+//! `propose_project_delete`) keeps only what it names: its card calls the agent's or project's own delete, and shows it
+//! deleted once it is gone.
 
 use std::collections::HashSet;
 
@@ -32,6 +33,9 @@ pub struct Proposal {
     pub folder: String,
     /// The lead first.
     pub team: Vec<Seat>,
+    /// Agents proposed with it, each in a seat of `team`; added when the project is made, and then only those added.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub new_agents: Vec<NewAgent>,
     /// The first chat's name.
     pub chat: String,
     pub brief: String,
@@ -41,9 +45,12 @@ pub struct Proposal {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Seat {
+    /// An agent's id; with `new`, the name of one of the proposal's `new_agents`, until the project is made.
     pub agent: String,
     #[serde(default)]
     pub lead: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub new: bool,
 }
 
 /// The project made from it, its first chat and the brief there.
@@ -95,9 +102,10 @@ fn proposed_in(conn: &Connection, message: &str) -> Result<String, Error> {
     Ok(conn.query_row(sql, [message], |r| r.get(0))?)
 }
 
-/// What making it did: the project's id, its chat, the proposal's block as it is now and the chat it is in, and the
-/// lead's turn.
+/// What making it did: the agents added, the project's id, its chat, the proposal's block as it is now and the chat it
+/// is in, and the lead's turn.
 pub struct Making {
+    pub agents: Vec<Agent>,
     pub project: String,
     pub chat: Value,
     pub block: Value,
@@ -106,13 +114,15 @@ pub struct Making {
 }
 
 /// Makes the project proposed in `message` with `name`, `folder` and `team` (checked already), in one transaction:
-/// the project, its first chat with that team, and the brief as the person's message there, its lead's turn queued.
-/// Refused for a proposal that isn't there or was made already.
+/// the new agents in `team`, named there as proposed, added as `agents::add` adds one; the project, its first chat with
+/// that team, and the brief as the person's message there, its lead's turn queued. Refused for a proposal that isn't
+/// there or was made already, or a new agent that can't be added, and then nothing is.
 pub fn make(
     conn: &mut Connection,
     message: &str,
     (name, folder): (&str, &str),
     team: &[(String, Role)],
+    removing: &HashSet<String>,
 ) -> Result<Making, Error> {
     let tx = conn.transaction()?;
     let mut p =
@@ -120,6 +130,30 @@ pub fn make(
     if p.made.is_some() {
         return Err(Error::Refused("This project was made already.".into()));
     }
+    let (mut team, mut added, mut kept) = (team.to_vec(), Vec::new(), Vec::new());
+    for (seat, _) in &mut team {
+        let Some(new) = p.new_agents.iter().find(|a| a.name == *seat) else {
+            continue;
+        };
+        let agent = match agents::add(&tx, &new.agent(), removing)? {
+            Ok(agent) => agent,
+            Err(Refused::Taken) => {
+                let why = format!(
+                    "An agent is called {} already, so nothing was made.",
+                    new.name
+                );
+                return Err(Error::Refused(why));
+            }
+            Err(why) => {
+                let why = format!("{} can't be added: {}", new.name, why.why());
+                return Err(Error::Refused(why));
+            }
+        };
+        seat.clone_from(&agent.id);
+        kept.push(new.as_added(&agent));
+        added.push(agent);
+    }
+    let team = &team[..];
     let project = crate::projects::add(&tx, name, folder, team)?;
     let chat = store::create_chat(&tx, &p.chat, (Some(&project), Some(folder)))?;
     let id = chat["id"].as_str().unwrap_or_default().to_string();
@@ -140,8 +174,10 @@ pub fn make(
         .map(|(agent, role)| Seat {
             agent: agent.clone(),
             lead: *role == Role::Supervisor,
+            new: false,
         })
         .collect();
+    p.new_agents = kept;
     p.made = Some(Made {
         project: project.clone(),
         chat: id.clone(),
@@ -161,6 +197,7 @@ pub fn make(
     let proposed_in = proposed_in(&tx, message)?;
     tx.commit()?;
     Ok(Making {
+        agents: added,
         project,
         chat,
         block,
@@ -228,6 +265,22 @@ impl NewAgent {
         json!({ "kind": "agent", "agent": self }).to_string()
     }
 
+    /// What it records once added as `agent`.
+    fn as_added(&self, agent: &Agent) -> NewAgent {
+        NewAgent {
+            name: agent.name.clone(),
+            description: agent.description.clone().unwrap_or_default(),
+            account: agent.account.clone(),
+            model: agent.model.clone(),
+            effort: agent.effort.clone(),
+            approvals: agent.approvals,
+            shape: agent.shape.clone().unwrap_or_else(|| self.shape.clone()),
+            eyes: agent.eyes.clone().unwrap_or_else(|| self.eyes.clone()),
+            colour: agent.colour.clone().unwrap_or_else(|| self.colour.clone()),
+            added: Some(agent.id.clone()),
+        }
+    }
+
     /// The agent to add: what was proposed, and for the rest what a new agent gets.
     pub fn agent(&self) -> Agent {
         Agent {
@@ -275,18 +328,7 @@ pub fn add_agent(
         Ok(agent) => agent,
         Err(refused) => return Ok(Err(refused)),
     };
-    p = NewAgent {
-        name: agent.name.clone(),
-        description: agent.description.clone().unwrap_or_default(),
-        account: agent.account.clone(),
-        model: agent.model.clone(),
-        effort: agent.effort.clone(),
-        approvals: agent.approvals,
-        shape: agent.shape.clone().unwrap_or(p.shape),
-        eyes: agent.eyes.clone().unwrap_or(p.eyes),
-        colour: agent.colour.clone().unwrap_or(p.colour),
-        added: Some(agent.id.clone()),
-    };
+    p = p.as_added(&agent);
     store::set_message_body(&tx, message, &p.body())?;
     let block = store::message(&tx, message)?;
     let proposed_in = proposed_in(&tx, message)?;
@@ -407,6 +449,7 @@ impl ProjectSet {
             .map(|m| Seat {
                 agent: m.agent.clone(),
                 lead: m.role == Role::Supervisor,
+                new: false,
             })
             .collect();
         team.sort_by_key(|s| !s.lead);
