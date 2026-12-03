@@ -16,7 +16,7 @@ use rmcp::{ErrorData, schemars, tool, tool_router};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
-use super::propose::{assistants_own, listed_model, team};
+use super::propose::{approvals, assistants_own, listed_effort, listed_model, team};
 use super::server::{Tools, caller_of};
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -27,10 +27,14 @@ pub struct ProposeAgentChange {
     name: Option<String>,
     /// What it is for: one line, at most 80 characters.
     description: Option<String>,
-    /// Another of the person's accounts, by name. Its model is the engine's default unless model is given.
+    /// Another of the person's accounts, by name. Its model and effort are the engine's default unless given.
     account: Option<String>,
     /// A model its account lists.
     model: Option<String>,
+    /// An effort its model lists, or default for the engine's default.
+    effort: Option<String>,
+    /// What it may do without asking: ask, edits, auto or full.
+    approvals: Option<String>,
     /// Its face's colour: red, orange, amber, lime, green, teal, sky, blue, violet, plum, pink or grey.
     colour: Option<String>,
     /// Its face's shape: circle, tile, cloud, flower, hexagon, pebble, shield, drop, star, diamond, bubble or leaf.
@@ -57,8 +61,8 @@ pub struct ProposeProjectChange {
 impl Tools {
     #[tool(
         description = "In your own chat as the person's assistant: propose a change to one of the person's agents: \
-                       its name, what it is for, its account or model, its face's colour, shape or eyes. Give only what changes; for \
-                       several agents, one call each. The person saves it \
+                       its name, what it is for, its account, model or effort, its approvals, its face's colour, \
+                       shape or eyes. Give only what changes; for several agents, one call each. The person saves it \
                        from the card shown; nothing changes before."
     )]
     async fn propose_agent_change(
@@ -72,7 +76,11 @@ impl Tools {
             None => Err("you have no turn running in this chat".into()),
             Some(on) => {
                 let (chat, agent) = (caller.chat.clone(), caller.agent.clone());
-                let asked = ask.model.clone();
+                let level = ask.effort.as_deref().map(str::trim);
+                let asked = (
+                    ask.model.clone(),
+                    level.is_some_and(|e| !e.eq_ignore_ascii_case("default")),
+                );
                 let drafted = self
                     .chats
                     .writer
@@ -82,7 +90,7 @@ impl Tools {
                     .map_err(|e| e.to_string());
                 match drafted {
                     Err(why) => Err(why),
-                    Ok(mut change) => match self.model_of(&on.trace, &mut change, asked).await {
+                    Ok(mut change) => match self.engine_of(&on.trace, &mut change, asked).await {
                         Err(why) => Err(why),
                         Ok(()) => self.keep(&caller.chat, &on.turn, change.body()).await,
                     },
@@ -148,16 +156,17 @@ impl Tools {
 }
 
 impl Tools {
-    /// Sets the model asked for, as the change's account lists it; or says which it lists.
-    async fn model_of(
+    /// Sets the model asked for, as the change's account lists it, and checks the effort the change then has when
+    /// either was asked for; or says which the account lists.
+    async fn engine_of(
         &self,
         trace: &str,
         change: &mut AgentChange,
-        asked: Option<String>,
+        (model, effort): (Option<String>, bool),
     ) -> Result<(), String> {
-        let Some(model) = asked else {
+        if model.is_none() && !effort {
             return Ok(());
-        };
+        }
         let id = change.to.account.clone();
         let account = self
             .chats
@@ -170,7 +179,13 @@ impl Tools {
         let listed = crate::models::list(&self.state, trace, &account)
             .await
             .map_err(|why| format!("The models of {} weren't listed: {why}", account.name))?;
-        change.to.model = Some(listed_model(&listed, &model, &account)?);
+        if let Some(model) = model {
+            change.to.model = Some(listed_model(&listed, &model, &account)?);
+        }
+        if let Some(effort) = &change.to.effort {
+            listed_effort(&listed, change.to.model.as_deref(), effort)
+                .map_err(|why| format!("{why} Give effort default for the engine's default."))?;
+        }
         if change.to == change.was {
             return Err(nothing());
         }
@@ -247,7 +262,15 @@ fn agent_change(
         if account.id != was.account {
             to.account = account.id.clone();
             to.model = None;
+            to.effort = None;
         }
+    }
+    if let Some(effort) = ask.effort.as_deref().map(str::trim) {
+        let default = effort.eq_ignore_ascii_case("default");
+        to.effort = (!default).then(|| effort.to_string());
+    }
+    if let Some(word) = &ask.approvals {
+        to.approvals = approvals(word).map_err(Error::Refused)?;
     }
     let pick = |asked: &Option<String>, now: &mut Option<String>| {
         if let Some(picked) = asked {

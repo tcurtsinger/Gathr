@@ -8,7 +8,7 @@ use std::time::Instant;
 use axum::http::request::Parts;
 use gathr::Error;
 use gathr::accounts::Account;
-use gathr::agents::Refused;
+use gathr::agents::{Approvals, Refused};
 use gathr::proposals::{BRIEF_MOST, NewAgent, Proposal, Seat};
 use rmcp::handler::server::tool::Extension;
 use rmcp::handler::server::wrapper::Parameters;
@@ -21,7 +21,8 @@ use super::server::{Tools, caller_of};
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 pub struct ProposeProject {
     name: String,
-    /// The project's folder, a full path in a git repository.
+    /// The project's folder, a full path to a folder that exists. One not in a git repository is made one when the
+    /// person makes the project.
     folder: String,
     /// 1 to 5 of the person's agents, by name.
     team: Vec<String>,
@@ -42,13 +43,25 @@ pub struct ProposeAgent {
     account: Option<String>,
     /// A model that account lists. Yours if not given.
     model: Option<String>,
+    /// An effort that model lists. The engine's default if not given.
+    effort: Option<String>,
+    /// What it may do without asking: ask, edits, auto or full. auto if not given.
+    approvals: Option<String>,
+    /// Its face's colour: red, orange, amber, lime, green, teal, sky, blue, violet, plum, pink or grey. Picked at
+    /// random if not given, as are shape and eyes.
+    colour: Option<String>,
+    /// Its face's shape: circle, tile, cloud, flower, hexagon, pebble, shield, drop, star, diamond, bubble or leaf.
+    shape: Option<String>,
+    /// Its face's eyes: lines, glance, side, squint, dots, rings, ovals, happy, rest, wink, calm or quirk.
+    eyes: Option<String>,
 }
 
 #[tool_router(router = propose_router, vis = "pub(super)")]
 impl Tools {
     #[tool(
         description = "In your own chat as the person's assistant: propose a project, its team and the brief its lead \
-                       starts from. The person makes it from the card shown; nothing is made before."
+                       starts from. Its folder must exist; one that isn't a git repository is made one when the \
+                       person makes the project. The person makes it from the card shown; nothing is made before."
     )]
     async fn propose_project(
         &self,
@@ -57,10 +70,10 @@ impl Tools {
     ) -> Result<CallToolResult, ErrorData> {
         let caller = caller_of(&parts)?;
         let started = Instant::now();
-        let folder = crate::team::top_level(std::path::Path::new(ask.folder.trim())).await;
+        let folder = folder(std::path::Path::new(ask.folder.trim())).await;
         let (chat, agent) = (caller.chat.clone(), caller.agent.clone());
         let proposed = match (folder, caller.on()) {
-            (Err(why), _) => Err(format!("{why}: give the full path of a git folder.")),
+            (Err(why), _) => Err(why),
             (_, None) => Err("you have no turn running in this chat".into()),
             (Ok(folder), Some(on)) => self
                 .chats
@@ -91,8 +104,9 @@ impl Tools {
     }
 
     #[tool(
-        description = "In your own chat as the person's assistant: propose a new agent, what it is for, and the \
-                       account and model it runs on. The person adds it from the card shown; nothing is added before."
+        description = "In your own chat as the person's assistant: propose a new agent, what it is for, the account, \
+                       model and effort it runs on, its approvals and its face. The person adds it from the card \
+                       shown; nothing is added before."
     )]
     async fn propose_agent(
         &self,
@@ -127,17 +141,25 @@ impl Tools {
     ) -> Result<Value, String> {
         let writer = &self.chats.writer;
         let id = chat.to_string();
-        let asked = ask.model.clone();
+        let asked = (ask.model.clone(), ask.effort.clone());
         let drafted = writer
             .call(move |c| new_agent(c, (&id, caller.as_deref()), ask))
             .await
             .unwrap_or_else(|| Err(Error::Other("the database didn't answer".into())));
         let (mut proposal, account) = drafted.map_err(|e| e.to_string())?;
-        if let Some(model) = asked {
+        if asked.0.is_some() || asked.1.is_some() {
             let listed = crate::models::list(&self.state, &on.trace, &account)
                 .await
                 .map_err(|why| format!("The models of {} weren't listed: {why}", account.name))?;
-            proposal.model = Some(listed_model(&listed, &model, &account)?);
+            if let Some(model) = &asked.0 {
+                proposal.model = Some(listed_model(&listed, model, &account)?);
+            }
+            if let Some(effort) = &asked.1 {
+                let effort = effort.trim();
+                listed_effort(&listed, proposal.model.as_deref(), effort)
+                    .map_err(|why| format!("{why} Leave effort out for the engine's default."))?;
+                proposal.effort = Some(effort.to_string());
+            }
         }
         let (chat, turn) = (chat.to_string(), on.turn.clone());
         writer
@@ -178,20 +200,81 @@ fn new_agent(
     let me = gathr::agents::get(c, caller.unwrap_or_default())?
         .ok_or_else(|| Error::Refused("you are no longer an agent of the person's".into()))?;
     let mine = (me.account.as_str(), me.model.clone());
-    drafted(
+    let approvals = match ask.approvals.as_deref() {
+        Some(word) => approvals(word).map_err(Error::Refused)?,
+        None => Approvals::default(),
+    };
+    let face = [ask.shape, ask.eyes, ask.colour];
+    let (mut proposal, account) = drafted(
         c,
         (&ask.name, &ask.description, ask.account.as_deref()),
         Some(mine),
-    )
+        face,
+    )?;
+    proposal.approvals = approvals;
+    Ok((proposal, account))
+}
+
+/// The approvals a word names, or the four it may be.
+pub(super) fn approvals(word: &str) -> Result<Approvals, String> {
+    let named = Value::String(word.trim().to_lowercase());
+    serde_json::from_value(named).map_err(|_| {
+        format!(
+            "Approvals are ask, edits, auto or full, not {}.",
+            word.trim()
+        )
+    })
+}
+
+/// Nothing, when the account's engine lists `effort` for `model` (`None`, the engine's default) as an agent's Save
+/// checks it; else which efforts it lists there.
+pub(super) fn listed_effort(
+    listed: &Value,
+    model: Option<&str>,
+    effort: &str,
+) -> Result<(), String> {
+    crate::models::offered(listed, model, Some(effort)).map_err(|why| {
+        let id = model.unwrap_or("default");
+        let models = listed["models"].as_array().into_iter().flatten();
+        let Some(found) = models.into_iter().find(|m| m["id"] == id) else {
+            return format!("{why}.");
+        };
+        let efforts = found["efforts"].as_array().into_iter().flatten();
+        let efforts: Vec<&str> = efforts.filter_map(Value::as_str).collect();
+        let named = match model {
+            Some(model) => format!("The model {model}"),
+            None => "The engine's default model".into(),
+        };
+        if efforts.is_empty() {
+            return format!("{named} takes no effort.");
+        }
+        format!(
+            "{named} has no effort {effort}: it lists {}.",
+            efforts.join(", ")
+        )
+    })
+}
+
+/// The project's folder: the top folder of the git repository it is in, or the folder itself when it is in none, to
+/// be made one when the person makes the project; or why it can't be, said so the assistant can fix it.
+async fn folder(path: &std::path::Path) -> Result<String, String> {
+    match crate::team::top_level(path).await {
+        Ok(top) => Ok(top),
+        Err(_) if crate::team::checked_folder(path).await.0 => Ok(path.display().to_string()),
+        Err(why) => Err(format!(
+            "{why}: give the full path of a folder that exists."
+        )),
+    }
 }
 
 /// A new agent called `name`, for what `description` says, on the account named `account`, else on `mine`'s account
-/// with its model, else on the person's only account; with a face picked as a new agent's is. Or what would stop it
-/// being added, said so the caller can fix it.
+/// with its model, else on the person's only account; with the face parts in `face` (shape, eyes, colour), each one
+/// not given picked as a new agent's is. Or what would stop it being added, said so the caller can fix it.
 pub(super) fn drafted(
     c: &rusqlite::Connection,
     (name, description, account): (&str, &str, Option<&str>),
     mine: Option<(&str, Option<String>)>,
+    face: [Option<String>; 3],
 ) -> Result<(NewAgent, Account), Error> {
     let refuse = |why: String| Err(Error::Refused(why));
     let accounts = gathr::accounts::list(c)?;
@@ -225,11 +308,20 @@ pub(super) fn drafted(
         return refuse("Say what the agent is for in its description.".into());
     }
     let [shape, eyes, colour] = gathr::agents::shuffled();
+    let pick = |asked: Option<String>, picked| asked.map_or(picked, |a| a.trim().to_lowercase());
+    let [asked_shape, asked_eyes, asked_colour] = face;
+    let (shape, eyes, colour) = (
+        pick(asked_shape, shape),
+        pick(asked_eyes, eyes),
+        pick(asked_colour, colour),
+    );
     let model = mine.and_then(|(id, model)| (account.id == id).then_some(model));
     let proposal = NewAgent {
         name: name.trim().to_string(),
         description,
         model: model.flatten(),
+        effort: None,
+        approvals: Approvals::default(),
         account: account.id.clone(),
         shape,
         eyes,
@@ -245,6 +337,9 @@ pub(super) fn drafted(
         Some(Refused::Name(_)) => "The name must be 1 to 80 characters.".into(),
         Some(Refused::Description) => {
             "The description must be one line of at most 80 characters.".into()
+        }
+        Some(Refused::Picture) => {
+            "Give a colour, shape and eyes from their lists in this tool's description.".into()
         }
         Some(other) => format!("{}.", other.why()),
     };

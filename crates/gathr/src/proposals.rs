@@ -2,7 +2,7 @@
 //! its card, once. A project (`propose_project`), its body `{kind: "project", project: {name, folder, team, chat, brief,
 //! made?}}`: the person makes the project, its first chat and the brief as that chat's first message, drawn as the
 //! person's, which starts the lead's turn as their message would. An agent (`propose_agent`), its body `{kind: "agent",
-//! agent: {name, description, account, model, shape, eyes, colour, added?}}`: the person adds it. The block then records
+//! agent: {name, description, account, model, effort, approvals, shape, eyes, colour, added?}}`: the person adds it. The block then records
 //! what was made or added. A change to an agent or a project the person has (`propose_agent_change`,
 //! `propose_project_change`) is kept the same way, with what it was and what it becomes, and saved from its card.
 
@@ -205,6 +205,12 @@ pub struct NewAgent {
     /// `None` is the engine's own default.
     #[serde(default)]
     pub model: Option<String>,
+    /// `None` is the engine's own default. A proposal kept before effort and approvals were proposed reads as a new
+    /// agent's.
+    #[serde(default)]
+    pub effort: Option<String>,
+    #[serde(default)]
+    pub approvals: Approvals,
     /// Its face, picked as it was proposed, so the card shows the face it is added with.
     pub shape: String,
     pub eyes: String,
@@ -227,8 +233,8 @@ impl NewAgent {
             name: self.name.clone(),
             account: self.account.clone(),
             model: self.model.clone(),
-            effort: None,
-            approvals: Approvals::default(),
+            effort: self.effort.clone(),
+            approvals: self.approvals,
             shape: Some(self.shape.clone()),
             eyes: Some(self.eyes.clone()),
             colour: Some(self.colour.clone()),
@@ -272,6 +278,8 @@ pub fn add_agent(
         description: agent.description.clone().unwrap_or_default(),
         account: agent.account.clone(),
         model: agent.model.clone(),
+        effort: agent.effort.clone(),
+        approvals: agent.approvals,
         shape: agent.shape.clone().unwrap_or(p.shape),
         eyes: agent.eyes.clone().unwrap_or(p.eyes),
         colour: agent.colour.clone().unwrap_or(p.colour),
@@ -301,7 +309,7 @@ pub struct AgentChange {
     pub saved: bool,
 }
 
-/// What `propose_agent` sets on an agent, and its face: what `propose_agent_change` may change.
+/// What `propose_agent` sets on an agent: what `propose_agent_change` may change.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentSet {
     pub name: String,
@@ -311,6 +319,12 @@ pub struct AgentSet {
     /// `None` is the engine's own default.
     #[serde(default)]
     pub model: Option<String>,
+    /// `None` is the engine's own default. A change kept before effort and approvals were proposed has neither in
+    /// `was` or `to`, so it changes neither.
+    #[serde(default)]
+    pub effort: Option<String>,
+    #[serde(default)]
+    pub approvals: Approvals,
     /// Its face's shape, eyes and colour: none picked, the window works each out from its id.
     #[serde(default)]
     pub shape: Option<String>,
@@ -327,6 +341,8 @@ impl AgentSet {
             description: agent.description.clone().unwrap_or_default(),
             account: agent.account.clone(),
             model: agent.model.clone(),
+            effort: agent.effort.clone(),
+            approvals: agent.approvals,
             shape: agent.shape.clone(),
             eyes: agent.eyes.clone(),
             colour: agent.colour.clone(),
@@ -341,7 +357,7 @@ impl AgentChange {
     }
 
     /// The change to save: what differs from `was`. A new account always sets the model, since the old one came
-    /// from the other engine.
+    /// from the other engine; its effort is cleared unless `to` sets one.
     pub fn change(&self) -> agents::Change {
         let (was, to) = (&self.was, &self.to);
         let differs = |a: &String, b: &String| (a != b).then(|| b.clone());
@@ -350,11 +366,12 @@ impl AgentChange {
             name: differs(&was.name, &to.name),
             description: differs(&was.description, &to.description).map(Some),
             model: (account.is_some() || was.model != to.model).then(|| to.model.clone()),
+            effort: (was.effort != to.effort).then(|| to.effort.clone()),
+            approvals: (was.approvals != to.approvals).then_some(to.approvals),
             account,
             shape: (was.shape != to.shape).then(|| to.shape.clone()),
             eyes: (was.eyes != to.eyes).then(|| to.eyes.clone()),
             colour: (was.colour != to.colour).then(|| to.colour.clone()),
-            ..Default::default()
         }
     }
 }
@@ -438,4 +455,75 @@ pub fn find_project_change(
 pub fn mark_saved(conn: &Connection, message: &str, body: &str) -> Result<(Value, String), Error> {
     store::set_message_body(conn, message, body)?;
     Ok((store::message(conn, message)?, proposed_in(conn, message)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A proposed agent kept as a block of a turn: its message's id.
+    fn kept(conn: &Connection, agent: Value) -> String {
+        let chat = store::create_chat(conn, "Assistant", (None, None)).unwrap();
+        let chat = chat["id"].as_str().unwrap().to_string();
+        let turn = ulid(now_us());
+        store::add_turn(
+            conn,
+            &chat,
+            &turn,
+            &trace_id(),
+            (None, None),
+            Opened::Picked,
+        )
+        .unwrap();
+        let body = json!({ "kind": "agent", "agent": agent }).to_string();
+        let message = store::add_message(conn, &chat, &turn, "assistant", "block", &body).unwrap();
+        message["id"].as_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn a_proposed_agent_is_added_with_its_effort_and_approvals_and_an_older_proposal_as_a_new_agent()
+     {
+        let dir = std::env::temp_dir().join(format!("gathr-proposals-{}", crate::ids::span_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut conn = crate::db::open(&dir.join("gathr.db")).unwrap();
+        let account = crate::accounts::add(&conn, "claude", "Work")
+            .unwrap()
+            .unwrap();
+        let face = json!({ "account": account.id, "model": null, "shape": "leaf", "eyes": "dots", "colour": "teal" });
+        let with = |more: Value| {
+            let mut agent = face.clone();
+            agent
+                .as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            agent
+        };
+        // Kept before effort and approvals were proposed: it reads, and adds as a new agent would be.
+        let old = kept(
+            &conn,
+            with(json!({ "name": "Kit", "description": "Tends the beds" })),
+        );
+        let new = json!({ "name": "Ivy", "description": "Waters", "effort": "high", "approvals": "edits" });
+        let new = kept(&conn, with(new));
+        for (message, effort, approvals) in [
+            (old, None, Approvals::Auto),
+            (new, Some("high"), Approvals::Edits),
+        ] {
+            let proposed = find_agent(&conn, &message).unwrap().expect("it reads");
+            let added = add_agent(&mut conn, &message, &proposed.agent(), &HashSet::new())
+                .unwrap()
+                .unwrap();
+            let saved = agents::get(&conn, &added.agent.id).unwrap().unwrap();
+            assert_eq!(
+                (saved.effort.as_deref(), saved.approvals),
+                (effort, approvals)
+            );
+            let block = find_agent(&conn, &message).unwrap().unwrap();
+            assert_eq!(
+                (block.effort.as_deref(), block.approvals),
+                (effort, approvals)
+            );
+            assert_eq!(block.added.as_deref(), Some(saved.id.as_str()));
+        }
+    }
 }

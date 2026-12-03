@@ -371,7 +371,12 @@ async fn agent(s: &Arc<State>, trace: &str, ask: AddAgent, app: &str) -> Result<
         ask.account.clone(),
     );
     let (mut new, account) = db(s, move |c| {
-        drafted(c, (&asked.0, &asked.1, asked.2.as_deref()), None)
+        drafted(
+            c,
+            (&asked.0, &asked.1, asked.2.as_deref()),
+            None,
+            Default::default(),
+        )
     })
     .await?;
     if let Some(model) = &ask.model {
