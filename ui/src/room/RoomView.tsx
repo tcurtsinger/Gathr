@@ -99,7 +99,7 @@ interface Props {
 /** A chat: the middle of the window, and its sidebar. */
 export function RoomView(props: Props) {
   const { chat, agents, draft, picks = [], onDraft, unsent, onUnsent } = props;
-  const { state: told, failure, reload, approve, answer } = useRoom(chat.id);
+  const { state: told, failure, reload, approve, answer, dismiss } = useRoom(chat.id);
   // What agents left running counts their commands in the chat's terminals too.
   const background = useBackground(chat.id, told.background);
   const state = useMemo(() => ({ ...told, background }), [told, background]);
@@ -232,6 +232,7 @@ export function RoomView(props: Props) {
         openBackground(id);
       },
       answer: archived ? undefined : answer,
+      dismiss: archived ? undefined : dismiss,
       retry: archived
         ? undefined
         : (m: Message, agent: string) => latest.current.send(m.body as string, agent, m.picks ?? undefined),
@@ -240,7 +241,7 @@ export function RoomView(props: Props) {
         : (message: string, give: boolean) =>
             attempt(() => (give ? api.like(id, message) : api.unlike(id, message))),
     }),
-    [id, archived, approve, answer, attempt],
+    [id, archived, approve, answer, dismiss, attempt],
   );
 
   return (

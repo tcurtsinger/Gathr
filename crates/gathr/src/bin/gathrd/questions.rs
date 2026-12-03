@@ -1,6 +1,7 @@
 //! The person's answer to a room chat's question (`gathr::questions`): a pick of its choices, their own
 //! words or both. It starts the asking agent's turn with the answer, sends the chat's questions live as
-//! `questions`, and the chat stops needing the person once none is open.
+//! `questions`, and the chat stops needing the person once none is open. The person's Dismiss closes one
+//! unanswered, and its agent hears that as it hears an answer.
 
 use std::sync::{Arc, Mutex};
 
@@ -16,7 +17,9 @@ use crate::api::{State, Trace};
 use crate::routes::{Answer, db, fail};
 
 pub fn routes() -> Router<Arc<State>> {
-    Router::new().route("/api/questions/{id}/answer", post(answer))
+    Router::new()
+        .route("/api/questions/{id}/answer", post(answer))
+        .route("/api/questions/{id}/dismiss", post(dismiss))
 }
 
 #[derive(Deserialize)]
@@ -104,6 +107,43 @@ async fn answer(
         Ok(json!({ "question": question, "turn": turn }))
     })
     .await?;
+    woken(&s, &t, &after).await;
+    Ok(answered)
+}
+
+async fn dismiss(
+    Extract(s): Extract<Arc<State>>,
+    Extension(t): Extension<Trace>,
+    Path(id): Path<i64>,
+) -> Answer {
+    let after: Arc<Mutex<Option<(gathr::store::Start, Value)>>> = Arc::default();
+    let kept = after.clone();
+    let Json(dismissed) = db(&s, &t, "Dismiss failed", move |c| {
+        let there = c
+            .query_row("SELECT 1 FROM questions WHERE id = ?1", [id], |_| Ok(()))
+            .optional()?;
+        if there.is_none() {
+            return Ok(Value::Null);
+        }
+        let tx = c.transaction()?;
+        let (question, start) = gathr::questions::dismiss(&tx, id)?;
+        let questions = gathr::questions::of_chat(&tx, &start.chat)?;
+        tx.commit()?;
+        let turn = start.turn.clone();
+        *kept.lock().expect("never poisoned") = Some((start, questions));
+        Ok(json!({ "question": question, "turn": turn }))
+    })
+    .await?;
+    if dismissed.is_null() {
+        let why = "there's no such question.";
+        return Err(fail(StatusCode::NOT_FOUND, "Dismiss failed", why, &t.0));
+    }
+    woken(&s, &t, &after).await;
+    Ok(Json(dismissed))
+}
+
+/// Every window hears the chat's questions, and the asking agent's turn starts.
+async fn woken(s: &State, t: &Trace, after: &Mutex<Option<(gathr::store::Start, Value)>>) {
     let taken = after.lock().expect("never poisoned").take();
     if let Some((start, questions)) = taken {
         let chat = start.chat.clone();
@@ -112,5 +152,4 @@ async fn answer(
         s.chats.start(vec![start]);
         crate::chat_state::changed(&s.chats, &chat, &t.0).await;
     }
-    Ok(answered)
 }

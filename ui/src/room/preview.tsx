@@ -178,6 +178,7 @@ const questions: Question[] = [
     asked: at(8),
     answered: at(9),
     closed: null,
+    closed_why: null,
     agent_deleted: false,
     parts: null,
     answers: null,
@@ -198,6 +199,7 @@ const questions: Question[] = [
     asked: at(21.5),
     answered: null,
     closed: null,
+    closed_why: null,
     agent_deleted: false,
     parts: null,
     answers: null,
@@ -215,6 +217,7 @@ const questions: Question[] = [
     asked: at(22),
     answered: null,
     closed: null,
+    closed_why: null,
     agent_deleted: false,
     parts: [
       {

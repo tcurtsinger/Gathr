@@ -251,11 +251,13 @@ fn lines(
     // asked). Its asker hears the answer as its turn's ask instead.
     let sql = format!(
         "{MINE}SELECT *, count(*) OVER () FROM (SELECT 'question ' || q.id AS id, 'gathr', coalesce(a.name, 'An agent')
-             || ' asked the person \"' || q.question || '\". ' || CASE WHEN q.closed_ts IS NOT NULL
+             || ' asked the person \"' || q.question || '\". ' || CASE q.closed_why WHEN 'taken_back'
+             THEN 'Taken back unanswered.' WHEN 'asked_again' THEN 'Replaced by a new question.'
+             WHEN 'dismissed' THEN 'Dismissed by the person.' ELSE CASE WHEN q.closed_ts IS NOT NULL
              THEN 'Closed unanswered when ' || CASE WHEN a.removed_ts IS NOT NULL THEN 'its agent was deleted.'
              ELSE 'the chat was archived.' END WHEN q.answered_ts IS NULL
              THEN 'Not answered yet.' ELSE 'They answered: '
-             || concat_ws('. ', 'Picked: ' || q.pick, 'Their words: ' || q.words) END,
+             || concat_ws('. ', 'Picked: ' || q.pick, 'Their words: ' || q.words) END END,
              NULL, NULL, NULL, 0, coalesce(q.answered_ts, q.asked_ts) AS ts
          FROM questions q LEFT JOIN agents a ON a.id = q.agent
          WHERE q.chat_id = ?1 AND q.agent != ?3 AND (?4 IS NULL OR coalesce(q.answered_ts, q.asked_ts) > ?4)

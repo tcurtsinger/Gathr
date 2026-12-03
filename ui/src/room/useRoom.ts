@@ -227,5 +227,11 @@ export function useRoom(chat: string) {
     [],
   );
 
-  return { state, failure, reload: load, approve, answer };
+  // As an answer: closed at once, and the live event brings the same.
+  const dismiss = useCallback(async (asked: Question) => {
+    const { question } = await api.dismissQuestion(asked);
+    setState((s) => ({ ...s, questions: s.questions.map((q) => (q.id === asked.id ? question : q)) }));
+  }, []);
+
+  return { state, failure, reload: load, approve, answer, dismiss };
 }
