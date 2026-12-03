@@ -711,9 +711,12 @@ function ToolLine({ tool }: { tool: Extract<ReturnType<typeof keptOf>[number], {
   );
 }
 
-/** A note line's label as shown, from the stored one: "Noted for own work" is "Noted", "Changed a note …" "Changed note …". */
+/**
+ * A note line's label as shown, from the stored one: "Noted for own work" is "Noted", "Changed a note …" "Changed
+ * note …", "Took out a note …" "Took out note …".
+ */
 function noteWords(label: string) {
-  return label.replace(/ for own work$/, '').replace(/^Changed a note/, 'Changed note');
+  return label.replace(/ for own work$/, '').replace(/^(Changed|Took out) a note/, '$1 note');
 }
 
 /**
@@ -730,7 +733,7 @@ function Kept({ card, ctx }: { card: Card; ctx: Ctx }) {
   // A tool's note names its place; the others are known by their label.
   const place = (k: Extract<(typeof kept)[number], { kind: 'note' }>) => {
     if (k.place) return k.place;
-    if (k.label === 'Noted about you' || k.label === 'Changed a note about you') return 'you';
+    if (/^(Noted|Changed a note|Took out a note) about you$/.test(k.label)) return 'you';
     if (k.label.endsWith(' own work')) return `agent:${card.turn.agent}`;
     return `project:${ctx.project}`;
   };

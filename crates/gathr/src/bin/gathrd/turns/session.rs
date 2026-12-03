@@ -48,7 +48,8 @@ impl Task {
 
     /// What a turn is sent before its ask, never saved: what the chat said that the agent hasn't
     /// heard (0081). A new conversation, or one a compaction summed up, hears the chat's last lines;
-    /// a summed one, then what the agent had in hand before.
+    /// a summed one, then what the agent had in hand before. An engine `fresh` for this turn was
+    /// briefed with Memory just now; one running already is told the notes kept since its last turn.
     pub(super) async fn opening(
         &mut self,
         next: &Queued,
@@ -60,12 +61,21 @@ impl Task {
         }
         let new = fresh && !self.session.resuming;
         let summed = self.summed(None, &next.ids).await;
-        let heard = self.heard(&next.ids, new || summed).await;
+        let (heard, told) = match self.sent(&next.ids).await {
+            Some(since) => (
+                self.heard(&next.ids, &since, new || summed).await,
+                match fresh {
+                    true => None,
+                    false => self.told(&next.ids, &since).await,
+                },
+            ),
+            None => (None, None),
+        };
         let in_hand = match summed {
             true => self.in_hand(&next.ids).await,
             false => None,
         };
-        let said = [heard, in_hand, Some(text)].into_iter().flatten();
+        let said = [heard, in_hand, told, Some(text)].into_iter().flatten();
         (said.collect::<Vec<_>>().join("\n\n"), summed)
     }
 
