@@ -21,6 +21,8 @@ export interface Listed {
   name: string;
   path: string;
   pages: number;
+  /** Its pages' paths. */
+  paths: string[];
   /** When its newest page changed. */
   modified: number;
 }
@@ -116,10 +118,21 @@ function asked(q: Question, folder: string) {
   return pages.length && fits ? pages : undefined;
 }
 
-/** The question a design follows: the newest open one asking for a pick in it, else the newest answered. */
-function following(room: RoomState, folder: string) {
+/**
+ * The question a design follows, while it fits the `pages` in its folder now: the newest open one asking for a pick in
+ * it whose pages are all there, else the newest answered one when its pages are exactly those. An agent may move or
+ * delete a page after asking, or add one: then the design shows its pages as they are.
+ */
+function following(room: RoomState, folder: string, pages: string[]) {
+  const there = new Set(pages.map(pathKey));
   const asking = room.questions.filter((q) => asked(q, folder));
-  return asking.findLast(waits) ?? asking.at(-1);
+  const fits = (q: Question) => {
+    const named = (asked(q, folder) ?? []).map(pathKey);
+    return named.every((k) => there.has(k)) && (waits(q) || named.length === there.size);
+  };
+  const open = asking.filter(waits).findLast(fits);
+  const answered = asking.findLast((q) => q.answered);
+  return open ?? (answered && fits(answered) ? answered : undefined);
 }
 
 /** Which of its choices an answered question picked: -1 for none. */
@@ -164,7 +177,13 @@ export function useDesigns(chat: string, room: RoomState, open: boolean) {
         folders.map(async (d) => {
           const pages = pagesOf(await api.folder(chat, d.path));
           const modified = Math.max(0, ...pages.map((p) => p.modified ?? 0));
-          return { name: d.name, path: d.path, pages: pages.length, modified };
+          return {
+            name: d.name,
+            path: d.path,
+            pages: pages.length,
+            paths: pages.map((p) => p.path),
+            modified,
+          };
         }),
       );
       return each.filter((d) => d.pages > 0).sort((a, b) => b.modified - a.modified);
@@ -213,7 +232,7 @@ export function Designs({
     <div className="design-list">
       {list.map((d) => {
         const { by, writing } = writer(d);
-        const q = following(room, d.path);
+        const q = following(room, d.path, d.paths);
         const picked = pickOf(q);
         return (
           <button key={d.path} type="button" className="design-row" onClick={() => onOpen(d)}>
@@ -321,9 +340,9 @@ function NoteBox({
 
 /**
  * A design's tab: who drew it, A, B, C for its options, and the option's page as it looks, drawn again when it or a
- * file it may use changed, seen as a step or turn of the chat ends. While a question asks for a pick in it, its options
- * are the question's choices, each with Pick; else its pages in their files' order. Side by side when the panel is
- * wide enough.
+ * file it may use changed, seen as a step or turn of the chat ends. Its options are the pages in its folder now: while
+ * a question it follows asks for a pick, they are the question's choices, each with Pick, and once answered, Picked on
+ * the one picked; else its pages in their files' order. Side by side when the panel is wide enough.
  */
 export function DesignTab({ chat, design, room, open, onShow, onAnswer, onNote }: Props) {
   const [pages, setPages] = useState<FileEntry[]>();
@@ -347,6 +366,10 @@ export function DesignTab({ chat, design, room, open, onShow, onAnswer, onNote }
   // When the newest file the pages share changed (a style sheet, a file in a folder of the design): a change there
   // draws each page again, a change to one page only that page.
   const [shared, setShared] = useState(0);
+  // A page the service can't show was most likely moved or deleted: the folder is read again, with no card. A page still
+  // listed keeps its frame, which doesn't ask again, so this reads once per failure.
+  const [again, setAgain] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each look, and each page that failed, reads the folder again
   useEffect(() => {
     if (!look) return;
     let live = true;
@@ -364,8 +387,12 @@ export function DesignTab({ chat, design, room, open, onShow, onAnswer, onNote }
     return () => {
       live = false;
     };
-  }, [chat, design.path, look]);
-  const q = following(room, design.path);
+  }, [chat, design.path, look, again]);
+  const q = following(
+    room,
+    design.path,
+    (pages ?? []).map((p) => p.path),
+  );
   const options = q
     ? (asked(q, design.path) ?? []).map((path, i) => ({
         path,
@@ -430,6 +457,7 @@ export function DesignTab({ chat, design, room, open, onShow, onAnswer, onNote }
         name={options[i].name}
         redraw={Math.max(shared, newestOf(pages.filter((p) => pathKey(p.path) === pathKey(options[i].path))))}
         notes={{ on: comment, pins: pinsOn(options[i].path), onPart: onPart(i) }}
+        onFail={() => setAgain((n) => n + 1)}
       />
     );
   const pair = shown + 1 < options.length ? [shown, shown + 1] : [shown - 1, shown];
