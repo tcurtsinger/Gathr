@@ -1,7 +1,7 @@
 // CI only: installing NSIS touches the runner's app registration. Never install over a person's app.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -10,6 +10,8 @@ assert.ok(process.env.RUNNER_TEMP, 'RUNNER_TEMP is required');
 const [version, output] = process.argv.slice(2);
 assert.match(version, /^\d+\.\d+\.\d+$/);
 assert.ok(output, 'release output folder is required');
+// Left for the runner to remove with itself: Windows can hold a just-installed file for a while (EPERM), and
+// removing it here failed releases whose checks had passed.
 const dir = mkdtempSync(join(process.env.RUNNER_TEMP, 'gathr-release-smoke-'));
 const windows = process.platform === 'win32';
 const exe = windows ? '.exe' : '';
@@ -59,22 +61,14 @@ async function serve(folder, label, data) {
     await exited;
   }
 }
-try {
-  if (windows) run(resolve(output, `Gathr_${version}_x64-setup.exe`), ['/S', `/D=${installed}`]);
-  const where = windows ? 'nsis-install' : 'mac-app';
-  await serve(installed, where, check(installed, where));
-  const unpacked = join(dir, 'service-update');
-  mkdirSync(unpacked);
-  const platform = windows ? 'win32-x64' : 'darwin-arm64';
-  const tar = windows ? join(process.env.SystemRoot, 'System32/tar.exe') : '/usr/bin/tar';
-  run(tar, ['-xzf', resolve(output, `gathrd-${version}-${platform}.tar.gz`), '-C', unpacked]);
-  await serve(unpacked, 'service-update', check(unpacked, 'service-update'));
-  writeFileSync(join(output, `diag-smoke-${platform}.json`), JSON.stringify(report, null, 2) + '\n');
-  console.log(JSON.stringify(report));
-} finally {
-  // The runner is disposable: do not start the window, engines or an uninstaller's copied process; the service
-  // started above is stopped by then.
-  // Windows can hold a just-installed file for a moment (EPERM): retried, or a release whose checks
-  // passed fails on its own clean-up.
-  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
-}
+if (windows) run(resolve(output, `Gathr_${version}_x64-setup.exe`), ['/S', `/D=${installed}`]);
+const where = windows ? 'nsis-install' : 'mac-app';
+await serve(installed, where, check(installed, where));
+const unpacked = join(dir, 'service-update');
+mkdirSync(unpacked);
+const platform = windows ? 'win32-x64' : 'darwin-arm64';
+const tar = windows ? join(process.env.SystemRoot, 'System32/tar.exe') : '/usr/bin/tar';
+run(tar, ['-xzf', resolve(output, `gathrd-${version}-${platform}.tar.gz`), '-C', unpacked]);
+await serve(unpacked, 'service-update', check(unpacked, 'service-update'));
+writeFileSync(join(output, `diag-smoke-${platform}.json`), JSON.stringify(report, null, 2) + '\n');
+console.log(JSON.stringify(report));
