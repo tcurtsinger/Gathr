@@ -1,4 +1,5 @@
 import type { Block, Message, Question, ToolBody, Turn } from '../api';
+import { fileName } from '../components/files';
 import type { RoomState } from './useRoom';
 
 /** A block of words an agent wrote before its last words in a turn: kept in the turn's steps, never its message. */
@@ -256,7 +257,7 @@ export function keptOf(steps: Step[]): Kept[] {
 /** Whether a card's turn is still under way. */
 export const working = (c: Card) => open(c.turn);
 
-const COUNTED: Record<string, [string, string]> = {
+export const COUNTED: Record<string, [string, string]> = {
   Read: ['Read', 'file'],
   Edit: ['Edited', 'file'],
   Write: ['Edited', 'file'],
@@ -301,4 +302,24 @@ export function stepsLine(steps: Step[], running: boolean): string {
   if (other) parts.push(`${other} more ${other === 1 ? 'step' : 'steps'}`);
   const line = parts.join(', ');
   return line.charAt(0).toUpperCase() + line.slice(1);
+}
+
+/** Programs whose first word that isn't an option says what they did: `git log`, `cargo clippy`. */
+const SUBCOMMANDS = new Set('git gh npm npx pnpm yarn cargo dotnet go docker kubectl'.split(' '));
+
+/**
+ * A command as its step's line names it: `cd /x/app && git log --oneline -5` reads "git log", `grep -rn foo src`
+ * "grep". Leading `cd <dir> &&` or `cd <dir>;` parts and `NAME=value` settings are skipped; the program is named as it
+ * is written, without its folder or `.exe`. Empty when there is no program to name.
+ */
+export function commandName(command: string): string {
+  // A word is quoted whole, as a program's path with spaces in it is.
+  const word = String.raw`("[^"]*"|'[^']*'|\S+)`;
+  const skip = new RegExp(String.raw`^(cd\s+${word}\s*(&&|;)|[A-Za-z_]\w*=${word}?)\s*`);
+  let rest = command.trim();
+  while (skip.test(rest)) rest = rest.replace(skip, '');
+  const [first = '', ...words] = rest.match(new RegExp(word, 'g')) ?? [];
+  const program = fileName(first.replace(/^["']|["']$/g, '')).replace(/\.exe$/i, '');
+  const sub = SUBCOMMANDS.has(program) && words.find((w) => !w.startsWith('-'));
+  return sub ? `${program} ${sub}` : program;
 }

@@ -1,0 +1,127 @@
+/* The steps line, and every row that opens under it: one chevron that turns a quarter when open. */
+.room-work {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 0;
+  padding: 2px 6px;
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+}
+.room-work > svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  transition: rotate 0.15s;
+}
+.room-work[aria-expanded="true"] > svg {
+  rotate: 90deg;
+}
+/* Under the line, the agent's notes, each with the steps that came after it; the steps before the first note on
+   their own. Each level is one chevron's width further in. */
+.room-step-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 0 4px;
+  padding-left: 17px;
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+}
+.room-step-group {
+  display: flex;
+  align-items: flex-start;
+  width: 100%;
+  text-align: left;
+}
+/* The chevron sits on the note's first line. */
+.room-work.room-step-group > svg {
+  margin-top: 2.5px;
+}
+.room-step-words,
+.room-step-note {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.room-step-note {
+  margin: 0;
+  padding: 2px 6px 2px 23px;
+}
+.room-step-count {
+  margin-left: 8px;
+  opacity: 0.75;
+  white-space: nowrap;
+}
+.room-step-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.room-step-group + .room-step-list {
+  padding-left: 17px;
+}
+/* A step: one line, cut short at the end; one with more to show opens on a click. */
+.room-step-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  padding: 2px 6px 2px 23px;
+  text-align: left;
+}
+.room-work.room-step-line {
+  padding-left: 6px;
+}
+.room-step-list .room-step-name {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+.room-step-name > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.room-step-name > :first-child:not(:only-child) {
+  flex: none;
+  max-width: 40%;
+}
+.room-step-list li[data-status="error"] .room-step-name {
+  color: var(--danger);
+}
+.room-step-list code {
+  font-size: 12px;
+}
+/* A failed step's first line of output, under its line, whole. */
+.room-step-list .room-step-out {
+  display: block;
+  padding: 0 6px 0 23px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+/* An open step: the command whole, then what came back, their lines kept. */
+.room-step-more {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 2px 6px 4px 23px;
+}
+.room-step-more pre {
+  margin: 0;
+  color: var(--foreground);
+  font-family: var(--font-mono, ui-monospace, "Cascadia Mono", Consolas, monospace);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.room-step-more .room-step-result {
+  color: var(--muted-foreground);
+}

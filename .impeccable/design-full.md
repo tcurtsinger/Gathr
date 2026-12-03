@@ -235,8 +235,12 @@ apart.
   schedule's short name, not its words). A click opens Memory at the note's
   place, the tool's or skill's page in Plugins, or the schedule in Scheduled.
 - **Steps:** all of a turn's tool runs and working notes are one quiet line with a chevron, "Read 4 files,
-  ran 2 commands, fetched 1 page", "Ran 14 steps", or "5 steps so far" while it runs; a click lists them in order,
-  a failed one in the danger colour with its first line of output under it (a failed turn's list starts open).
+  ran 2 commands, fetched 1 page", "Ran 14 steps", or "5 steps so far" while it runs; a click lists the agent's
+  notes in order, each with the same chevron and a quiet count, "3 steps, 1 failed", that opens the steps after it
+  (the last group while the turn runs, and in a failed turn each group with a failed step, start open). A step is
+  one line: the engine's title, a command's name ("git log", "grep"), or the tool and a file's name; one with more
+  opens to the command whole and what came back, in mono. A failed one is in the danger colour with its first
+  line of output under it (a failed turn's list starts open).
   Gathr's own calls the card already shows (a kept line, a shown block, a proposal) and the engine's tool search
   are neither counted nor listed, and an MCP tool reads "espn · get roster", never `mcp__…`. A card with nothing
   else to list has no line. The card of the files a turn changed (`ui/src/room/FilesCard.tsx`) shows once the turn
