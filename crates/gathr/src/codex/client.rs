@@ -16,10 +16,13 @@ pub struct Client {
 }
 
 impl Client {
-    pub async fn start(program: &Path, folder: &Path) -> Result<Self, String> {
+    /// Codex in the account's `folder`, on Bedrock's provider for a Bedrock account.
+    pub async fn start(program: &Path, folder: &Path, bedrock: bool) -> Result<Self, String> {
         std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
         let env = command::env(std::env::vars_os(), folder);
-        let (engine, lines) = Engine::start(program, &command::args(None), env, folder)
+        let mut args = command::args(None);
+        args.extend(command::bedrock(bedrock, None));
+        let (engine, lines) = Engine::start(program, &args, env, folder)
             .map_err(|e| format!("Codex did not start from {}: {e}", program.display()))?;
         let (session, first) = Session::handshake();
         let mut client = Self {

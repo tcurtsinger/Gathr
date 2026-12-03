@@ -154,6 +154,20 @@ async fn start(
     body: Option<Json<Value>>,
 ) -> Answer {
     let account = find(&s, &t, &account, "Sign-in failed").await?;
+    if account.bedrock() {
+        let given = |field: &str| {
+            let value = body
+                .as_ref()
+                .and_then(|b| b.0[field].as_str())
+                .map(str::trim);
+            value.filter(|v| !v.is_empty()).map(String::from)
+        };
+        let (Some(key), Some(region)) = (given("key"), given("region")) else {
+            let why = "Give the API key and the Region";
+            return Err(failed(StatusCode::BAD_REQUEST, why, &t.0));
+        };
+        return codex::key(s, t, account, key, region).await;
+    }
     if account.engine == "codex" {
         let device = body.is_some_and(|b| b.0["device"] == true);
         return codex::start(s, t, account, device).await;

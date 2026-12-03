@@ -28,6 +28,26 @@ pub const SWITCHES: &[(&str, &str)] = &[
     ("windows.sandbox", "\"mxc\""),
 ];
 
+/// What a Bedrock account's Codex runs on: the provider AWS documents for Codex (its `bedrock-runtime` host), which
+/// takes the key and Region Codex's own login keeps in the account's folder; the Region wins over the person's
+/// `AWS_REGION` (0.166.0, run). AWS's page for Ergo with Codex says web search must be off, and gives Ergo's window,
+/// which Codex doesn't know.
+pub fn bedrock(on: bool, model: Option<&str>) -> Vec<String> {
+    if !on {
+        return Vec::new();
+    }
+    let mut set = vec![
+        r#"model_provider="amazon-bedrock-runtime""#,
+        r#"web_search="disabled""#,
+    ];
+    if model.is_some_and(|m| super::models::ERGO.iter().any(|(id, _)| *id == m)) {
+        set.push("model_context_window=1048568");
+    }
+    set.into_iter()
+        .flat_map(|s| ["-c".to_string(), s.to_string()])
+        .collect()
+}
+
 /// Gathr's tools may hold a call a while: `update_pr` waits for GitHub's new head.
 const TOOL_TIMEOUT_SEC: u32 = 3600;
 
@@ -91,7 +111,7 @@ pub fn outside(entries: &[(String, String)]) -> Vec<String> {
 /// kept (`--ephemeral`), no `config.toml` (`--ignore-user-config`, the login still from `CODEX_HOME`)
 /// and no rules files (`--ignore-rules`), a read-only sandbox in a folder that isn't a repository,
 /// and Gathr's switches as an engine gets them.
-pub fn exec(model: Option<&str>, ask: &str) -> Vec<String> {
+pub fn exec(model: Option<&str>, ask: &str, bedrock: bool) -> Vec<String> {
     let mut args: Vec<String> = [
         "exec",
         "--ephemeral",
@@ -108,6 +128,7 @@ pub fn exec(model: Option<&str>, ask: &str) -> Vec<String> {
     for (key, value) in SWITCHES {
         args.extend(["-c".into(), format!("{key}={value}")]);
     }
+    args.extend(self::bedrock(bedrock, model));
     if let Some(model) = model {
         args.push(format!("--model={model}"));
     }
@@ -138,10 +159,13 @@ pub fn env(
     env
 }
 
-/// Drops `OPENAI_*` and `CODEX_*` (keys, tokens, base URLs, a parent's `CODEX_HOME`).
+/// Drops `OPENAI_*` and `CODEX_*` (keys, tokens, base URLs, a parent's `CODEX_HOME`), and Bedrock's bearer token,
+/// so a Bedrock account runs on its own key.
 fn keep(name: &OsString) -> bool {
     let name = name.to_string_lossy().to_ascii_uppercase();
-    !(name.starts_with("OPENAI_") || name.starts_with("CODEX_"))
+    !(name.starts_with("OPENAI_")
+        || name.starts_with("CODEX_")
+        || name == "AWS_BEARER_TOKEN_BEDROCK")
 }
 
 /// The engine's path: the dev/test override, else Gathr's own copy (0025). Never the person's PATH.
@@ -232,6 +256,7 @@ mod tests {
             ("OPENAI_API_KEY", "k"),
             ("CODEX_HOME", "x"),
             ("Codex_Access_Token", "t"),
+            ("AWS_BEARER_TOKEN_BEDROCK", "b"),
             ("PATH", "p"),
         ];
         let env = env(

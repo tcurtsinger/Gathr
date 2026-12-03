@@ -116,7 +116,7 @@ fn a_chat_with_no_project_has_its_first_agent_as_its_lead_and_a_joiner_as_a_memb
 
 /// Mira, Ann and Zed (removed) on one account, as a database before 0058 might hold them.
 fn agents_sql() -> &'static str {
-    "INSERT INTO accounts VALUES ('acc', 'claude', 'Main', 'main', 1);
+    "INSERT INTO accounts (id, engine, name, name_key, created_ts) VALUES ('acc', 'claude', 'Main', 'main', 1);
      INSERT INTO agents (id, name, name_key, account_id, created_ts) VALUES
          ('mira', 'Mira', 'mira', 'acc', 1), ('ann', 'Ann', 'ann', 'acc', 1);
      INSERT INTO agents (id, name, name_key, account_id, created_ts, removed_ts) VALUES

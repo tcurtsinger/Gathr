@@ -21,8 +21,9 @@ const account = (id: string, name: string): Account => ({
   id,
   name,
   engine: 'claude',
+  kind: null,
+  refused: false,
   login: 'signed_in',
-  expires: null,
   sign_in: null,
 });
 const model = (id: string, name: string): Model => ({

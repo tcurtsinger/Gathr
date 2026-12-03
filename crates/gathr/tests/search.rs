@@ -15,7 +15,7 @@ const T: &str = "test-trace";
 fn store(dir: &TempDir) -> Connection {
     let conn = gathr::db::open(&dir.0.join("gathr.db")).unwrap();
     conn.execute_batch(
-        "INSERT INTO accounts VALUES ('acc', 'claude', 'Main', 'main', 1);
+        "INSERT INTO accounts (id, engine, name, name_key, created_ts) VALUES ('acc', 'claude', 'Main', 'main', 1);
          INSERT INTO agents (id, name, name_key, account_id, created_ts) VALUES ('ann', 'Ann', 'ann', 'acc', 1);
          INSERT INTO chats (id, title, created_ts) VALUES ('road', 'Gravel road', 1), ('other', 'Other', 2);",
     )

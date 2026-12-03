@@ -91,10 +91,12 @@ impl Session {
         (session, first)
     }
 
-    /// The handshake alone, for asking the engine something without a thread (models, sign-in).
+    /// The handshake alone, for asking the engine something without a thread (models, sign-in). Codex takes an
+    /// `amazonBedrock` login only with its experimental API on (0.166.0).
     pub fn handshake() -> (Session, Value) {
-        let (mut session, first) = Session::open(Opening::default());
+        let (mut session, mut first) = Session::open(Opening::default());
         session.opening = None;
+        first["params"]["capabilities"] = json!({ "experimentalApi": true });
         (session, first)
     }
 
@@ -304,7 +306,7 @@ impl Session {
                 json!({"cursor":cursor,"includeHidden":false}),
             )));
         }
-        let rows = super::models::listed(&std::mem::take(&mut self.models))?;
+        let rows = super::models::listed(&std::mem::take(&mut self.models), false)?;
         let opening = self.opening.as_mut().ok_or("Codex has no thread to open")?;
         let model = rows
             .iter()

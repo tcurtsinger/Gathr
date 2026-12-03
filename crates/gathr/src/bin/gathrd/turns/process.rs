@@ -203,6 +203,8 @@ impl Task {
         let first = if codex {
             args = gathr::codex::command::args(Some((&url, assigned.approvals)));
             args.extend(gathr::codex::command::outside(&outside));
+            let model = assigned.model.as_deref();
+            args.extend(gathr::codex::command::bedrock(assigned.bedrock, model));
             let opening = gathr::codex::rpc::Opening {
                 resume: session.clone(),
                 cwd: cwd.display().to_string(),

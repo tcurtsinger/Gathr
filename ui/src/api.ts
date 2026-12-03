@@ -492,8 +492,9 @@ export interface Account {
   id: string;
   name: string;
   engine: string;
+  kind: 'bedrock' | null;
+  refused: boolean;
   login: string;
-  expires: string | null;
   /** A sign-in from Settings: waiting (its page, `paste`, a device's `user_code`), or failed with why and a reference. */
   sign_in:
     | { state: 'waiting'; url?: string; paste?: boolean; user_code?: string }
@@ -813,15 +814,14 @@ export const api = {
   engine: (engine: string) => call<Engine>('Engine', 'GET', `/api/engines/${engine}`),
   checkEngine: (engine: string) => call<unknown>('Update', 'POST', `/api/engines/${engine}/update`),
   accounts: () => call<{ accounts: Account[] }>('Accounts', 'GET', '/api/accounts').then((a) => a.accounts),
-  addAccount: (engine: string, name: string) =>
-    call<Account>('Add', 'POST', '/api/accounts', { engine, name }),
+  addAccount: (engine: string, name: string, kind?: string) =>
+    call<Account>('Add', 'POST', '/api/accounts', { engine, name, kind }),
   renameAccount: (account: string, name: string) =>
     call<Account>('Rename', 'PATCH', `/api/accounts/${account}`, { name }),
   removeAccount: (account: string) => call<unknown>('Remove', 'DELETE', `/api/accounts/${account}`),
   signOut: (account: string) => call<unknown>('Sign out', 'POST', `/api/accounts/${account}/sign-out`),
-  /** With `device`, a device code instead of the browser page (0033). */
-  signIn: (account: string, device?: boolean) =>
-    call<unknown>('Sign-in', 'POST', `/api/accounts/${account}/sign-in`, device ? { device } : undefined),
+  signIn: (account: string, given?: { device: true } | { key: string; region: string }) =>
+    call<unknown>('Sign-in', 'POST', `/api/accounts/${account}/sign-in`, given),
   signInCode: (account: string, code: string) =>
     call<unknown>('Sign-in', 'POST', `/api/accounts/${account}/sign-in/code`, { code }),
   cancelSignIn: (account: string) => call<unknown>('Cancel', 'DELETE', `/api/accounts/${account}/sign-in`),

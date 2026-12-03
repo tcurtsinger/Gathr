@@ -16,9 +16,18 @@ pub struct Account {
     pub id: String,
     pub name: String,
     pub engine: String,
+    /// How it signs in when not by its engine's own sign-in: [`BEDROCK`].
+    pub kind: Option<String>,
 }
 
+/// A Codex account on an Amazon Bedrock API key, which Codex keeps in the account's folder.
+pub const BEDROCK: &str = "bedrock";
+
 impl Account {
+    pub fn bedrock(&self) -> bool {
+        self.kind.as_deref() == Some(BEDROCK)
+    }
+
     /// The engine's own folder for this account: `CLAUDE_CONFIG_DIR` for Claude Code. Named by
     /// id, so a rename never moves a login.
     pub fn folder(&self, data: &DataDir) -> PathBuf {
@@ -39,6 +48,8 @@ pub enum Refused {
     Unknown,
     /// The engine has no driver.
     Engine,
+    /// No such kind for the engine.
+    Kind,
 }
 
 impl Refused {
@@ -49,19 +60,21 @@ impl Refused {
             Refused::Taken => "That name is taken.",
             Refused::Unknown => "no such account",
             Refused::Engine => "Choose Claude Code or Codex",
+            Refused::Kind => "Amazon Bedrock is a Codex account",
         }
     }
 }
 
 pub type Changed = Result<Result<Account, Refused>, Error>;
 
-const COLUMNS: &str = "SELECT id, name, engine FROM accounts";
+const COLUMNS: &str = "SELECT id, name, engine, kind FROM accounts";
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
     Ok(Account {
         id: r.get(0)?,
         name: r.get(1)?,
         engine: r.get(2)?,
+        kind: r.get(3)?,
     })
 }
 
@@ -79,9 +92,12 @@ pub fn get(conn: &Connection, id: &str) -> Result<Option<Account>, Error> {
     Ok(found)
 }
 
-pub fn add(conn: &Connection, engine: &str, name: &str) -> Changed {
+pub fn add(conn: &Connection, engine: &str, name: &str, kind: Option<&str>) -> Changed {
     if !matches!(engine, "claude" | "codex") {
         return Ok(Err(Refused::Engine));
+    }
+    if kind.is_some_and(|k| k != BEDROCK || engine != "codex") {
+        return Ok(Err(Refused::Kind));
     }
     let name = match checked(name) {
         Ok(name) => name,
@@ -91,15 +107,17 @@ pub fn add(conn: &Connection, engine: &str, name: &str) -> Changed {
         id: ids::span_id(),
         name: name.to_string(),
         engine: engine.to_string(),
+        kind: kind.map(String::from),
     };
     let added = conn.execute(
-        "INSERT INTO accounts (id, engine, name, name_key, created_ts) VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO accounts (id, engine, name, name_key, created_ts, kind) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![
             account.id,
             account.engine,
             account.name,
             key(name),
-            ids::now_us()
+            ids::now_us(),
+            account.kind
         ],
     );
     taken_or(added.map(|_| account))

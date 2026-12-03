@@ -14,6 +14,14 @@ struct File {
     #[serde(rename = "OPENAI_API_KEY", default)]
     key: Present,
     tokens: Option<Tokens>,
+    /// Amazon Bedrock's API key, from Codex's own `amazonBedrock` login.
+    bedrock_api_key: Option<Bedrock>,
+}
+
+#[derive(Deserialize)]
+struct Bedrock {
+    #[serde(default)]
+    api_key: Present,
 }
 
 #[derive(Deserialize)]
@@ -37,7 +45,7 @@ pub fn credentials(folder: &Path) -> PathBuf {
     folder.join("auth.json")
 }
 
-/// Signed in when the file holds a refresh token or a key; signed out when it's missing.
+/// Signed in when the file holds a refresh token or a key, OpenAI's or Bedrock's; signed out when it's missing.
 pub fn status(folder: &Path) -> Login {
     let text = match std::fs::read_to_string(credentials(folder)) {
         Ok(text) => text,
@@ -45,7 +53,11 @@ pub fn status(folder: &Path) -> Login {
         Err(_) => return Login::Unknown,
     };
     match serde_json::from_str::<File>(&text) {
-        Ok(file) if file.key.0 || file.tokens.as_ref().is_some_and(|t| t.refresh_token.0) => {
+        Ok(file)
+            if file.key.0
+                || file.tokens.as_ref().is_some_and(|t| t.refresh_token.0)
+                || file.bedrock_api_key.as_ref().is_some_and(|b| b.api_key.0) =>
+        {
             Login::SignedIn
         }
         Ok(_) => Login::SignedOut,
@@ -79,5 +91,16 @@ mod tests {
             Login::SignedOut
         );
         assert_eq!(with(Some("{\"OPENAI_API")), Login::Unknown);
+    }
+
+    #[test]
+    fn a_bedrock_key_is_signed_in_and_an_empty_one_is_not() {
+        let bedrock = |key: &str| {
+            format!(
+                r#"{{"auth_mode":"bedrockApiKey","OPENAI_API_KEY":null,"bedrock_api_key":{{"api_key":"{key}","region":"us-west-2"}}}}"#
+            )
+        };
+        assert_eq!(with(Some(&bedrock("made-up"))), Login::SignedIn);
+        assert_eq!(with(Some(&bedrock(""))), Login::SignedOut);
     }
 }

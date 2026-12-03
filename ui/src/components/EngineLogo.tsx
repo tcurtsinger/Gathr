@@ -13,6 +13,15 @@ export function EngineLogo({ engine, className }: { engine: string; className?: 
   return Logo ? <Logo className={className} /> : null;
 }
 
+/** Amazon Bedrock's mark: a placeholder, a rounded square with its initial, until its own. */
+export function BedrockLogo({ className }: { className?: string }) {
+  return (
+    <span className={`bedrock-logo ${className ?? ''}`} aria-hidden="true">
+      B
+    </span>
+  );
+}
+
 /** An app outside Gathr, from the name it gave: its brand, and the engine whose logo it shows. */
 function brandOf(app: string): { name: string; engine?: string } {
   if (/claude/i.test(app)) return { name: 'Claude', engine: 'claude' };

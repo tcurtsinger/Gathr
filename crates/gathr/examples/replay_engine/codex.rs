@@ -32,6 +32,16 @@ pub fn run() {
         let result = match v["method"].as_str().unwrap_or_default() {
             "initialize" => json!({"userAgent":"gathr/0.166.0 (test)"}),
             "initialized" => continue,
+            "account/login/start" if p["type"] == "amazonBedrock" => {
+                let key = json!({"api_key":p["apiKey"], "region":p["region"]});
+                let auth = json!({"auth_mode":"bedrockApiKey", "OPENAI_API_KEY":null, "bedrock_api_key":key});
+                std::fs::write(folder.join("auth.json"), auth.to_string()).unwrap();
+                send(&json!({"id":v["id"], "result":{"type":"amazonBedrock"}}));
+                send(
+                    &json!({"method":"account/login/completed", "params":{"loginId":null, "success":true, "error":null}}),
+                );
+                continue;
+            }
             "account/login/start" => {
                 let device = p["type"] == "chatgptDeviceCode";
                 let result = if device {

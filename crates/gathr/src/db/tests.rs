@@ -410,3 +410,24 @@ fn a_chat_from_before_time_limits_has_none_and_takes_one() {
     let history = crate::store::history(&conn, "c").unwrap();
     assert_eq!(history["timer"]["minutes"], 90);
 }
+
+/// 0093 adds how an account signs in: an account from 0092 has no kind, and a Bedrock one can be added.
+#[test]
+fn an_account_from_before_kinds_has_none() {
+    let path = temp_db("kind");
+    let conn = Connection::open(&path).unwrap();
+    for sql in &MIGRATIONS[..92] {
+        conn.execute_batch(sql).unwrap();
+    }
+    conn.execute_batch(
+        "PRAGMA user_version = 92;
+         INSERT INTO accounts VALUES ('acc', 'codex', 'Work', 'work', 1);",
+    )
+    .unwrap();
+    drop(conn);
+    let conn = open(&path).unwrap();
+    let work = crate::accounts::get(&conn, "acc").unwrap().unwrap();
+    assert_eq!(work.kind, None);
+    let team = crate::accounts::add(&conn, "codex", "Team", Some("bedrock"));
+    assert!(team.unwrap().unwrap().bedrock());
+}

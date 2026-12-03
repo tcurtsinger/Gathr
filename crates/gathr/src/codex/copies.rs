@@ -154,7 +154,7 @@ fn install(
             crate::platform::move_folder(&unpacked, &folder).map_err(disk)?;
             placed = true;
             let scratch = staging.join("probe");
-            let mut client = super::client::Client::start(&storage.path(version), &scratch)
+            let mut client = super::client::Client::start(&storage.path(version), &scratch, false)
                 .await
                 .map_err(failed("probe"))?;
             let said = client.version.clone();

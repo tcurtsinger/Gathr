@@ -1,28 +1,49 @@
 import { LoaderCircle, Plus } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { api, downloading, type Engine, Failure, notInstalled } from '../api';
 import { useCard } from '../components/Corner';
+import { DialogMenuContent } from '../components/DialogMenu';
 import { EngineLogo } from '../components/EngineLogo';
-import { Accounts, engines } from './Accounts';
+import { Accounts, engines, type Kind, KindLogo, kinds } from './Accounts';
 import { Group, Page, Row } from './Row';
 import './engines.css';
 
-/** Settings > Engines: the accounts, then each engine's program once. */
+/** Settings > Engines: the accounts, then each engine's program once. Add picks what the new account is. */
 export function Engines() {
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<Kind | null>(null);
+  const [host, setHost] = useState<HTMLElement | null>(null);
+  const place = useCallback((b: HTMLButtonElement | null) => setHost(b?.closest('dialog') ?? null), []);
   return (
     <Page
       title="Engines"
       line="Accounts and engine versions."
       action={
-        <Button type="button" variant="outline" disabled={adding} onClick={() => setAdding(true)}>
-          <Plus />
-          Add
-        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button ref={place} type="button" variant="outline" disabled={!!adding}>
+              <Plus />
+              Add
+            </Button>
+          </DropdownMenuTrigger>
+          <DialogMenuContent
+            host={host}
+            align="end"
+            sideOffset={8}
+            onCloseAutoFocus={(e) => e.preventDefault()}
+          >
+            {kinds.map((kind) => (
+              <DropdownMenuItem key={kind.label} onSelect={() => setAdding(kind)}>
+                <KindLogo of={kind} />
+                {kind.label}
+              </DropdownMenuItem>
+            ))}
+          </DialogMenuContent>
+        </DropdownMenu>
       }
     >
-      <Accounts adding={adding} onAdded={() => setAdding(false)} />
+      <Accounts adding={adding} onAdded={() => setAdding(null)} />
       <Group title="Versions" />
       <div className="settings-rows settings-top">
         {engines.map(([id, name]) => (

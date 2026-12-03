@@ -47,8 +47,6 @@ pub use process::CLOSE_GRACE;
 
 /// How often a turn waiting for sign-in looks at the login again.
 const SIGN_IN_POLL: Duration = Duration::from_secs(2);
-/// Where the login isn't in a file (macOS), a refused login is tried again after this long.
-const REFUSED_RETRY: Duration = Duration::from_secs(60);
 
 /// What a turn is: its chat, its id, the trace its reference finds, and the agent it's for.
 #[derive(Clone)]
@@ -80,6 +78,8 @@ struct Assignment {
     agent: Option<String>,
     account: String,
     engine: String,
+    /// A Codex account on Amazon Bedrock.
+    bedrock: bool,
     folder: PathBuf,
     model: Option<String>,
     effort: Option<String>,
@@ -200,9 +200,6 @@ struct Task {
     last_stderr: Option<String>,
     turn: Option<Running>,
     queue: VecDeque<Queued>,
-    /// The account folder whose login the engine refused, its login file then, and when: held
-    /// as signed out until the file changes, so a refused login doesn't start an engine every poll.
-    refused: Option<(PathBuf, Option<std::time::SystemTime>, Instant)>,
     /// Messages sent into a turn under way that the engine hasn't read yet: their id and text.
     unread: Vec<(String, String, gathr::words::Opened)>,
     /// The model the agent's last main-session call named: whose window its context is in.
@@ -263,7 +260,6 @@ pub async fn run(
         last_stderr: None,
         turn: None,
         queue: VecDeque::new(),
-        refused: None,
         unread: Vec::new(),
         context_model: None,
         point_model: None,
@@ -347,11 +343,6 @@ pub async fn run(
             _ = stall_look.tick(), if task.turn.is_some() => task.check_stall(),
         }
     }
-}
-
-/// When the login file last changed; `None` when there's none.
-fn login_stamp(file: &std::path::Path) -> Option<std::time::SystemTime> {
-    std::fs::metadata(file).and_then(|m| m.modified()).ok()
 }
 
 async fn next(lines: &mut Option<mpsc::UnboundedReceiver<Line>>) -> Option<Line> {
@@ -809,6 +800,7 @@ impl Task {
                   team,
                   plugins| Assignment {
             folder: account.folder(&self.chats.data),
+            bedrock: account.bedrock(),
             account: account.id,
             engine: account.engine,
             agent,
@@ -894,24 +886,9 @@ impl Task {
             .map_or("claude", |a| a.engine.as_str())
     }
 
-    fn credentials(folder: &std::path::Path) -> PathBuf {
-        if folder.file_name().is_some_and(|n| n == "codex") {
-            gathr::codex::login::credentials(folder)
-        } else {
-            login::credentials(folder)
-        }
-    }
-
     async fn login(&mut self, folder: &std::path::Path) -> Login {
-        let file = Self::credentials(folder);
-        if let Some((_, stamp, when)) = self.refused.as_ref().filter(|r| r.0 == folder) {
-            let (stamp, when) = (*stamp, *when);
-            let unchanged = login_stamp(&file) == stamp;
-            let file_based = stamp.is_some() || !cfg!(target_os = "macos");
-            if unchanged && (file_based || when.elapsed() < REFUSED_RETRY) {
-                return Login::SignedOut;
-            }
-            self.refused = None;
+        if self.chats.refused(folder) {
+            return Login::SignedOut;
         }
         self.chats.login_status(folder).await.0
     }

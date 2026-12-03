@@ -33,7 +33,8 @@ The turn boundary uses a `Driver` enum and shared `Frame` values, not the origin
 [0033](archive/decisions/0033-codex-driver.md).
 
 Gathr owns and updates both engine copies; an installed app waits for its checked copy.
-Each account has its own `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, never a copied personal login.
+Each account has its own `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, never a copied personal login. An Amazon Bedrock
+account is a Codex account of kind `bedrock`, signed in with an API key Codex keeps in its folder, running Ergo 1.0.
 Agents select an account, live model/effort options and an approval mode. Account isolation and gates are built;
 a background login watcher is not built yet. The account's own connectors and MCP tools stay off, and
 Codex's plugins and apps: an agent gets the tools and skills added in Gathr.
