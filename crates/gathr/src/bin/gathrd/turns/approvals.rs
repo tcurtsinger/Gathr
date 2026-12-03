@@ -75,7 +75,7 @@ impl Task {
     }
 
     /// The engine's own caller of Gathr's tools: its agent and chat.
-    fn caller(&self) -> Option<crate::tools::Caller> {
+    pub(super) fn caller(&self) -> Option<crate::tools::Caller> {
         let pass = self.pass.as_ref()?;
         self.chats.passes.caller(&pass.token)
     }

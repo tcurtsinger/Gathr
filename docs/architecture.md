@@ -21,8 +21,9 @@ the chat's lines the agent hasn't heard, and `@Name` in an agent's words wakes t
 ([0081](archive/decisions/0081-agents-hear-the-room-and-name-each-other.md)), and quoting a member's line (`> Name: …`)
 wakes that member too. Switching closes the old process gently;
 after compaction, the conversation's next turn hears the chat's last lines, then what the agent had in hand from Gathr's
-record of its steps (`in_hand.rs`): what it changed against the main line, in its worktree and each checkout its steps
-named (under the checkout's folder), and the files it named most, those of another checkout on a line after its folder.
+record of its steps (`in_hand.rs`): what it changed against the main line, in its worktree and each checkout in its own
+folder its steps named (under the checkout's folder), and the files it named most, those of another checkout on a line
+after its folder.
 The same record says where an agent works for the code tools: every git checkout its steps name, newest first.
 Stop uses the provider's interrupt; an engine that hasn't ended the turn 10 s later is closed as shutdown
 closes one, and the agent's next turn resumes the conversation on a new engine.

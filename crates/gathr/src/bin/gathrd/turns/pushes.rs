@@ -51,14 +51,17 @@ impl Task {
                 let _ = reply.send(true);
                 return;
             }
+            // Why, as the hook gives it for the agent's own file tools.
+            let data = self.chats.data.path();
+            let asked = (self.caller()).and_then(|c| {
+                gathr::approvals::ask("Edit", &input, &c.folders, data, c.from_before)
+            });
+            let asked = asked.unwrap_or(gathr::approvals::OUTSIDE);
             let file = input["file_path"].as_str().unwrap_or_default();
             let cover = gathr::approvals::cover(std::path::Path::new(file));
-            let why = format!(
-                "{} {}",
-                gathr::approvals::GATHR_ASKS,
-                gathr::approvals::OUTSIDE
-            );
-            let why = match cover.and_then(|c| c.said()) {
+            let said = cover.filter(|_| asked == gathr::approvals::OUTSIDE);
+            let why = format!("{} {asked}", gathr::approvals::GATHR_ASKS);
+            let why = match said.and_then(|c| c.said()) {
                 Some(said) => format!("{why}. {said}"),
                 None => why,
             };

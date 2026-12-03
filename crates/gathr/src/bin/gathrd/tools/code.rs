@@ -288,15 +288,21 @@ impl Tools {
 
     async fn changes(&self, caller: &Caller, ask: Changes) -> Result<String, String> {
         let team = self.team(caller, None, true).await?;
-        let mut agents = match ask.of.as_deref() {
-            Some(of) => match named(&team.agents, of) {
-                Ok(at) => vec![&team.agents[at]],
-                Err(said) => return Ok(said),
-            },
-            None => team.agents.iter().collect(),
-        };
+        let mut agents: Vec<&Agent> = team.agents.iter().collect();
         // The caller first, as "You".
         agents.sort_by_key(|a| caller.agent.as_ref() != Some(&a.id));
+        let mut lists = owned(&agents);
+        if let Some(of) = ask.of.as_deref() {
+            let them = match named(&team.agents, of) {
+                Ok(at) => &team.agents[at],
+                Err(said) => return Ok(said),
+            };
+            let at = agents.iter().position(|a| a.id == them.id);
+            lists
+                .iter_mut()
+                .enumerate()
+                .for_each(|(i, l)| l.retain(|_| Some(i) == at));
+        }
         let whole = ask.within.as_deref().and_then(full);
         let only = match &whole {
             Some(path) => match top(path) {
@@ -305,33 +311,33 @@ impl Tools {
             },
             None => None,
         };
+        if let Some(only) = &only {
+            lists.iter_mut().for_each(|l| l.retain(|d| d == only));
+            // In no agent's folder and named by no step: still the one asked for.
+            if lists.iter().all(Vec::is_empty) {
+                lists.last_mut().expect("nobody's").push(only.clone());
+            }
+        }
         let (mut trees, mut left) = (Vec::new(), Vec::new());
-        for a in agents {
-            let name = match caller.agent.as_ref() == Some(&a.id) {
-                true => "You".to_string(),
-                false => a.name.clone(),
+        for (i, mut dirs) in lists.into_iter().enumerate() {
+            let a = agents.get(i);
+            let name = match a {
+                Some(a) if caller.agent.as_ref() == Some(&a.id) => "You".to_string(),
+                Some(a) => a.name.clone(),
+                None => String::new(),
             };
-            let mut dirs: Vec<&PathBuf> = a.tree.iter().collect();
-            dirs.extend(a.named.iter().filter(|d| Some(*d) != a.tree.as_ref()));
-            dirs.retain(|d| only.as_ref().is_none_or(|only| only == *d));
-            let most = gathr::code::CHECKOUTS + usize::from(a.tree.is_some());
+            let tree = a.and_then(|a| a.tree.as_ref());
+            let most = gathr::code::CHECKOUTS + usize::from(tree.is_some());
             if dirs.len() > most {
-                left.push(format!("{name} {}", dirs.len() - most));
+                let whose = if name.is_empty() { "elsewhere" } else { &name };
+                left.push(format!("{whose} {}", dirs.len() - most));
                 dirs.truncate(most);
             }
-            trees.extend(dirs.into_iter().map(|d| gathr::code::Tree {
+            trees.extend(dirs.into_iter().map(|dir| gathr::code::Tree {
                 name: name.clone(),
-                dir: d.clone(),
-                named: Some(d) != a.tree.as_ref(),
-            }));
-        }
-        if let (Some(only), true) = (&only, trees.is_empty()) {
-            let (name, dir) = ("You".to_string(), only.clone());
-            trees.push(gathr::code::Tree {
-                name,
+                named: Some(&dir) != tree,
                 dir,
-                named: true,
-            });
+            }));
         }
         let (Some(project), false) = (team.project, trees.is_empty()) else {
             return Ok("No agent in this chat has a git worktree.".into());
@@ -379,7 +385,8 @@ impl Tools {
                         true => gathr::in_hand::steps(c, &chat, &m.agent)?,
                         false => Vec::new(),
                     };
-                    agents.push((m.agent, m.name, tree, steps));
+                    let own = gathr::folders::place(c, &data, &chat, &m.agent)?.agent;
+                    agents.push((m.agent, m.name, tree, steps, own));
                 }
                 let project = tree.project.map(|p| p.path);
                 Ok::<_, gathr::Error>((id.flatten(), project, agents))
@@ -389,12 +396,15 @@ impl Tools {
             .map_err(|e| e.to_string())?;
         let id = id.ok_or("this chat has no project, so there is no code index")?;
         let agents = tokio::task::spawn_blocking(move || {
-            let agents = agents.into_iter().map(|(id, name, tree, steps)| Agent {
-                named: gathr::in_hand::checkouts(&steps, top),
-                id,
-                name,
-                tree,
-            });
+            let agents = agents
+                .into_iter()
+                .map(|(id, name, tree, steps, own)| Agent {
+                    named: gathr::in_hand::checkouts(&steps, top),
+                    own: real(&own),
+                    id,
+                    name,
+                    tree,
+                });
             agents.collect::<Vec<_>>()
         })
         .await
@@ -459,13 +469,41 @@ struct Team {
     agents: Vec<Agent>,
 }
 
-/// An agent of the chat: its id and name, its Gathr worktree when that is a git checkout, and the
-/// checkouts its steps name, newest first (read only for those `team` was asked about).
+/// An agent of the chat: its id and name, its Gathr worktree when that is a git checkout, the
+/// checkouts its steps name, newest first (read only for those `team` was asked about), and its
+/// own folder.
 struct Agent {
     id: String,
     name: String,
     tree: Option<PathBuf>,
     named: Vec<PathBuf>,
+    own: PathBuf,
+}
+
+/// Every checkout of the chat (each agent's Gathr worktree and every one any agent's steps name)
+/// once, under its owner, as `agents` are ordered, and last those of no agent: the Gathr worktree
+/// first, then those its owner's steps name, newest first, then those only others' steps name. A
+/// checkout is the agent's whose Gathr worktree it is or whose own folder it is in: looking at
+/// one is not changing it.
+fn owned(agents: &[&Agent]) -> Vec<Vec<PathBuf>> {
+    let owner = |dir: &PathBuf| {
+        let tree = agents.iter().position(|a| a.tree.as_ref() == Some(dir));
+        tree.or_else(|| agents.iter().position(|a| dir.starts_with(&a.own)))
+    };
+    let mut lists: Vec<Vec<PathBuf>> = agents
+        .iter()
+        .map(|a| a.tree.iter().cloned().collect())
+        .collect();
+    lists.push(Vec::new());
+    let named = (agents.iter().enumerate()).flat_map(|(i, a)| a.named.iter().map(move |d| (i, d)));
+    let (own, others): (Vec<_>, Vec<_>) = named.partition(|(i, d)| owner(d) == Some(*i));
+    for (_, dir) in own.into_iter().chain(others) {
+        let list = &mut lists[owner(dir).unwrap_or(agents.len())];
+        if !list.contains(dir) {
+            list.push(dir.clone());
+        }
+    }
+    lists
 }
 
 /// The checkout an answer is from: the project's store, its folder and files, the full path asked

@@ -70,7 +70,7 @@ pub async fn view(
     Ok(Some(files))
 }
 
-fn chunks(paths: &[String]) -> Vec<&[String]> {
+pub(super) fn chunks(paths: &[String]) -> Vec<&[String]> {
     let mut out = Vec::new();
     let (mut start, mut chars) = (0, 0);
     for (i, p) in paths.iter().enumerate() {

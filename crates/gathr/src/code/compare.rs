@@ -12,6 +12,7 @@ use rusqlite::{Connection, OptionalExtension};
 use super::answer::{MOST, cut, relative, under};
 use super::{LARGEST, indexed, store};
 use crate::changes::{Change, File, Kind, MOST_FILES};
+use crate::platform::env::Vars;
 
 const LIMIT: Duration = Duration::from_secs(30);
 
@@ -40,6 +41,8 @@ struct Read {
     now: BTreeMap<String, String>,
     /// The blob and size at the base of each changed file it compares, by its path there.
     base: HashMap<String, (String, u64)>,
+    /// git's environment in its folder.
+    env: Vars,
 }
 
 /// What the checkouts `trees` changed, in their order, with the symbols new, changed or gone in
@@ -113,8 +116,8 @@ async fn compared(
 ) -> Result<Vec<Told>, String> {
     let mut set = tokio::task::JoinSet::new();
     for (i, tree) in trees.into_iter().enumerate() {
-        let project = project.to_path_buf();
-        set.spawn(async move { (i, read(&project, tree).await) });
+        let (project, within) = (project.to_path_buf(), within.clone());
+        set.spawn(async move { (i, read(&project, tree, within.as_deref()).await) });
     }
     let mut reads = Vec::new();
     while let Some(done) = set.join_next().await {
@@ -137,20 +140,22 @@ async fn compared(
             .filter(|b| r.base.values().any(|own| own == *b) && taken.insert(b.0.clone()))
             .cloned()
             .collect();
-        let dir = r.dir.clone();
-        asked.spawn(async move { blobs(&dir, &wanted).await });
+        let (dir, env) = (r.dir.clone(), r.env.clone());
+        asked.spawn(async move { blobs(&dir, &env, &wanted).await });
     }
     let mut blobs = HashMap::new();
     while let Some(got) = asked.join_next().await {
         blobs.extend(got.map_err(|e| format!("a checkout wasn't read: {e}"))?);
     }
     let store = store.to_path_buf();
-    tokio::task::spawn_blocking(move || told(&store, reads, &missing, blobs, within, sigs))
+    tokio::task::spawn_blocking(move || told(&store, reads, &missing, blobs, sigs))
         .await
         .map_err(|e| format!("the code index failed: {e}"))?
 }
 
-async fn read(project: &Path, tree: Tree) -> Read {
+/// A checkout's change, of files `within` only, and the blobs that tell it by symbol: none when it
+/// changed nothing there. git's environment is worked out once for all its calls.
+async fn read(project: &Path, tree: Tree, within: Option<&str>) -> Read {
     let mut read = Read {
         name: tree.name,
         dir: tree.dir,
@@ -158,15 +163,27 @@ async fn read(project: &Path, tree: Tree) -> Read {
         change: Err(String::new()),
         now: BTreeMap::new(),
         base: HashMap::new(),
+        env: Vars::new(),
     };
-    let change = match crate::changes::list(project, &read.dir, MOST_FILES).await {
+    let listed = match crate::files::git_env(&read.dir, std::env::vars_os().collect()).await {
+        Ok(env) => {
+            read.env = env;
+            let listed = crate::changes::list_with(project, &read.dir, MOST_FILES, &read.env);
+            listed.await.map_err(|e| e.to_string())
+        }
+        Err(e) => Err(e),
+    };
+    let mut change = match listed {
         Ok(change) => change,
         Err(e) => {
-            read.change = Err(e.to_string());
+            read.change = Err(e);
             return read;
         }
     };
-    let now: HashSet<String> = (change.files.iter())
+    change.files.retain(|f| {
+        under(&f.path, within) || (f.from.as_deref()).is_some_and(|w| under(w, within))
+    });
+    let now: Vec<String> = (change.files.iter())
         .filter(|f| f.kind != Kind::Deleted && !f.binary && indexed(&f.path))
         .map(|f| f.path.clone())
         .collect();
@@ -179,13 +196,13 @@ async fn read(project: &Path, tree: Tree) -> Read {
             was.push(path.to_string());
         }
     }
-    let (viewed, listed) = tokio::join!(
-        super::view(&read.dir, |p| now.contains(p)),
-        ls_tree(&read.dir, &change.base, &was)
+    let (hashed, listed) = tokio::join!(
+        hashes(&read.dir, &read.env, &now),
+        ls_tree(&read.dir, &read.env, &change.base, &was)
     );
-    match (viewed, listed) {
-        (Ok(viewed), Ok(listed)) => {
-            read.now = viewed.unwrap_or_default();
+    match (hashed, listed) {
+        (Ok(hashed), Ok(listed)) => {
+            read.now = hashed;
             read.base = listed;
             read.change = Ok(change);
         }
@@ -194,19 +211,37 @@ async fn read(project: &Path, tree: Tree) -> Read {
     read
 }
 
+/// The blob each of `paths` has on the disk now, as git hashes it, by path.
+async fn hashes(
+    dir: &Path,
+    env: &Vars,
+    paths: &[String],
+) -> Result<BTreeMap<String, String>, String> {
+    let mut out = BTreeMap::new();
+    for paths in super::checkout::chunks(paths) {
+        let mut args = vec!["hash-object", "--"];
+        args.extend(paths.iter().map(String::as_str));
+        let hashes = crate::worktree::git_printed(env, dir, &args, LIMIT).await?;
+        for (path, hash) in paths.iter().zip(hashes.lines()) {
+            out.insert(path.clone(), hash.trim().to_string());
+        }
+    }
+    Ok(out)
+}
+
 /// The blob and size of each of `paths` at `base`, by path.
 async fn ls_tree(
     dir: &Path,
+    env: &Vars,
     base: &str,
     paths: &[String],
 ) -> Result<HashMap<String, (String, u64)>, String> {
     if paths.is_empty() {
         return Ok(HashMap::new());
     }
-    let env = crate::files::git_env(dir, std::env::vars_os().collect()).await?;
     let mut args = vec!["--literal-pathspecs", "ls-tree", "-l", "-z", base, "--"];
     args.extend(paths.iter().map(String::as_str));
-    let listed = crate::worktree::git_printed(&env, dir, &args, LIMIT).await?;
+    let listed = crate::worktree::git_printed(env, dir, &args, LIMIT).await?;
     let mut out = HashMap::new();
     for rec in listed.split('\0').filter(|r| !r.is_empty()) {
         let Some((meta, path)) = rec.split_once('\t') else {
@@ -239,18 +274,15 @@ fn missing(store: &Path, blobs: Vec<(String, u64)>) -> Result<Vec<(String, u64)>
 /// The content of `blobs` under `LARGEST`, read from the git of the checkout at `dir` in one call,
 /// by hash; none when git fails or a blob isn't UTF-8 (git's output is read as text, so the sizes
 /// no longer split it).
-async fn blobs(dir: &Path, blobs: &[(String, u64)]) -> HashMap<String, Vec<u8>> {
+async fn blobs(dir: &Path, env: &Vars, blobs: &[(String, u64)]) -> HashMap<String, Vec<u8>> {
     let mut wanted: Vec<&(String, u64)> = blobs.iter().filter(|(_, s)| *s <= LARGEST).collect();
     wanted.truncate(ARGS / 41);
     if wanted.is_empty() {
         return HashMap::new();
     }
-    let Ok(env) = crate::files::git_env(dir, std::env::vars_os().collect()).await else {
-        return HashMap::new();
-    };
     let mut args = vec!["show", "--no-textconv"];
     args.extend(wanted.iter().map(|(h, _)| h.as_str()));
-    let shown = crate::worktree::git_printed(&env, dir, &args, LIMIT).await;
+    let shown = crate::worktree::git_printed(env, dir, &args, LIMIT).await;
     let Ok(shown) = shown.map(String::into_bytes) else {
         return HashMap::new();
     };
@@ -386,7 +418,6 @@ fn told(
     reads: Vec<Read>,
     missing: &[(String, u64)],
     blobs: HashMap<String, Vec<u8>>,
-    within: Option<String>,
     sigs: bool,
 ) -> Result<Vec<Told>, String> {
     let lock = store::lock(store);
@@ -424,13 +455,7 @@ fn told(
                 continue;
             }
         };
-        let mut files: Vec<File> = change.files;
-        files.retain(|f| {
-            under(&f.path, within.as_deref())
-                || f.from
-                    .as_deref()
-                    .is_some_and(|w| under(w, within.as_deref()))
-        });
+        let files: Vec<File> = change.files;
         if files.is_empty() {
             continue;
         }

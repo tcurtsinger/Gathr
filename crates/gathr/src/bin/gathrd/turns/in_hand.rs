@@ -49,10 +49,11 @@ impl Task {
                 let id: Option<Option<String>> =
                     c.query_row(sql, [&chat], |r| r.get(0)).optional()?;
                 let project = gathr::files::tree(c, &data, &chat)?.project.map(|p| p.path);
-                Ok::<_, gathr::Error>((steps, id.flatten().zip(project)))
+                let folder = gathr::folders::place(c, &data, &chat, &agent)?.agent;
+                Ok::<_, gathr::Error>((steps, id.flatten().zip(project), folder))
             })
             .await;
-        let (steps, project) = match read {
+        let (steps, project, folder) = match read {
             Some(Ok(read)) => read,
             failed => return Err(format!("the steps weren't read: {failed:?}")),
         };
@@ -67,8 +68,12 @@ impl Task {
         })
         .await
         .map_err(|e| format!("the files weren't looked at: {e}"))?;
-        // Its Gathr worktree first, then the checkouts its steps name, newest first.
-        let others = named.into_iter().filter(|c| Some(c) != own.as_ref());
+        // Its Gathr worktree first, then the checkouts in its own folder its steps name, newest
+        // first: one it only looked at in a teammate's folder isn't its change.
+        let folder = gathr::folders::real(&folder);
+        let others = named
+            .into_iter()
+            .filter(|c| Some(c) != own.as_ref() && c.starts_with(&folder));
         let others: Vec<_> = others
             .take(gathr::code::CHECKOUTS)
             .map(|dir| (dir, true))

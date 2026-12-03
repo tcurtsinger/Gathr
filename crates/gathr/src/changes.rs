@@ -139,14 +139,23 @@ async fn env(dir: &Path) -> Result<Vars, Error> {
 /// The change in `worktree`, a worktree of `project`: at most `room` files. Blocks on the disk for
 /// new files.
 pub async fn list(project: &Path, worktree: &Path, room: usize) -> Result<Change, Error> {
-    let env = env(worktree).await?;
+    list_with(project, worktree, room, &env(worktree).await?).await
+}
+
+/// `list`, with git's environment in `worktree` (`files::git_env`) already worked out.
+pub(crate) async fn list_with(
+    project: &Path,
+    worktree: &Path,
+    room: usize,
+    env: &Vars,
+) -> Result<Change, Error> {
     let branch = ["rev-parse", "--abbrev-ref", "HEAD"];
     let (base, branch) = tokio::join!(
-        base(project, worktree, &env),
-        git(&env, worktree, &branch, LIMIT)
+        base(project, worktree, env),
+        git(env, worktree, &branch, LIMIT)
     );
     let base = base.map_err(Error::Other)?;
-    let (files, more) = listed(worktree, &base, &[], room, &env).await?;
+    let (files, more) = listed(worktree, &base, &[], room, env).await?;
     Ok(Change {
         branch: branch.unwrap_or_default(),
         base,
