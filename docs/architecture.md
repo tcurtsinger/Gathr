@@ -114,8 +114,8 @@ The assistant's chat (`assistant.rs`): one chat that never ends, its id the `ass
 deleted. The assistant leads it; an agent its words or the person's name joins as a guest and leaves by `send_out`,
 each with a quiet line kept in `stays` (migration 0081); a new assistant takes it over at once, the one before leaving.
 A project the assistant proposes (`proposals.rs`, `gathrd/tools/propose.rs`) is a block of kind `project` in its turn,
-drawn as a card; the person's Make project makes, in one transaction and once only, the project, its first chat and the
-brief there as their message ("From" the assistant under it), whose turn (`opened` `brief`) starts the lead as their
+drawn as a card; the person's Make project makes, in one transaction and once only, the new agents proposed with it,
+the project, its first chat and the brief there as their message ("From" the assistant under it), whose turn (`opened` `brief`) starts the lead as their
 message would. An agent it proposes is a block of kind `agent`; Add agent adds it, in one transaction and once only.
 Words an AI app outside Gathr sends (`send` at `/api/mcp`) are the person's message, sent by their route, with the
 app's name kept in `from_app`; a turn they open is `opened` `app`, and the agent reads one line of Gathr's naming the

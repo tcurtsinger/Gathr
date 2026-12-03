@@ -377,7 +377,7 @@ fn project_change(
             (None, None) if names.len() == 1 => names[0].clone(),
             (None, None) => return refuse("Say who leads, one of the team.".into()),
         };
-        to.team = team(c, &names, &lead)?;
+        to.team = team(c, &names, &lead, &[])?;
     }
     if to == was {
         return refuse(nothing());

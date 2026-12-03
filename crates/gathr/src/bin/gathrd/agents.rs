@@ -239,7 +239,7 @@ fn status(why: &Refused) -> StatusCode {
 }
 
 /// Refused unless the account's engine lists the agent's model with its effort (none set, nothing to check).
-async fn engine_offers(
+pub async fn engine_offers(
     s: &State,
     t: &Trace,
     error: &'static str,

@@ -413,7 +413,7 @@ async fn project(
     let made = db(s, move |c| {
         let name = project_name(c, &ask.name)?;
         let role = |lead| if lead { Role::Supervisor } else { Role::Member };
-        let seats: Vec<(String, Role)> = (team(c, &ask.team, &ask.lead)?.into_iter())
+        let seats: Vec<(String, Role)> = (team(c, &ask.team, &ask.lead, &[])?.into_iter())
             .map(|seat| (seat.agent, role(seat.lead)))
             .collect();
         let made = gathr::projects::create(c, &name, &folder, &seats)?;
