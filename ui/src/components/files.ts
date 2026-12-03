@@ -12,6 +12,9 @@ export const OpenFile = createContext<((path: string, agent?: string) => void) |
  */
 export const OpenLink = createContext<((url: string) => boolean) | undefined>(undefined);
 
+/** A full path on Windows (`C:\…`, `C:/…`) or a Mac (`/Users/…`), never a URL. */
+const LOCAL = /^(?:[A-Za-z]:[\\/]|\/(?!\/))/;
+
 /**
  * The file a link's address names: a full path (`C:\…`, `C:/…`, `/Users/…`), a `file://` address, or a path in the
  * agent's folder, without a line (`:42`, `#L42`). None for a web address or a place in the page.
@@ -21,13 +24,20 @@ export function linkedFile(url: string): string | undefined {
   let path = url;
   if (/^file:/i.test(url)) {
     try {
-      path = decodeURIComponent(url.replace(/^file:(\/\/)?/i, '')).replace(/^\/([A-Za-z]:)/, '$1');
+      path = decodeURIComponent(url.replace(/^file:(\/\/)?/i, '').replace(/[?#].*$/, '')).replace(
+        /^\/([A-Za-z]:)/,
+        '$1',
+      );
     } catch {
       return undefined;
     }
   } else if (/^[a-z][a-z0-9+.-]+:/i.test(url)) return undefined;
   return path.replace(/#L\d.*$/, '').replace(/(:\d+){1,2}$/, '') || undefined;
 }
+
+/** The file an address typed in the browser names: a `file:` address or a full path. None for anything else. */
+export const typedFile = (typed: string) =>
+  /^file:/i.test(typed) || LOCAL.test(typed) ? linkedFile(typed) : undefined;
 
 /** What starts the line naming a file in a message's words (the service's `files::ATTACHED`). */
 export const ATTACHED = 'Attached: ';
@@ -36,8 +46,6 @@ export const MAX_FILES = 10;
 export const MOST = 10 * 1024 * 1024;
 
 const PICTURE = /\.(png|jpe?g|gif|webp)$/i;
-/** A full path on Windows (`C:\…`, `C:/…`) or a Mac (`/Users/…`), never a URL. */
-const LOCAL = /^(?:[A-Za-z]:[\\/]|\/(?!\/))/;
 /**
  * A markdown image, read before markdown does: its path as written. Markdown would read a backslash before
  * punctuation as an escape and end the target at a space, so the target runs to its closing bracket.
