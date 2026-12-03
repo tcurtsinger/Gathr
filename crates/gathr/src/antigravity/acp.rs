@@ -54,7 +54,10 @@ pub fn recorded(line: &Value) -> Value {
     {
         meta.insert("apiKey".into(), "[redacted:named]".into());
     }
-    let servers = line["params"]["mcpServers"].as_array_mut().into_iter().flatten();
+    let servers = line["params"]["mcpServers"]
+        .as_array_mut()
+        .into_iter()
+        .flatten();
     for header in servers.flat_map(|s| s["headers"].as_array_mut().into_iter().flatten()) {
         header["value"] = "[redacted:header]".into();
     }
@@ -203,7 +206,11 @@ impl Session {
         match (asked, error) {
             (Some(Asked::Initialize), None) => {
                 self.version = result["agentInfo"]["version"].as_str().map(String::from);
-                let key = self.opening.as_ref().map(|o| o.key.clone()).unwrap_or_default();
+                let key = self
+                    .opening
+                    .as_ref()
+                    .map(|o| o.key.clone())
+                    .unwrap_or_default();
                 self.next += 1;
                 self.asked.insert(self.next, Asked::Authenticate);
                 read.send.push(authenticate(self.next, &key));
@@ -215,7 +222,8 @@ impl Session {
             (Some(Asked::Authenticate), Some(error)) => {
                 // A key agy can't take at all (none, or one it can't read): a sign-in, as Google's refusal is.
                 read.frames.push(signed_out(said(error)));
-                read.frames.push(Frame::TurnEnd(failed("authentication_failed", said(error))));
+                read.frames
+                    .push(Frame::TurnEnd(failed("authentication_failed", said(error))));
             }
             (Some(asked @ (Asked::Initialize | Asked::Session | Asked::Setting)), Some(error)) => {
                 // Gathr's kinds for an engine that couldn't open: the turn fails and the engine closes.
@@ -236,7 +244,8 @@ impl Session {
                     kind: "turn".into(),
                     message: said(error),
                 });
-                read.frames.push(Frame::TurnEnd(failed("error", said(error))));
+                read.frames
+                    .push(Frame::TurnEnd(failed("error", said(error))));
             }
             _ => read.frames.push(Frame::Other("answer".into())),
         }
@@ -247,7 +256,8 @@ impl Session {
         let mut params = json!({ "cwd": o.cwd, "mcpServers": o.servers });
         // agy says in `initialize` that it takes this (1.5.23); that `session/new` reads it from here is not seen.
         if let Some(instructions) = &o.instructions {
-            params["_meta"] = json!({ "antigravity": { "systemPrompt": { "append": instructions } } });
+            params["_meta"] =
+                json!({ "antigravity": { "systemPrompt": { "append": instructions } } });
         }
         Some(match &o.resume {
             Some(id) => {
@@ -260,25 +270,40 @@ impl Session {
 
     fn opened(&mut self, result: &Value, read: &mut Read) {
         let o = self.opening.clone().unwrap_or_default();
-        let id = result["sessionId"].as_str().map(String::from).or(o.resume.clone());
+        let id = result["sessionId"]
+            .as_str()
+            .map(String::from)
+            .or(o.resume.clone());
         let id = id.unwrap_or_default();
         self.session = Some(id.clone());
         let current = |option: &str| {
             let options = result["configOptions"].as_array().into_iter().flatten();
             let found = options.clone().find(|c| c["id"] == option);
-            found.and_then(|c| c["currentValue"].as_str()).map(String::from)
+            found
+                .and_then(|c| c["currentValue"].as_str())
+                .map(String::from)
         };
         let mode = mode(o.approvals);
         read.frames.push(Frame::Init {
             session_id: id,
-            model: o.model.clone().or_else(|| current("model")).unwrap_or_default(),
+            model: o
+                .model
+                .clone()
+                .or_else(|| current("model"))
+                .unwrap_or_default(),
             tools: Vec::new(),
             permission_mode: mode.into(),
         });
-        let changed = |option: &str, wanted: Option<String>| wanted.filter(|w| current(option).as_ref() != Some(w));
+        let changed = |option: &str, wanted: Option<String>| {
+            wanted.filter(|w| current(option).as_ref() != Some(w))
+        };
         let model = changed("model", o.model.clone()).map(|m| ("model", m));
         // A model's levels come with it: its effort is set after it, even when it reads the same.
-        let effort = o.effort.clone().filter(|_| model.is_some()).or_else(|| changed("thought_level", o.effort));
+        let effort = o
+            .effort
+            .clone()
+            .filter(|_| model.is_some())
+            .or_else(|| changed("thought_level", o.effort));
         let effort = effort.map(|e| ("thought_level", e));
         let mode = changed("mode", Some(mode.to_string())).map(|m| ("mode", m));
         self.settings = [model, effort, mode].into_iter().flatten().collect();
@@ -298,7 +323,8 @@ impl Session {
         let session = self.session.clone().unwrap_or_default();
         if let Some((option, value)) = self.settings.pop_front() {
             let params = json!({ "sessionId": session, "configId": option, "value": value });
-            read.send.push(self.request(Asked::Setting, "session/set_config_option", params));
+            read.send
+                .push(self.request(Asked::Setting, "session/set_config_option", params));
             return;
         }
         self.ready = true;
@@ -313,7 +339,9 @@ impl Session {
         self.flush_text(read);
         self.thought(read);
         let mut end = match result["stopReason"].as_str() {
-            _ if self.refused => failed("authentication_failed", "Google refused the API key".into()),
+            _ if self.refused => {
+                failed("authentication_failed", "Google refused the API key".into())
+            }
             Some("end_turn") => ended("completed"),
             Some("cancelled") => ended("interrupted"),
             Some(other) => failed(other, other.replace('_', " ")),
@@ -344,7 +372,8 @@ impl Session {
         match update["sessionUpdate"].as_str().unwrap_or_default() {
             "agent_message_chunk" if refused(text) => {
                 self.refused = true;
-                read.frames.push(signed_out("Google refused the API key".into()));
+                read.frames
+                    .push(signed_out("Google refused the API key".into()));
             }
             "agent_message_chunk" => {
                 self.thought(read);
@@ -395,7 +424,10 @@ impl Session {
     /// says it completed or failed.
     fn tool(&mut self, update: &Value, read: &mut Read) {
         let Some(id) = update["toolCallId"].as_str().map(String::from) else {
-            let shape = Frame::ToolShape { tool: "tool_call".into(), field: "toolCallId" };
+            let shape = Frame::ToolShape {
+                tool: "tool_call".into(),
+                field: "toolCallId",
+            };
             return read.frames.push(shape);
         };
         let first = !self.tools.contains_key(&id);
@@ -404,7 +436,11 @@ impl Session {
         let call = call.clone();
         if first {
             let (name, input) = (tools::name(&call), tools::input(&call));
-            read.frames.push(Frame::ToolStart { id: id.clone(), name, input });
+            read.frames.push(Frame::ToolStart {
+                id: id.clone(),
+                name,
+                input,
+            });
         }
         if let Some(status @ ("completed" | "failed")) = call["status"].as_str() {
             self.tools.remove(&id);
@@ -422,24 +458,34 @@ impl Session {
     /// is refused, so it never waits: Gathr lends it no files and no terminal.
     fn asks(&mut self, method: &str, id: &Value, params: &Value, read: &mut Read) {
         if method != "session/request_permission" {
-            read.send.push(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601,
-                "message": format!("Gathr doesn't answer {method}") } }));
+            read.send.push(
+                json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601,
+                "message": format!("Gathr doesn't answer {method}") } }),
+            );
             read.frames.push(Frame::Other(method.to_string()));
             return;
         }
         let options = params["options"].as_array().cloned().unwrap_or_default();
-        let full = self.opening.as_ref().is_some_and(|o| o.approvals == Approvals::Full);
+        let full = self
+            .opening
+            .as_ref()
+            .is_some_and(|o| o.approvals == Approvals::Full);
         if full {
             read.send.push(answer(id, picked(&options, true)));
             read.frames.push(Frame::Other(method.to_string()));
             return;
         }
         let call = &params["toolCall"];
-        let known = call["toolCallId"].as_str().and_then(|id| self.tools.get(id));
-        let call = known.cloned().map_or_else(|| call.clone(), |mut was| {
-            merge(&mut was, call);
-            was
-        });
+        let known = call["toolCallId"]
+            .as_str()
+            .and_then(|id| self.tools.get(id));
+        let call = known.cloned().map_or_else(
+            || call.clone(),
+            |mut was| {
+                merge(&mut was, call);
+                was
+            },
+        );
         let request_id = id.to_string();
         read.frames.push(Frame::ApprovalAsked {
             request_id: request_id.clone(),
@@ -462,7 +508,9 @@ fn picked(options: &[Value], allow: bool) -> Value {
         true => ["allow_once", "allow_always"],
         false => ["reject_once", "reject_always"],
     };
-    let found = kinds.iter().find_map(|kind| options.iter().find(|o| o["kind"] == *kind));
+    let found = kinds
+        .iter()
+        .find_map(|kind| options.iter().find(|o| o["kind"] == *kind));
     match found.and_then(|o| o["optionId"].as_str()) {
         Some(option) => json!({ "outcome": "selected", "optionId": option }),
         None => json!({ "outcome": "cancelled" }),

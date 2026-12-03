@@ -173,10 +173,10 @@ impl Hold {
 }
 
 impl Gate {
-    /// The gate of the account in `folder`, run by `engine` (`claude` or `codex`).
+    /// The gate of the account in `folder`, run by `engine`: only Claude Code renews a login of its own.
     pub fn new(folder: &Path, engine: &str) -> Gate {
         Gate {
-            file: (engine != "codex").then(|| credentials(folder)),
+            file: (engine == "claude").then(|| credentials(folder)),
             held: Arc::default(),
         }
     }

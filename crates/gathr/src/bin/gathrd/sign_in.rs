@@ -27,7 +27,7 @@ use crate::turns::CLOSE_GRACE;
 
 /// How long Claude Code has to print its sign-in page (it took 0.2 s in task 893).
 mod codex;
-mod gemini;
+pub mod gemini;
 pub use codex::log_out as codex_log_out;
 
 const PAGE_WAIT: Duration = Duration::from_secs(30);
@@ -156,7 +156,10 @@ async fn start(
 ) -> Answer {
     let account = find(&s, &t, &account, "Sign-in failed").await?;
     if account.gemini() {
-        let key = body.as_ref().and_then(|b| b.0["key"].as_str()).map(str::trim);
+        let key = body
+            .as_ref()
+            .and_then(|b| b.0["key"].as_str())
+            .map(str::trim);
         let Some(key) = key.filter(|k| !k.is_empty()).map(String::from) else {
             return Err(failed(StatusCode::BAD_REQUEST, "Give the API key", &t.0));
         };

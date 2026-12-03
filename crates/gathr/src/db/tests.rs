@@ -450,14 +450,23 @@ fn accounts_made_again_keep_every_row_and_take_antigravity() {
     drop(conn);
     let conn = open(&path).unwrap();
     let listed = crate::accounts::list(&conn).unwrap();
-    let kept: Vec<_> = listed.iter().map(|a| (a.id.as_str(), a.kind.as_deref())).collect();
+    let kept: Vec<_> = listed
+        .iter()
+        .map(|a| (a.id.as_str(), a.kind.as_deref()))
+        .collect();
     assert_eq!(kept, [("acc", None), ("bed", Some("bedrock"))]);
     let sealed: i64 = conn
-        .query_row("SELECT count(*) FROM accounts WHERE sealed IS NOT NULL", [], |r| r.get(0))
+        .query_row(
+            "SELECT count(*) FROM accounts WHERE sealed IS NOT NULL",
+            [],
+            |r| r.get(0),
+        )
         .unwrap();
     assert_eq!(sealed, 0);
     let on: String = conn
-        .query_row("SELECT account_id FROM agents WHERE id = 'ann'", [], |r| r.get(0))
+        .query_row("SELECT account_id FROM agents WHERE id = 'ann'", [], |r| {
+            r.get(0)
+        })
         .unwrap();
     assert_eq!(on, "bed");
     let again = crate::accounts::add(&conn, "codex", "WORK", None).unwrap();

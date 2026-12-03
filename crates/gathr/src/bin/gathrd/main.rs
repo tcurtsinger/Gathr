@@ -233,7 +233,11 @@ async fn serve(
         writer.clone(),
         "codex",
     ));
-    let antigravity_updates = Arc::new(updates::Updates::for_engine(data.clone(), writer.clone(), "antigravity"));
+    let antigravity_updates = Arc::new(updates::Updates::for_engine(
+        data.clone(),
+        writer.clone(),
+        "antigravity",
+    ));
     let app = Arc::new(app_update::AppUpdates::new(chats.clone()));
     let sign_ins = Arc::new(sign_in::SignIns::default());
     let state = Arc::new(api::State {

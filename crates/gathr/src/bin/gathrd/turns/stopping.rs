@@ -48,16 +48,15 @@ impl Task {
         self.publish_turn(&ids, update).await;
         let event = Event::point("gathr.turn.stop").trace(&ids.trace);
         self.record(event.chat(&ids.chat).ok());
-        let request = self.driver.interrupt(&format!("stop-{}", span_id()));
-        if let Some(request) = request
-            && let Err(e) = self.write(&request, Some(&ids.turn)).await
-        {
-            let event = Event::point("gathr.turn.stop")
-                .trace(&ids.trace)
-                .chat(&ids.chat)
-                .error("engine_write")
-                .attr("why", e.to_string());
-            self.record(event);
+        for request in self.driver.interrupt(&format!("stop-{}", span_id())) {
+            if let Err(e) = self.write(&request, Some(&ids.turn)).await {
+                let event = Event::point("gathr.turn.stop")
+                    .trace(&ids.trace)
+                    .chat(&ids.chat)
+                    .error("engine_write")
+                    .attr("why", e.to_string());
+                self.record(event);
+            }
         }
         Some(ids.turn)
     }

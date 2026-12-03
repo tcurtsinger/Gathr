@@ -86,10 +86,13 @@ pub async fn closing(closing: &mut Option<Closing>, hold_after: Duration) -> Opt
 impl Task {
     /// Claude Code's path, found at every start so a new copy applies at once.
     pub(super) async fn find_engine(&self, kind: &str, trace: &str) -> Result<PathBuf, String> {
-        let found = if kind == "codex" {
-            gathr::codex::command::find(gathr::codex::copies::storage(&self.chats.data).program())
-        } else {
-            command::find(self.chats.copy())
+        let data = &self.chats.data;
+        let found = match kind {
+            "codex" => gathr::codex::command::find(gathr::codex::copies::storage(data).program()),
+            "antigravity" => gathr::antigravity::command::find(
+                gathr::antigravity::copies::storage(data).program(),
+            ),
+            _ => command::find(self.chats.copy()),
         };
         let program = found.inspect_err(|why| {
             self.record(
@@ -99,7 +102,7 @@ impl Task {
                     .attr("why", why.clone()),
             );
         })?;
-        if kind == "codex" {
+        if kind != "claude" {
             return Ok(program);
         }
         // An engine too old for the switches it's given fails here by its version, not later
@@ -153,6 +156,7 @@ impl Task {
             crate::tools::HOOK_PATH
         );
         let codex = assigned.engine == "codex";
+        let agy = assigned.engine == "antigravity";
         let mut args = match &session {
             Some(id) => command::args(Session::Resume(id), given, Some(&hook)),
             None => command::args(Session::New(&new_id), given, Some(&hook)),
@@ -221,6 +225,32 @@ impl Task {
             let (driver, first) = super::driver::Driver::codex(opening);
             self.driver = driver;
             Some(first)
+        } else if agy {
+            use gathr::antigravity::acp;
+            args = gathr::antigravity::command::args(folder);
+            let token = &pass.token;
+            let mut servers = vec![acp::server("gathr", &url, token)];
+            servers.extend(
+                outside
+                    .iter()
+                    .map(|(name, relay)| acp::server(name, relay, token)),
+            );
+            let opening = acp::Opening {
+                key: crate::sign_in::gemini::unsealed(&self.chats.writer, &assigned.account)
+                    .await?,
+                resume: session.clone(),
+                cwd: cwd.display().to_string(),
+                model: assigned.model.clone(),
+                effort: assigned.effort.clone(),
+                approvals: assigned.approvals,
+                instructions: Some(
+                    std::fs::read_to_string(&pass.briefing).map_err(|e| e.to_string())?,
+                ),
+                servers,
+            };
+            let (driver, first) = super::driver::Driver::antigravity(opening);
+            self.driver = driver;
+            Some(first)
         } else {
             self.driver = Default::default();
             let names = crate::tools::names();
@@ -239,16 +269,16 @@ impl Task {
             None
         };
         let (env_from, env_why) = (place.env.from, place.env.why);
-        let mut env = if codex {
-            gathr::codex::command::env(place.env.vars.into_iter(), folder)
-        } else {
-            command::env(place.env.vars.into_iter(), folder)
+        let mut env = match assigned.engine.as_str() {
+            "codex" => gathr::codex::command::env(place.env.vars.into_iter(), folder),
+            "antigravity" => gathr::antigravity::command::env(place.env.vars.into_iter(), folder),
+            _ => command::env(place.env.vars.into_iter(), folder),
         };
         if let Some(scratch) = &place.scratch {
             command::scratch(&mut env, scratch);
         }
         // Claude Code takes 100K at least (its docs, 2026-11-11).
-        if let (false, Some(at)) = (codex, compact_at) {
+        if let (false, false, Some(at)) = (codex, agy, compact_at) {
             let at = at.max(100_000).to_string();
             env.push((command::COMPACT_VAR.into(), at.into()));
         }
@@ -310,11 +340,12 @@ impl Task {
                 Ok(())
             }
             Err(e) => {
-                let why = format!(
-                    "{} didn't start from {}: {e}",
-                    if codex { "Codex" } else { "Claude Code" },
-                    program.display()
-                );
+                let name = match assigned.engine.as_str() {
+                    "codex" => "Codex",
+                    "antigravity" => "Antigravity",
+                    _ => "Claude Code",
+                };
+                let why = format!("{name} didn't start from {}: {e}", program.display());
                 let event = Event::point("gathr.engine.start")
                     .trace(trace)
                     .chat(&assigned.chat)
@@ -373,10 +404,10 @@ impl Task {
     pub(super) fn copy_moved(&self) -> Option<String> {
         let running = self.program.as_ref().filter(|_| self.engine.is_some())?;
         let copies = self.chats.data.path().join("engines");
-        let current = if self.engine_name() == "codex" {
-            gathr::codex::copies::storage(&self.chats.data).program()
-        } else {
-            self.chats.copy()
+        let current = match self.engine_name() {
+            "codex" => gathr::codex::copies::storage(&self.chats.data).program(),
+            "antigravity" => gathr::antigravity::copies::storage(&self.chats.data).program(),
+            _ => self.chats.copy(),
         };
         let current = current.filter(|c| running.starts_with(&copies) && c != running)?;
         let version = current.strip_prefix(copies).ok()?.components().nth(1)?;
@@ -404,10 +435,10 @@ impl Task {
         };
         self.flush_raw().await;
         self.lines = None;
-        if self.turn.as_ref().is_some_and(|t| !t.stopping)
-            && let Some(request) = self.driver.interrupt("close")
-        {
-            let _ = engine.write(&request).await;
+        if self.turn.as_ref().is_some_and(|t| !t.stopping) {
+            for request in self.driver.interrupt("close") {
+                let _ = engine.write(&request).await;
+            }
         }
         self.keep_what_was_shown().await;
         self.requeue_unread().await;
@@ -620,9 +651,14 @@ impl Task {
             .ok_or_else(|| std::io::Error::other("The engine isn't running"))?;
         let pid = engine.pid;
         engine.write(frame).await?;
-        self.raw(turn, pid, "in", &frame.to_string()).await;
+        // Without the key or a token it carries: those never reach the record.
+        let recorded = gathr::antigravity::acp::recorded(frame);
+        self.raw(turn, pid, "in", &recorded.to_string()).await;
         let user = frame["type"] == "user"
-            || matches!(frame["method"].as_str(), Some("turn/start" | "turn/steer"));
+            || matches!(
+                frame["method"].as_str(),
+                Some("turn/start" | "turn/steer" | "session/prompt")
+            );
         if user
             && let Some(running) = self.turn.as_mut()
             && std::mem::take(&mut running.restore_pending)

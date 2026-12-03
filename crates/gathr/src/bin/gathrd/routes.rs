@@ -35,7 +35,10 @@ pub fn routes() -> Router<Arc<State>> {
         .route("/api/engines/codex", get(codex_engine))
         .route("/api/engines/codex/update", post(update_codex_engine))
         .route("/api/engines/antigravity", get(antigravity_engine))
-        .route("/api/engines/antigravity/update", post(update_antigravity_engine))
+        .route(
+            "/api/engines/antigravity/update",
+            post(update_antigravity_engine),
+        )
         .route("/api/live", get(live))
 }
 
@@ -446,7 +449,10 @@ async fn antigravity_engine(Extract(s): Extract<Arc<State>>) -> Json<Value> {
     Json(json!({"found":found_at, "why_not_found":found.err(), "copy":copy}))
 }
 
-async fn update_antigravity_engine(Extract(s): Extract<Arc<State>>, Extension(t): Extension<Trace>) -> Answer {
+async fn update_antigravity_engine(
+    Extract(s): Extract<Arc<State>>,
+    Extension(t): Extension<Trace>,
+) -> Answer {
     if !s.antigravity_updates.check_now() {
         let why = "this dev build has no release feed: set GATHR_ANTIGRAVITY_RELEASES";
         return Err(fail(StatusCode::CONFLICT, "Update failed", why, &t.0));

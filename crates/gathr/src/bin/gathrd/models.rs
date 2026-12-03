@@ -80,10 +80,12 @@ pub async fn list(s: &State, trace: &str, account: &Account) -> Result<Value, St
         all.entry(account.id.clone()).or_default().clone()
     };
     let mut last = slot.lock().await;
-    let program = if account.engine == "codex" {
-        gathr::codex::command::find(gathr::codex::copies::storage(&s.data).program())
-    } else {
-        command::find(s.chats.copy())
+    let program = match account.engine.as_str() {
+        "codex" => gathr::codex::command::find(gathr::codex::copies::storage(&s.data).program()),
+        "antigravity" => gathr::antigravity::command::find(
+            gathr::antigravity::copies::storage(&s.data).program(),
+        ),
+        _ => command::find(s.chats.copy()),
     };
     // A stale login is a signed-in one whose token is due for renewal: its account lists the same
     // models, so a renewal, every few hours, doesn't start an engine to ask again.
@@ -101,6 +103,9 @@ pub async fn list(s: &State, trace: &str, account: &Account) -> Result<Value, St
     let asked = match program.clone() {
         Ok(program) if account.engine == "codex" => {
             ask_codex(s, &program, &folder, account.bedrock()).await
+        }
+        Ok(program) if account.engine == "antigravity" => {
+            ask_antigravity(s, &program, &folder, &account.id).await
         }
         Ok(program) => ask(s, &program, &folder).await,
         Err(why) => Err(why),
@@ -316,6 +321,36 @@ async fn ask_codex(
     let mut client = gathr::codex::client::Client::start(program, folder, bedrock).await?;
     let answer = tokio::select! {
         list = codex_list(&mut client, bedrock) => list,
+        () = s.stopped() => Err("the service is stopping".into()),
+    };
+    gate.release();
+    close_later(s, client.engine, "gathr.engine.models.close");
+    answer
+}
+
+/// agy signed in with the account's key opens a session in an empty folder of the account's, and lists what that
+/// session may run on.
+async fn ask_antigravity(
+    s: &State,
+    program: &std::path::Path,
+    folder: &std::path::Path,
+    id: &str,
+) -> Result<Value, String> {
+    let key = crate::sign_in::gemini::unsealed(&s.writer, id).await?;
+    let mut gate = crate::sign_in::pass_gate(s, folder).await?;
+    let mut client = gathr::antigravity::client::Client::start(program, folder).await?;
+    let empty = folder.join("models");
+    let asked = async {
+        std::fs::create_dir_all(&empty).map_err(|e| e.to_string())?;
+        client.authenticate(&key).await?;
+        let opened = client
+            .request("session/new", json!({ "cwd": empty, "mcpServers": [] }))
+            .await?;
+        let models = gathr::antigravity::models::listed(&opened)?;
+        Ok(json!({ "version": client.version, "models": models }))
+    };
+    let answer = tokio::select! {
+        list = asked => list,
         () = s.stopped() => Err("the service is stopping".into()),
     };
     gate.release();

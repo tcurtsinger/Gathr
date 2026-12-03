@@ -650,8 +650,13 @@ impl Chats {
         if antigravity(&folder) {
             // Its key is sealed in the account's row, the folder's parent named by the account's id.
             let id = folder.parent().and_then(Path::file_name);
-            let id = id.map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let sealed = self.writer.call(move |conn| accounts::sealed(conn, &id)).await;
+            let id = id
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let sealed = self
+                .writer
+                .call(move |conn| accounts::sealed(conn, &id))
+                .await;
             return match sealed {
                 Some(Ok(Some(_))) => (Login::SignedIn, None),
                 Some(Ok(None)) => (Login::SignedOut, None),

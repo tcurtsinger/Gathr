@@ -55,7 +55,10 @@ pub fn find(copy: Option<PathBuf>) -> Result<PathBuf, String> {
     if let Some(path) = set.map(PathBuf::from) {
         return match path.is_file() {
             true => Ok(path),
-            false => Err(format!("Antigravity's path {} isn't a file", path.display())),
+            false => Err(format!(
+                "Antigravity's path {} isn't a file",
+                path.display()
+            )),
         };
     }
     copy.ok_or_else(missing)
@@ -108,7 +111,10 @@ mod tests {
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
         assert_eq!(shown, expected);
-        assert!(folder.join("gcloud").is_dir(), "its gcloud folder is made, empty");
+        assert!(
+            folder.join("gcloud").is_dir(),
+            "its gcloud folder is made, empty"
+        );
         let _ = std::fs::remove_dir_all(&folder);
     }
 

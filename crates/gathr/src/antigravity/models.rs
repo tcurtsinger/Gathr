@@ -6,7 +6,10 @@ use serde_json::{Value, json};
 /// Each family as a row a picker shows, the engine's own first: `{"id", "resolved", "name", "efforts", ...}`.
 pub fn listed(opened: &Value) -> Result<Vec<Value>, String> {
     let options = opened["configOptions"].as_array().into_iter().flatten();
-    let model = options.clone().find(|o| o["id"] == "model").ok_or("Antigravity gave no model option")?;
+    let model = options
+        .clone()
+        .find(|o| o["id"] == "model")
+        .ok_or("Antigravity gave no model option")?;
     let ids: Vec<&str> = opened["models"]["availableModels"]
         .as_array()
         .into_iter()

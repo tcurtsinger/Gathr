@@ -49,26 +49,50 @@ pub fn storage(data: &DataDir) -> Copies {
 /// download, which `stop` ends: call it off async threads.
 pub fn update(data: &DataDir, feed: &str, stop: &AtomicBool) -> Result<Updated, Failure> {
     let storage = storage(data);
-    let platform = platform().ok_or_else(|| failed("platform")("Antigravity has no build for this computer".into()))?;
-    let text = fetch::fetch(&format!("{feed}/manifests/{platform}.json"), Redirects::Refused, stop).map_err(failed("feed"))?;
-    let manifest: Value = serde_json::from_str(&text).map_err(|e| failed("manifest")(format!("the manifest isn't JSON: {e}")))?;
-    let version = manifest["version"].as_str().filter(|v| fetch::parse_version(v).is_some());
-    let version = version.ok_or_else(|| failed("manifest")("the feed gave no x.y.z version".into()))?;
-    let current = storage.current().filter(|c| storage.path(&c.version).is_file());
+    let platform = platform()
+        .ok_or_else(|| failed("platform")("Antigravity has no build for this computer".into()))?;
+    let text = fetch::fetch(
+        &format!("{feed}/manifests/{platform}.json"),
+        Redirects::Refused,
+        stop,
+    )
+    .map_err(failed("feed"))?;
+    let manifest: Value = serde_json::from_str(&text)
+        .map_err(|e| failed("manifest")(format!("the manifest isn't JSON: {e}")))?;
+    let version = manifest["version"]
+        .as_str()
+        .filter(|v| fetch::parse_version(v).is_some());
+    let version =
+        version.ok_or_else(|| failed("manifest")("the feed gave no x.y.z version".into()))?;
+    let current = storage
+        .current()
+        .filter(|c| storage.path(&c.version).is_file());
     if let Some(current) = &current
         && fetch::parse_version(&current.version) >= fetch::parse_version(version)
     {
         return Ok(Updated::UpToDate(current.version.clone()));
     }
     let url = manifest["url"].as_str().unwrap_or_default();
-    if !url.starts_with("https://") && !(cfg!(debug_assertions) && url.starts_with("http://127.0.0.1:")) {
+    if !url.starts_with("https://")
+        && !(cfg!(debug_assertions) && url.starts_with("http://127.0.0.1:"))
+    {
         return Err(failed("manifest")("the feed gave no HTTPS URL".into()));
     }
-    let sha512 = manifest["sha512"].as_str().unwrap_or_default().to_ascii_lowercase();
+    let sha512 = manifest["sha512"]
+        .as_str()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
     if sha512.len() != 128 || !sha512.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(failed("manifest")("the feed gave no SHA-512".into()));
     }
-    install(&storage, version, url, &sha512, current.map(|c| c.version), stop)
+    install(
+        &storage,
+        version,
+        url,
+        &sha512,
+        current.map(|c| c.version),
+        stop,
+    )
 }
 
 fn install(
@@ -80,18 +104,29 @@ fn install(
     stop: &AtomicBool,
 ) -> Result<Updated, Failure> {
     let disk = |e: std::io::Error| failed("disk")(e.to_string());
-    let staging = storage.root().join(format!(".download-{}", crate::ids::span_id()));
+    let staging = storage
+        .root()
+        .join(format!(".download-{}", crate::ids::span_id()));
     let unpacked = staging.join("unpacked");
     std::fs::create_dir_all(&unpacked).map_err(disk)?;
-    let file = staging.join(url.rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or("download"));
+    let file = staging.join(
+        url.rsplit('/')
+            .next()
+            .filter(|n| !n.is_empty())
+            .unwrap_or("download"),
+    );
     let folder = storage.root().join(version);
     let aside = staging.join("previous");
     let mut placed = false;
     let result = (|| {
-        fetch::transfer(url, &file, MAX_FILE, Redirects::Refused, stop).map_err(failed("download"))?;
+        fetch::transfer(url, &file, MAX_FILE, Redirects::Refused, stop)
+            .map_err(failed("download"))?;
         checked(&file, sha512)?;
         let sha256 = fetch::sha256_file(&file).map_err(disk)?;
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(disk)?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(disk)?;
         runtime.block_on(async {
             let program = unpacked.join(binary());
             match file.extension().and_then(|e| e.to_str()) {
@@ -104,7 +139,8 @@ fn install(
             }
             crate::platform::move_folder(&unpacked, &folder).map_err(disk)?;
             placed = true;
-            let client = super::client::Client::start(&storage.path(version), &staging.join("probe")).await;
+            let client =
+                super::client::Client::start(&storage.path(version), &staging.join("probe")).await;
             let mut client = client.map_err(failed("probe"))?;
             let said = client.version.clone();
             client.engine.close_input();
@@ -112,7 +148,9 @@ fn install(
             client.engine.close(Duration::from_secs(10)).await;
             match said == version {
                 true => Ok(()),
-                false => Err(failed("probe")(format!("Antigravity says it's {said}, not {version}"))),
+                false => Err(failed("probe")(format!(
+                    "Antigravity says it's {said}, not {version}"
+                ))),
             }
         })?;
         storage.activate(Current {
@@ -152,23 +190,37 @@ fn checked(file: &Path, sha512: &str) -> Result<(), Failure> {
     let got: String = sha.finalize().iter().map(|b| format!("{b:02x}")).collect();
     match got == sha512 {
         true => Ok(()),
-        false => Err(failed("checksum")(format!("its SHA-512 is {got}; the feed says {sha512}"))),
+        false => Err(failed("checksum")(format!(
+            "its SHA-512 is {got}; the feed says {sha512}"
+        ))),
     }
 }
 
 /// A Mac's archive, unpacked, and the file named `agy` in it, wherever it is: what the archive holds is not seen.
-async fn unpack(archive: &Path, into: &Path, staging: &Path, program: &Path) -> Result<(), Failure> {
+async fn unpack(
+    archive: &Path,
+    into: &Path,
+    staging: &Path,
+    program: &Path,
+) -> Result<(), Failure> {
     let out = staging.join("archive");
     std::fs::create_dir_all(&out).map_err(|e| failed("disk")(e.to_string()))?;
     let (archive, to) = (archive.display().to_string(), out.display().to_string());
     let env = std::env::vars_os().collect();
-    let tar = crate::run::run(&crate::platform::tar(), &["-xzf", &archive, "-C", &to], staging, &env, Duration::from_secs(120))
-        .await
-        .map_err(failed("unpack"))?;
+    let tar = crate::run::run(
+        &crate::platform::tar(),
+        &["-xzf", &archive, "-C", &to],
+        staging,
+        &env,
+        Duration::from_secs(120),
+    )
+    .await
+    .map_err(failed("unpack"))?;
     if tar.code != Some(0) {
         return Err(failed("unpack")(tar.reason().to_string()));
     }
-    let found = named(&out, "agy").ok_or_else(|| failed("unpack")("the archive holds no agy".into()))?;
+    let found =
+        named(&out, "agy").ok_or_else(|| failed("unpack")("the archive holds no agy".into()))?;
     std::fs::create_dir_all(into).map_err(|e| failed("disk")(e.to_string()))?;
     std::fs::rename(found, program).map_err(|e| failed("disk")(e.to_string()))
 }

@@ -157,14 +157,19 @@ pub fn rename(conn: &Connection, id: &str, name: &str) -> Changed {
 /// What Gathr keeps sealed for the account (`seal.rs`), if anything.
 pub fn sealed(conn: &Connection, id: &str) -> Result<Option<Vec<u8>>, Error> {
     let found = conn
-        .query_row("SELECT sealed FROM accounts WHERE id = ?1", [id], |r| r.get(0))
+        .query_row("SELECT sealed FROM accounts WHERE id = ?1", [id], |r| {
+            r.get(0)
+        })
         .optional()?;
     Ok(found.flatten())
 }
 
 /// Keeps `sealed` for the account, or clears it with `None`.
 pub fn set_sealed(conn: &Connection, id: &str, sealed: Option<&[u8]>) -> Result<(), Error> {
-    conn.execute("UPDATE accounts SET sealed = ?2 WHERE id = ?1", params![id, sealed])?;
+    conn.execute(
+        "UPDATE accounts SET sealed = ?2 WHERE id = ?1",
+        params![id, sealed],
+    )?;
     Ok(())
 }
 

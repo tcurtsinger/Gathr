@@ -32,7 +32,9 @@ fn opening() -> Opening {
 }
 
 fn methods(sent: &[Value]) -> Vec<&str> {
-    sent.iter().map(|s| s["method"].as_str().unwrap_or("")).collect()
+    sent.iter()
+        .map(|s| s["method"].as_str().unwrap_or(""))
+        .collect()
 }
 
 /// agy 1.5.23 on a made-up key: the key goes in `authenticate`, the session opens, and Google's refusal comes as
@@ -40,8 +42,14 @@ fn methods(sent: &[Value]) -> Vec<&str> {
 #[test]
 fn a_refused_key_reads_as_a_sign_in_and_none_of_its_words() {
     let (mut session, first) = Session::open(opening());
-    assert!(session.user("Say hi").is_none(), "a message went before the session was ready");
-    let path = format!("{}/tests/frames/agy_key_refused.jsonl", env!("CARGO_MANIFEST_DIR"));
+    assert!(
+        session.user("Say hi").is_none(),
+        "a message went before the session was ready"
+    );
+    let path = format!(
+        "{}/tests/frames/agy_key_refused.jsonl",
+        env!("CARGO_MANIFEST_DIR")
+    );
     let (mut frames, mut sent) = (Vec::new(), vec![first]);
     for row in std::fs::read_to_string(path).unwrap().lines() {
         let row: Value = serde_json::from_str(row).unwrap();
@@ -51,23 +59,44 @@ fn a_refused_key_reads_as_a_sign_in_and_none_of_its_words() {
             sent.extend(read.send);
         }
     }
-    assert_eq!(methods(&sent), ["initialize", "authenticate", "session/new", "session/prompt"]);
+    assert_eq!(
+        methods(&sent),
+        [
+            "initialize",
+            "authenticate",
+            "session/new",
+            "session/prompt"
+        ]
+    );
     assert_eq!(sent[1]["params"]["_meta"]["apiKey"], "made-up-gemini-key");
     assert_eq!(session.version.as_deref(), Some("1.5.23"));
     let new = &sent[2]["params"];
-    assert_eq!(new["_meta"]["antigravity"]["systemPrompt"]["append"], "briefing");
-    assert_eq!(new["mcpServers"][0]["headers"][0]["value"], "Bearer made-up-token");
+    assert_eq!(
+        new["_meta"]["antigravity"]["systemPrompt"]["append"],
+        "briefing"
+    );
+    assert_eq!(
+        new["mcpServers"][0]["headers"][0]["value"],
+        "Bearer made-up-token"
+    );
 
-    let shown = frames.iter().any(|f| matches!(f, Frame::Replied | Frame::TextDelta(_) | Frame::Text(_)));
+    let shown = frames
+        .iter()
+        .any(|f| matches!(f, Frame::Replied | Frame::TextDelta(_) | Frame::Text(_)));
     assert!(!shown, "the refusal was shown as words: {frames:?}");
-    let signed_out = frames.iter().any(|f| matches!(f, Frame::EngineError { kind, .. } if kind == "authentication_failed"));
+    let signed_out = frames
+        .iter()
+        .any(|f| matches!(f, Frame::EngineError { kind, .. } if kind == "authentication_failed"));
     assert!(signed_out, "{frames:?}");
     let Some(Frame::TurnEnd(end)) = frames.last() else {
         panic!("the turn didn't end: {frames:?}");
     };
     assert!(!end.ok);
     let recorded = recorded(&sent[1]).to_string() + &recorded(&sent[2]).to_string();
-    assert!(!recorded.contains("made-up-gemini-key") && !recorded.contains("made-up-token"), "{recorded}");
+    assert!(
+        !recorded.contains("made-up-gemini-key") && !recorded.contains("made-up-token"),
+        "{recorded}"
+    );
 }
 
 /// `agy_turn_live` is the real handshake, then a turn hand-written in the protocol's shapes (its first row says
@@ -79,7 +108,10 @@ fn a_turn_streams_its_words_thoughts_steps_and_usage() {
     session.user("Say hi");
     let (session, frames, sent) = played_into(session, "agy_turn_live");
     assert!(session.tools.is_empty(), "a step stayed open");
-    assert_eq!(methods(&sent), ["authenticate", "session/new", "session/prompt"]);
+    assert_eq!(
+        methods(&sent),
+        ["authenticate", "session/new", "session/prompt"]
+    );
     let kinds: Vec<&str> = frames
         .iter()
         .filter_map(|f| match f {
@@ -92,27 +124,38 @@ fn a_turn_streams_its_words_thoughts_steps_and_usage() {
             _ => None,
         })
         .collect();
-    let expected = ["thinking", "thought", "text", "start", "end", "start", "end", "text", "ended"];
+    let expected = [
+        "thinking", "thought", "text", "start", "end", "start", "end", "text", "ended",
+    ];
     assert_eq!(kinds, expected, "{frames:?}");
     assert!(frames.contains(&Frame::Text("Checking the status.".into())));
     let steps: Vec<(String, Option<String>)> = frames
         .iter()
         .filter_map(|f| match f {
-            Frame::ToolEnd { input, result, .. } => {
-                Some((input.as_ref()?.text.clone(), result.as_ref().map(|r| r.text.clone())))
-            }
+            Frame::ToolEnd { input, result, .. } => Some((
+                input.as_ref()?.text.clone(),
+                result.as_ref().map(|r| r.text.clone()),
+            )),
             _ => None,
         })
         .collect();
-    assert_eq!(steps[0], ("git status --short".into(), Some(" M notes.md".into())));
+    assert_eq!(
+        steps[0],
+        ("git status --short".into(), Some(" M notes.md".into()))
+    );
     let changed = frames.iter().find_map(|f| match f {
-        Frame::ToolEnd { result: Some(r), .. } if !r.changed.is_empty() => Some(r.changed[0].clone()),
+        Frame::ToolEnd {
+            result: Some(r), ..
+        } if !r.changed.is_empty() => Some(r.changed[0].clone()),
         _ => None,
     });
     let changed = changed.expect("the edit kept its file");
     assert_eq!((changed.added, changed.removed), (1, 1));
     assert_eq!(changed.diff.as_deref(), Some("@@ -2,1 +2,1 @@\n-two\n+2\n"));
-    assert!(frames.contains(&Frame::Fill { used: 18_240, model: None }));
+    assert!(frames.contains(&Frame::Fill {
+        used: 18_240,
+        model: None
+    }));
     assert!(frames.contains(&Frame::Windows(vec![(None, 1_048_576)])));
     let Some(Frame::TurnEnd(end)) = frames.last() else {
         panic!("no end: {frames:?}");
@@ -151,12 +194,25 @@ fn prompting(opening: Opening) -> (Session, Value) {
 fn a_message_sent_while_a_prompt_runs_goes_once_it_ends_and_reads_as_read() {
     let (mut session, id) = prompting(opening());
     assert!(session.user("one more").is_none());
-    let read = session.read(&json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn" } }));
-    assert!(matches!(&read.frames[0], Frame::TurnEnd(end) if end.ok), "{:?}", read.frames);
+    let read = session
+        .read(&json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn" } }));
+    assert!(
+        matches!(&read.frames[0], Frame::TurnEnd(end) if end.ok),
+        "{:?}",
+        read.frames
+    );
 
-    let prompt = read.send.iter().find(|s| s["method"] == "session/prompt").expect("it went");
+    let prompt = read
+        .send
+        .iter()
+        .find(|s| s["method"] == "session/prompt")
+        .expect("it went");
     assert_eq!(prompt["params"]["prompt"][0]["text"], "one more");
-    assert!(read.frames.contains(&Frame::Read("one more".into())), "{:?}", read.frames);
+    assert!(
+        read.frames.contains(&Frame::Read("one more".into())),
+        "{:?}",
+        read.frames
+    );
 }
 
 /// Stop cancels the prompt and answers every ask still open as cancelled; a permission is answered with one of
@@ -177,15 +233,26 @@ fn stop_cancels_and_a_permission_is_answered_with_an_offered_option() {
         read.frames
     );
     let denied = session.approval("30", false).unwrap();
-    assert_eq!(denied["result"]["outcome"], json!({ "outcome": "selected", "optionId": "no" }));
+    assert_eq!(
+        denied["result"]["outcome"],
+        json!({ "outcome": "selected", "optionId": "no" })
+    );
     assert!(session.approval("30", true).is_none(), "answered once");
     session.read(&ask);
     let stopped = session.interrupt();
     assert_eq!(stopped[0]["method"], "session/cancel");
     assert_eq!(stopped[1]["result"]["outcome"]["outcome"], "cancelled");
-    let full = Opening { approvals: Approvals::Full, ..opening() };
+    let full = Opening {
+        approvals: Approvals::Full,
+        ..opening()
+    };
     let (mut session, _) = prompting(full);
     let read = session.read(&ask);
     assert_eq!(read.send[0]["result"]["outcome"]["optionId"], "yes");
-    assert!(!read.frames.iter().any(|f| matches!(f, Frame::ApprovalAsked { .. })));
+    assert!(
+        !read
+            .frames
+            .iter()
+            .any(|f| matches!(f, Frame::ApprovalAsked { .. }))
+    );
 }

@@ -44,9 +44,25 @@ pub async fn log_out(s: &State, id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The account's key, unsealed for agy's `authenticate`. No error says it.
+pub async fn unsealed(writer: &gathr::writer::Writer, id: &str) -> Result<String, String> {
+    let account = id.to_string();
+    let sealed = match writer.call(move |c| accounts::sealed(c, &account)).await {
+        Some(Ok(Some(sealed))) => sealed,
+        Some(Ok(None)) => return Err("the account has no API key".into()),
+        Some(Err(e)) => return Err(e.to_string()),
+        None => return Err("the database didn't answer".into()),
+    };
+    let id = id.to_string();
+    let key = tokio::task::spawn_blocking(move || antigravity::key(&id, &sealed)).await;
+    key.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+}
+
 async fn keep(s: &State, id: &str, sealed: Option<Vec<u8>>) -> Result<(), String> {
     let id = id.to_string();
-    let kept = s.writer.call(move |conn| accounts::set_sealed(conn, &id, sealed.as_deref()));
+    let kept = s
+        .writer
+        .call(move |conn| accounts::set_sealed(conn, &id, sealed.as_deref()));
     match kept.await {
         Some(Ok(())) => Ok(()),
         Some(Err(e)) => Err(e.to_string()),

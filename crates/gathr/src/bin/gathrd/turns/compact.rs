@@ -97,6 +97,12 @@ impl Task {
         {
             return Some("Already compacting".into());
         }
+        // agy offers no compaction Gathr has seen work, so none is tried.
+        if let Ok(Some(assigned)) = self.assignment(queued).await
+            && assigned.engine == "antigravity"
+        {
+            return Some("Antigravity can't compact".into());
+        }
         // A first turn under way or waiting saves its conversation before the compaction runs.
         let running = self.turn.as_ref().map(|t| &t.ids);
         if running

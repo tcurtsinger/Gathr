@@ -36,7 +36,10 @@ impl Client {
         };
         match client.asked(acp::initialize(1)).await {
             Ok(answer) => {
-                client.version = answer["agentInfo"]["version"].as_str().unwrap_or_default().into();
+                client.version = answer["agentInfo"]["version"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .into();
                 Ok(client)
             }
             Err(why) => {
@@ -77,14 +80,25 @@ impl Client {
                     continue;
                 }
                 return match value.get("error").filter(|e| !e.is_null()) {
-                    Some(error) => Err(format!("{method} failed: {}", error["message"].as_str().unwrap_or_default())),
+                    Some(error) => Err(format!(
+                        "{method} failed: {}",
+                        error["message"].as_str().unwrap_or_default()
+                    )),
                     None => Ok(value["result"].clone()),
                 };
             }
-            Err(format!("Antigravity exited without answering: {}", self.last_error))
+            Err(format!(
+                "Antigravity exited without answering: {}",
+                self.last_error
+            ))
         };
         tokio::time::timeout(WAIT, answer)
             .await
-            .unwrap_or_else(|_| Err(format!("Antigravity didn't answer {method} in {} s", WAIT.as_secs())))
+            .unwrap_or_else(|_| {
+                Err(format!(
+                    "Antigravity didn't answer {method} in {} s",
+                    WAIT.as_secs()
+                ))
+            })
     }
 }
