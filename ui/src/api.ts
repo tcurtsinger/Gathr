@@ -492,7 +492,7 @@ export interface Account {
   id: string;
   name: string;
   engine: string;
-  kind: 'bedrock' | null;
+  kind: 'bedrock' | 'gemini' | null;
   refused: boolean;
   login: string;
   /** A sign-in from Settings: waiting (its page, `paste`, a device's `user_code`), or failed with why and a reference. */

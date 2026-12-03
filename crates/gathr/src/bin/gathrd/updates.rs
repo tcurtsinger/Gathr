@@ -1,4 +1,4 @@
-//! Keeps Gathr's copy of Claude Code current: at start, every 24 hours, and when asked
+//! Keeps Gathr's copy of each engine current: at start, every 24 hours, and when asked
 //! (docs/archive/decisions/0025-engine-copies.md).
 
 use std::sync::Mutex;
@@ -48,19 +48,29 @@ impl Updates {
     }
 
     fn feed(&self) -> Option<String> {
-        if self.engine == "codex" {
-            gathr::codex::copies::feed()
-        } else {
-            copies::feed()
+        match self.engine {
+            "codex" => gathr::codex::copies::feed(),
+            "antigravity" => gathr::antigravity::copies::feed(),
+            _ => copies::feed(),
         }
     }
 
     fn copies(&self) -> Copies {
-        if self.engine == "codex" {
-            gathr::codex::copies::storage(&self.data)
-        } else {
-            Copies::new(&self.data)
+        match self.engine {
+            "codex" => gathr::codex::copies::storage(&self.data),
+            "antigravity" => gathr::antigravity::copies::storage(&self.data),
+            _ => Copies::new(&self.data),
         }
+    }
+
+    /// Antigravity is fetched only while an account runs on it (251 MB for agy 1.5.23); the others always are.
+    async fn wanted(&self) -> bool {
+        if self.engine != "antigravity" {
+            return true;
+        }
+        let listed = self.writer.call(|c| gathr::accounts::list(c)).await;
+        let listed = listed.and_then(Result::ok).unwrap_or_default();
+        listed.iter().any(|a| a.engine == "antigravity")
     }
 
     fn shown(&self) -> std::sync::MutexGuard<'_, Shown> {
@@ -73,6 +83,7 @@ impl Updates {
     fn checking(&self) -> &'static AtomicBool {
         match self.engine {
             "codex" => &gathr::codex::command::FETCHING,
+            "antigravity" => &gathr::antigravity::command::FETCHING,
             _ => &gathr::claude::command::FETCHING,
         }
     }
@@ -127,13 +138,17 @@ pub async fn run(updates: std::sync::Arc<Updates>, chats: std::sync::Arc<crate::
         return;
     };
     loop {
-        updates.checking().store(true, Ordering::Relaxed);
-        // A turn held for a first copy says it is downloading now, and after, how that ended.
-        chats.retry_waiting();
-        let check = updates.clone();
-        let feed = feed.clone();
-        let _ = tokio::task::spawn_blocking(move || check.check(&feed)).await;
-        chats.retry_waiting();
+        if updates.wanted().await {
+            updates.checking().store(true, Ordering::Relaxed);
+            // A turn held for a first copy says it is downloading now, and after, how that ended.
+            chats.retry_waiting();
+            let check = updates.clone();
+            let feed = feed.clone();
+            let _ = tokio::task::spawn_blocking(move || check.check(&feed)).await;
+            chats.retry_waiting();
+        } else {
+            updates.checking().store(false, Ordering::Relaxed);
+        }
         tokio::select! {
             _ = tokio::time::sleep(DAY) => {}
             _ = updates.wake.notified() => {}
@@ -145,10 +160,10 @@ impl Updates {
     /// One check, recorded as one `gathr.engine.update` event.
     fn check(&self, feed: &str) {
         let (trace, began) = (ids::trace_id(), Instant::now());
-        let result = if self.engine == "codex" {
-            gathr::codex::copies::update(&self.data, feed, &self.stop)
-        } else {
-            self.copies().update(feed, &self.stop)
+        let result = match self.engine {
+            "codex" => gathr::codex::copies::update(&self.data, feed, &self.stop),
+            "antigravity" => gathr::antigravity::copies::update(&self.data, feed, &self.stop),
+            _ => self.copies().update(feed, &self.stop),
         };
         let mut event = Event::point("gathr.engine.update")
             .trace(&trace)

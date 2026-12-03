@@ -48,8 +48,12 @@
 //! the thread it resumes, or a new one. `GATHR_REPLAY_RESUME=missing` answers a `--resume` as
 //! Claude Code does an id it doesn't have (`resume_missing`), and the Codex stand-in a
 //! `thread/resume` with an error.
+//!
+//! Started as `acp` it stands in for Antigravity's agy instead: see `replay_engine/acp.rs`.
 
 use std::io::{BufRead, Write};
+#[path = "replay_engine/acp.rs"]
+mod acp;
 #[path = "replay_engine/codex.rs"]
 mod codex;
 
@@ -99,6 +103,11 @@ fn main() {
     if args.first().is_some_and(|a| a == "app-server") {
         record_start(&args);
         codex::run();
+        return;
+    }
+    if args.first().is_some_and(|a| a == "acp") {
+        record_start(&args);
+        acp::run();
         return;
     }
     if args.iter().map(String::as_str).eq(["auth", "login"]) {

@@ -4,6 +4,7 @@
 pub mod accounts;
 pub mod added_by;
 pub mod agents;
+pub mod antigravity;
 pub mod app;
 pub mod approvals;
 pub mod apps;

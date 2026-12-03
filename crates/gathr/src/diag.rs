@@ -67,6 +67,14 @@ fn accounts(data: &DataDir, conn: &Connection, held: Value) -> Value {
             let folder = account.folder(data);
             let (login, expires) = if account.engine == "codex" {
                 (crate::codex::login::status(&folder), None)
+            } else if account.engine == "antigravity" {
+                // Its key is in the account's row: signed in while one is kept.
+                let kept = crate::accounts::sealed(conn, &account.id).ok().flatten();
+                let login = match kept {
+                    Some(_) => crate::claude::login::Login::SignedIn,
+                    None => crate::claude::login::Login::SignedOut,
+                };
+                (login, None)
             } else {
                 crate::claude::login::status(&folder, copy.clone(), now_ms)
             };

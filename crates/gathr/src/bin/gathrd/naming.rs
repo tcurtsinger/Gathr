@@ -71,8 +71,12 @@ async fn choices(s: &Arc<State>, trace: &str) -> Vec<Choice> {
     all
 }
 
-/// The account's models, none while it is signed out or its engine doesn't answer.
+/// The account's models, none while it is signed out or its engine doesn't answer. Antigravity has no
+/// one-shot run Gathr has tried, so it names no chat.
 async fn of(s: &State, trace: &str, account: Account) -> Vec<Choice> {
+    if account.engine == "antigravity" {
+        return Vec::new();
+    }
     let login = s.chats.login_status(&account.folder(&s.data)).await.0;
     if !matches!(login, Login::SignedIn | Login::Stale) {
         return Vec::new();

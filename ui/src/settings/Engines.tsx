@@ -2,7 +2,7 @@ import { LoaderCircle, Plus } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { api, downloading, type Engine, Failure, notInstalled } from '../api';
+import { type Account, api, downloading, type Engine, Failure, notInstalled } from '../api';
 import { useCard } from '../components/Corner';
 import { DialogMenuContent } from '../components/DialogMenu';
 import { EngineLogo } from '../components/EngineLogo';
@@ -13,6 +13,9 @@ import './engines.css';
 /** Settings > Engines: the accounts, then each engine's program once. Add picks what the new account is. */
 export function Engines() {
   const [adding, setAdding] = useState<Kind | null>(null);
+  /** Antigravity's program is fetched, and shown, only while an account runs on it. */
+  const [agy, setAgy] = useState(false);
+  const onList = useCallback((list: Account[]) => setAgy(list.some((a) => a.engine === 'antigravity')), []);
   const [host, setHost] = useState<HTMLElement | null>(null);
   const place = useCallback((b: HTMLButtonElement | null) => setHost(b?.closest('dialog') ?? null), []);
   return (
@@ -43,12 +46,14 @@ export function Engines() {
         </DropdownMenu>
       }
     >
-      <Accounts adding={adding} onAdded={() => setAdding(null)} />
+      <Accounts adding={adding} onAdded={() => setAdding(null)} onList={onList} />
       <Group title="Versions" />
       <div className="settings-rows settings-top">
-        {engines.map(([id, name]) => (
-          <Program key={id} id={id} name={name} />
-        ))}
+        {engines
+          .filter(([id]) => id !== 'antigravity' || agy)
+          .map(([id, name]) => (
+            <Program key={id} id={id} name={name} />
+          ))}
       </div>
     </Page>
   );
