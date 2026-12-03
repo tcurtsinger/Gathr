@@ -181,7 +181,7 @@ export function AppsView({ apps, found, onOpen, onSwitch, onOpenTool, onSwitchTo
         ...direct.filter((d) => !d.tool).map(directCard),
       ])}
       <ul className="app-pipedream">
-        <li className="screen-row">
+        <li className="screen-row" data-more>
           <div className="screen-open">
             <span className="plugin-tile" aria-hidden="true">
               <b>P</b>

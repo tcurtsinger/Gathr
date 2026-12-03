@@ -209,7 +209,7 @@ function NoteRow({ note, onSave, onRemove }: RowProps) {
       </li>
     );
   return (
-    <li className="memory-note">
+    <li className="memory-note" data-more>
       <div className="memory-words">
         <span>{note.text}</span>
         {by && <small className="muted">{by}</small>}
