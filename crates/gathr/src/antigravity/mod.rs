@@ -1,7 +1,11 @@
 //! Google's Antigravity CLI (`agy`), driven over the Agent Client Protocol (`agy acp`) and signed in with a Gemini
 //! API key that Gathr keeps sealed in the account's row: agy is given it at each start and keeps none itself.
 
+pub mod acp;
+pub mod client;
 pub mod command;
+pub mod copies;
+pub mod models;
 
 use serde_json::{Value, json};
 

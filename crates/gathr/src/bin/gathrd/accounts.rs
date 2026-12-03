@@ -285,6 +285,10 @@ async fn changed(
     s.writer.record(event);
     if change == "add" {
         s.chats.pick_account().await;
+        // Antigravity's copy is fetched only once an account runs on it.
+        if account.engine == "antigravity" {
+            s.antigravity_updates.check_now();
+        }
     }
     s.chats.publish(json!({ "type": "accounts" }));
     Ok(Json(view(s, &account).await))

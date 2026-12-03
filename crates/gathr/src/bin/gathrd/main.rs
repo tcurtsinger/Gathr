@@ -233,12 +233,14 @@ async fn serve(
         writer.clone(),
         "codex",
     ));
+    let antigravity_updates = Arc::new(updates::Updates::for_engine(data.clone(), writer.clone(), "antigravity"));
     let app = Arc::new(app_update::AppUpdates::new(chats.clone()));
     let sign_ins = Arc::new(sign_in::SignIns::default());
     let state = Arc::new(api::State {
         chats: chats.clone(),
         updates: updates.clone(),
         codex_updates: codex_updates.clone(),
+        antigravity_updates: antigravity_updates.clone(),
         app: app.clone(),
         sign_ins: sign_ins.clone(),
         terminals: chats.terminals.clone(),
@@ -277,6 +279,7 @@ async fn serve(
     tokio::spawn(cleanup::every(chats.clone()));
     tokio::spawn(updates::run(updates.clone(), chats.clone()));
     tokio::spawn(updates::run(codex_updates.clone(), chats.clone()));
+    tokio::spawn(updates::run(antigravity_updates.clone(), chats.clone()));
     app.started(started);
     tokio::spawn(app_update::run(app.clone()));
 
@@ -308,6 +311,7 @@ async fn serve(
     }
     updates.stop();
     codex_updates.stop();
+    antigravity_updates.stop();
     app.stop();
     app.stopped();
     sign_ins.cancel_all().await;
