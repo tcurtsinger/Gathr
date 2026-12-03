@@ -44,7 +44,7 @@ export function DeleteConfirm({ kind, id, name, opener, onCancel, onDeleted, onG
 }
 
 /** The service's count of what a delete takes, or why it couldn't count. */
-function useCounts(kind: Deletable, id: string) {
+export function useCounts(kind: Deletable, id: string) {
   const [counts, setCounts] = useState<DeleteCounts | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
   useEffect(() => {

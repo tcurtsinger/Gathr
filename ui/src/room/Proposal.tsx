@@ -1,8 +1,18 @@
 import { Folder } from 'lucide-react';
 import { createContext, useContext, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { engineDefault, modes } from '../agents/AgentPage';
 import { chosen } from '../agents/models';
-import { type Account, type Agent, api, type Failure, type Model } from '../api';
+import {
+  type Account,
+  type Agent,
+  type Approvals,
+  api,
+  type Failure,
+  type Model,
+  type Named,
+  type Project,
+} from '../api';
 import { useCard } from '../components/Corner';
 import { Face } from '../components/Face';
 import { AgentsMark } from '../Rail';
@@ -13,8 +23,10 @@ import './proposal.css';
 export interface ProposedProject {
   name: string;
   folder: string;
-  /** The lead first. */
-  team: { agent: string; lead?: boolean }[];
+  /** The lead first. A new agent's seat names it by its name until the project is made. */
+  team: { agent: string; lead?: boolean; new?: boolean }[];
+  /** Agents proposed with it, added when it is made. */
+  new_agents?: ProposedAgent[];
   /** The first chat's name. */
   chat: string;
   brief: string;
@@ -29,6 +41,9 @@ export interface ProposedAgent {
   account: string;
   /** None is the engine's own default. */
   model: string | null;
+  /** None is the engine's own default; a card kept before efforts were proposed has neither. */
+  effort?: string | null;
+  approvals?: Approvals;
   /** The face it is added with. */
   shape: string;
   eyes: string;
@@ -52,12 +67,21 @@ export interface ProposingAgent {
 /** Where the Agents screen opens from a card: an agent's page, or the form for a new agent filled in with a proposal. */
 export type AgentsAt = { agent: string } | { proposal: ProposingAgent };
 
+/** An effort as the Agents page names it. */
+export const effortName = (effort?: string | null) => effort ?? engineDefault;
+
+/** Approvals as the Agents page names them; none kept is a new agent's. */
+export const approvalsName = (approvals?: Approvals) =>
+  modes.find(([m]) => m === (approvals ?? 'auto'))?.[1] ?? '';
+
 /**
- * What a proposal's card needs of the window: the person's agents, Change's form, a chat, the Agents screen or a
- * project's settings to open.
+ * What a proposal's card needs of the window: the person's agents, the removed ones and the projects (none until read),
+ * Change's form, a chat, the Agents screen or a project's settings to open.
  */
 export const ProposalActs = createContext<{
   agents: Agent[];
+  removed: Named[] | null;
+  projects: Project[] | null;
   change: (proposing: Proposing) => void;
   open: (chat: string) => void;
   toAgents: (at: AgentsAt) => void;
@@ -73,10 +97,24 @@ export function Proposal({ message, project }: Proposing) {
   const [making, setMaking] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
   useCard(failure);
+  const made = project.made;
+  // A folder that's there but not in a git repository: Make sets git up first, as New project's Create does.
+  const [init, setInit] = useState(false);
+  useEffect(() => {
+    if (made) return;
+    let live = true;
+    api.checkFolder(project.folder).then(
+      (c) => live && setInit(c.folder && !c.repo),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [made, project.folder]);
   const make = () => {
     setMaking(true);
     setFailure(null);
-    api.makeProject(message).then(
+    api.makeProject(message, init ? { init } : undefined).then(
       () => setMaking(false),
       (f: Failure) => {
         setMaking(false);
@@ -84,7 +122,6 @@ export function Proposal({ message, project }: Proposing) {
       },
     );
   };
-  const made = project.made;
   return (
     <div className="proposal">
       <div className="proposal-head">
@@ -92,6 +129,8 @@ export function Proposal({ message, project }: Proposing) {
         <span>{project.folder}</span>
       </div>
       {project.team.map((seat) => {
+        const fresh = !made && seat.new && project.new_agents?.find((a) => a.name === seat.agent);
+        if (fresh) return <NewSeat key={seat.agent} agent={fresh} lead={seat.lead} />;
         const agent = acts?.agents.find((a) => a.id === seat.agent);
         return (
           <div key={seat.agent} className="proposal-row">
@@ -113,7 +152,7 @@ export function Proposal({ message, project }: Proposing) {
         ) : (
           <>
             <Button type="button" disabled={making} onClick={make}>
-              Make project
+              {init ? 'Set up git and make' : 'Make project'}
             </Button>
             <Button
               type="button"
@@ -130,10 +169,30 @@ export function Proposal({ message, project }: Proposing) {
   );
 }
 
+/** A new agent on a proposed project's team: its face, name, New and what it is for, then what it would run on. */
+function NewSeat({ agent, lead }: { agent: ProposedAgent; lead?: boolean }) {
+  const { account, model } = useRunsOn(agent);
+  const runsOn = [account, model, effortName(agent.effort), approvalsName(agent.approvals)];
+  return (
+    <div className="proposal-row proposal-new">
+      <Face agent={{ id: agent.name, ...agent }} size={20} />
+      <span>
+        <span>
+          <b>{agent.name}</b>
+          {lead && <span className="room-tag">Lead</span>}
+          <span className="room-tag">New</span>
+          {agent.description && <span className="proposal-about">{agent.description}</span>}
+        </span>
+        <span className="proposal-runs">{runsOn.filter(Boolean).join(' · ')}</span>
+      </span>
+    </div>
+  );
+}
+
 /**
  * An agent the assistant proposed, under its words (the owner's pick, 2026-11-22: "it shows the agent first"): its
- * face, name and what it is for, the account and model it would run on, then Add agent and Change. Once added, a quiet
- * line in their place opens its page.
+ * face, name and what it is for, the account, model and effort it would run on and its approvals, then Add agent and
+ * Change. Once added, a quiet line in their place opens its page.
  */
 export function AgentProposal({ message, agent }: ProposingAgent) {
   const acts = useContext(ProposalActs);
@@ -167,6 +226,10 @@ export function AgentProposal({ message, agent }: ProposingAgent) {
         {account}
         <span>Model</span>
         {model}
+        <span>Effort</span>
+        {effortName(agent.effort)}
+        <span>Approvals</span>
+        {approvalsName(agent.approvals)}
       </div>
       <div className="proposal-foot">
         {added ? (

@@ -18,6 +18,7 @@ mod outside;
 mod person;
 mod propose;
 mod propose_change;
+mod propose_delete;
 mod react;
 pub mod relay;
 mod schedule;

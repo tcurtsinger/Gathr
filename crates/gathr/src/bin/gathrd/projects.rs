@@ -51,8 +51,8 @@ async fn check(Json(body): Json<Folder>) -> Answer {
 }
 
 /// Make project, from the card of a project the assistant proposed (`propose_project`): as proposed, or with what
-/// the New project form changed. The project as `create` makes it, its first chat and the brief there, which starts
-/// the lead's turn; once only.
+/// the New project form changed. The new agents still on its team added as `add_proposed` adds one, the project as
+/// `create` makes it, its first chat and the brief there, which starts the lead's turn; all at once, and once only.
 async fn make(
     Extract(s): Extract<Arc<State>>,
     Extension(t): Extension<Trace>,
@@ -85,17 +85,33 @@ async fn make(
             })
             .collect(),
     };
-    let seats = checked(&s, &t, seats, ERROR).await?;
+    // A new agent's seat names it, as proposed: it is added with the project.
+    let new: Vec<String> = p.new_agents.iter().map(|a| a.name.clone()).collect();
+    let seats = checked(&s, &t, (seats, &new), ERROR).await?;
+    let adding = p
+        .new_agents
+        .iter()
+        .filter(|a| seats.iter().any(|(s, _)| *s == a.name));
+    for agent in adding {
+        crate::agents::engine_offers(&s, &t, ERROR, &agent.agent()).await?;
+    }
     let folder = body.folder.unwrap_or_else(|| PathBuf::from(&p.folder));
     let folder = crate::team::project_made(&t, &folder, body.init, ERROR).await?;
+    let chats = s.chats.clone();
     let made = s
         .writer
-        .call(move |c| gathr::proposals::make(c, &message, (&name, &folder), &seats))
+        .call(move |c| {
+            let removing = chats.being_removed();
+            gathr::proposals::make(c, &message, (&name, &folder), &seats, &removing)
+        })
         .await;
     if let Some(Err(gathr::Error::Refused(why))) = &made {
         return Err(fail(StatusCode::CONFLICT, ERROR, why, &t.0));
     }
     let made = written(&t, made, ERROR)?;
+    for agent in &made.agents {
+        crate::agents::record(&s, &t, "add", agent);
+    }
     let event = Event::point("gathr.project.create").trace(&t.0).ok();
     s.writer
         .record(event.attr("gathr.project.id", made.project.clone()));
@@ -136,7 +152,7 @@ async fn create(
     let name = projects::name(&body.name)
         .map_err(|why| bad(&t, ERROR, why))?
         .to_string();
-    let seats = checked(&s, &t, body.members, ERROR).await?;
+    let seats = checked(&s, &t, (body.members, &[]), ERROR).await?;
     let folder = crate::team::project_made(&t, &body.folder, body.init, ERROR).await?;
     let made = db(&s, &t, ERROR, move |conn| {
         Ok(json!(projects::create(conn, &name, &folder, &seats)?))
@@ -180,7 +196,7 @@ pub async fn change_to(s: &Arc<State>, t: &Trace, id: String, body: Settings) ->
         None => None,
     };
     let team = match body.members {
-        Some(seats) => Some(checked(s, t, seats, ERROR).await?),
+        Some(seats) => Some(checked(s, t, (seats, &[]), ERROR).await?),
         None => None,
     };
     let folder = match &body.folder {

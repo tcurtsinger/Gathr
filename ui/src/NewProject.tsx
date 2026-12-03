@@ -60,6 +60,17 @@ export function NewProject({ open, agents, projects, proposal, onClose, onCreate
     };
   }, [open, folder]);
   const init = bare !== null && bare === folder.trim();
+  // A proposal's new agents, on its team by name until Create adds those still on it.
+  const proposed = filled?.project.made ? [] : (filled?.project.new_agents ?? []);
+  const all: Agent[] = [
+    ...agents,
+    ...proposed.map((a) => ({
+      ...a,
+      id: a.name,
+      effort: a.effort ?? null,
+      approvals: a.approvals ?? 'auto',
+    })),
+  ];
   useCard(open ? failure : null);
   const taken = projects.some((p) => p.name.toLowerCase() === name.trim().toLowerCase());
   const ready = name.trim() && folder.trim() && seats.length > 0 && !taken;
@@ -107,9 +118,9 @@ export function NewProject({ open, agents, projects, proposal, onClose, onCreate
           >
             <FolderField id="new-project-folder" title="Project folder" value={folder} onChange={setFolder} />
           </Row>
-          <Lead seats={seats} agents={agents} onChange={setSeats} />
+          <Lead seats={seats} agents={all} onChange={setSeats} />
         </div>
-        <Team seats={seats} agents={agents} onChange={setSeats} />
+        <Team seats={seats} agents={all} fresh={proposed.map((a) => a.name)} onChange={setSeats} />
         <footer className="settings-foot">
           <Button type="button" variant="outline" onClick={onClose}>
             Cancel

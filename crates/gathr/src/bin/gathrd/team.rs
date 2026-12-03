@@ -59,7 +59,7 @@ pub async fn create(
                 .map(|m| (m.agent.clone(), m.role))
                 .collect(),
         ),
-        (None, Some(seats)) => Some(checked(&s, &t, seats, ERROR).await?),
+        (None, Some(seats)) => Some(checked(&s, &t, (seats, &[]), ERROR).await?),
         (None, None) => None,
     };
     let title = body.title.unwrap_or_else(|| store::UNTITLED.into());
@@ -111,7 +111,7 @@ pub async fn change(
         (None, None, Some(title)) => return rename(&s, &t, &chat, &title).await,
         _ => return Err(bad(&t, ERROR, "send members, a project or a title")),
     };
-    let seats = checked(&s, &t, members, ERROR).await?;
+    let seats = checked(&s, &t, (members, &[]), ERROR).await?;
     let (id, saved) = (chat.clone(), seats.clone());
     let changed = s
         .writer
@@ -239,11 +239,11 @@ pub fn with_folders(
     Ok(())
 }
 
-/// The seats as roles, once the rules hold and every agent exists.
+/// The seats as roles, once the rules hold and every agent exists, but those named in `new`: agents still to be added.
 pub async fn checked(
     s: &State,
     t: &Trace,
-    seats: Vec<Seat>,
+    (seats, new): (Vec<Seat>, &[String]),
     error: &'static str,
 ) -> Result<Vec<(String, Role)>, Fail> {
     let mut team = Vec::new();
@@ -260,7 +260,9 @@ pub async fn checked(
     if let Some(why) = team::refused(&team) {
         return Err(bad(t, error, why));
     }
-    let ids: Vec<String> = team.iter().map(|(a, _)| a.clone()).collect();
+    let ids: Vec<String> = (team.iter().map(|(a, _)| a.clone()))
+        .filter(|a| !new.contains(a))
+        .collect();
     let missing = s
         .writer
         .call(move |conn| {

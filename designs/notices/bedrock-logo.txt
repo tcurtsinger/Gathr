@@ -3,7 +3,8 @@ Amazon Bedrock's mark (ui/src/components/logos/bedrock.svg, shown by BedrockLogo
 "Bedrock" in colour from Lobe Icons by LobeHub (https://github.com/lobehub/lobe-icons), as the package
 @lobehub/icons-static-svg 1.107.0 has it: icons/bedrock-color.svg.
 
-Changes: none. The window shows the file as it is, scaled to the size of an icon.
+Changes: none. The window shows the file as it is, scaled to the size of an icon. The README's pictures (docs/images)
+show the same file, unchanged.
 
 Amazon Bedrock and its mark are trademarks of Amazon.com, Inc. or its affiliates, shown only to say which provider an
 account is on.

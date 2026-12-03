@@ -371,7 +371,12 @@ async fn agent(s: &Arc<State>, trace: &str, ask: AddAgent, app: &str) -> Result<
         ask.account.clone(),
     );
     let (mut new, account) = db(s, move |c| {
-        drafted(c, (&asked.0, &asked.1, asked.2.as_deref()), None)
+        drafted(
+            c,
+            (&asked.0, &asked.1, asked.2.as_deref()),
+            None,
+            Default::default(),
+        )
     })
     .await?;
     if let Some(model) = &ask.model {
@@ -408,7 +413,7 @@ async fn project(
     let made = db(s, move |c| {
         let name = project_name(c, &ask.name)?;
         let role = |lead| if lead { Role::Supervisor } else { Role::Member };
-        let seats: Vec<(String, Role)> = (team(c, &ask.team, &ask.lead)?.into_iter())
+        let seats: Vec<(String, Role)> = (team(c, &ask.team, &ask.lead, &[])?.into_iter())
             .map(|seat| (seat.agent, role(seat.lead)))
             .collect();
         let made = gathr::projects::create(c, &name, &folder, &seats)?;

@@ -13,12 +13,14 @@ interface Props {
   seats: Seat[];
   agents: Agent[];
   onChange: (seats: Seat[]) => void;
+  /** Agents a proposal adds with the project, marked New. */
+  fresh?: string[];
   /** At the group's right in place of the rule: "Saved". */
   status?: ReactNode;
 }
 
 /** A project's lead, picked from its team (the owner's pick 6B, 2026-11-24): a row in the list with its name and folder. */
-export function Lead({ seats, agents, onChange }: Omit<Props, 'status'>) {
+export function Lead({ seats, agents, onChange }: Omit<Props, 'status' | 'fresh'>) {
   if (seats.length === 0) return null;
   const agent = (id: string) => agents.find((a) => a.id === id) ?? { id, name: 'An agent' };
   const lead = (seats.find((s) => s.role === 'supervisor') ?? seats[0]).agent;
@@ -47,7 +49,7 @@ export function Lead({ seats, agents, onChange }: Omit<Props, 'status'>) {
  * A project's default team (0028): one lead, up to five agents, never none. The lead is picked above the list (`Lead`);
  * removing the lead makes the next one it; the last agent can't be removed.
  */
-export function Team({ seats, agents, onChange, status }: Props) {
+export function Team({ seats, agents, onChange, fresh, status }: Props) {
   const agent = (id: string) => agents.find((a) => a.id === id) ?? { id, name: 'An agent' };
   const remove = (id: string) => {
     const left = seats.filter((s) => s.agent !== id);
@@ -70,7 +72,21 @@ export function Team({ seats, agents, onChange, status }: Props) {
       />
       <div className="settings-rows settings-top">
         {seats.map((s) => (
-          <Row key={s.agent} lead={<Face agent={agent(s.agent)} size={24} />} name={agent(s.agent).name}>
+          <Row
+            key={s.agent}
+            lead={<Face agent={agent(s.agent)} size={24} />}
+            name={
+              <>
+                {agent(s.agent).name}
+                {fresh?.includes(s.agent) && (
+                  <>
+                    {' '}
+                    <span className="room-tag">New</span>
+                  </>
+                )}
+              </>
+            }
+          >
             <IconButton
               type="button"
               aria-label={`Remove ${agent(s.agent).name}`}

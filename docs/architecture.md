@@ -90,7 +90,7 @@ limit or when it can't run (`wait`, `wait_done`; `waits.rs`, `gathrd/waiting.rs`
 `browser_open`, `browser_click`, `browser_type`, `browser_script` and `browser_attach`, which ask as the agent's Approvals say), outline a file,
 find a symbol or where code names it in its checkout or a teammate's or change one symbol there, or see what each agent changed by symbol (`code_outline`, `code_find`, `code_uses`, `code_edit`, `code_changes`: below), ask the person to run a command themselves (`ask_to_run`, one line: a card with Run, Open in terminal
 and Not now on its turn, as a push's approval is) and, the assistant in its own chat,
-send an agent it brought in back out (`send_out`) or propose a project (`propose_project`) or an agent (`propose_agent`), or a change to one (`propose_project_change`, `propose_agent_change`).
+send an agent it brought in back out (`send_out`) or propose a project (`propose_project`) or an agent (`propose_agent`), or a change to one (`propose_project_change`, `propose_agent_change`) or its delete (`propose_project_delete`, `propose_agent_delete`).
 The code index (`code/`, `gathrd/tools/code.rs`) reads Rust, TypeScript, JavaScript, Python, C, C++, C#, Go and Java with
 tree-sitter: each call asks git for the checkout's files and content hashes, parses only content it hasn't stored (at most 8
 threads; a file over 4 MB, minified or taking over 5 s to parse is skipped) and answers from `<data>/code/<project>.db`,
@@ -117,8 +117,8 @@ The assistant's chat (`assistant.rs`): one chat that never ends, its id the `ass
 deleted. The assistant leads it; an agent its words or the person's name joins as a guest and leaves by `send_out`,
 each with a quiet line kept in `stays` (migration 0081); a new assistant takes it over at once, the one before leaving.
 A project the assistant proposes (`proposals.rs`, `gathrd/tools/propose.rs`) is a block of kind `project` in its turn,
-drawn as a card; the person's Make project makes, in one transaction and once only, the project, its first chat and the
-brief there as their message ("From" the assistant under it), whose turn (`opened` `brief`) starts the lead as their
+drawn as a card; the person's Make project makes, in one transaction and once only, the new agents proposed with it,
+the project, its first chat and the brief there as their message ("From" the assistant under it), whose turn (`opened` `brief`) starts the lead as their
 message would. An agent it proposes is a block of kind `agent`; Add agent adds it, in one transaction and once only.
 Words an AI app outside Gathr sends (`send` at `/api/mcp`) are the person's message, sent by their route, with the
 app's name kept in `from_app`; a turn they open is `opened` `app`, and the agent reads one line of Gathr's naming the

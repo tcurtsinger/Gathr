@@ -29,6 +29,22 @@
 .proposal-row b {
   font-weight: 600;
 }
+/* A new agent on a proposed project's team: under its name, what it would run on. */
+.proposal-new > span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.proposal-new > span > span:first-child {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.proposal-runs {
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
 .proposal-about {
   min-width: 0;
   overflow: hidden;
@@ -106,4 +122,11 @@
 }
 .proposal-leaves b {
   text-decoration: line-through;
+}
+/* A proposed delete: what goes with it, in the delete confirm's words. */
+.proposal-goes {
+  margin: 0;
+  padding: 10px 14px;
+  color: var(--muted-foreground);
+  font-size: 14px;
 }

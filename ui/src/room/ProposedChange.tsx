@@ -1,11 +1,11 @@
 import { Folder } from 'lucide-react';
 import { useContext, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { api, type Failure } from '../api';
+import { type Approvals, api, type Failure } from '../api';
 import { useCard } from '../components/Corner';
 import { Face } from '../components/Face';
 import { AgentsMark } from '../Rail';
-import { ProposalActs, useRunsOn } from './Proposal';
+import { approvalsName, effortName, ProposalActs, useRunsOn } from './Proposal';
 
 /** What `propose_agent` sets, as a change's block keeps it before and after. */
 export interface AgentSet {
@@ -15,6 +15,9 @@ export interface AgentSet {
   account: string;
   /** None is the engine's own default. */
   model: string | null;
+  /** None is the engine's own default; a change kept before efforts were proposed has neither. */
+  effort?: string | null;
+  approvals?: Approvals;
   /** Its face; none picked, the window works each out from the agent's id. */
   shape?: string | null;
   eyes?: string | null;
@@ -98,6 +101,8 @@ export function AgentChangeCard({ message, change }: { message: string; change: 
     ['About', was.description, to.description],
     ['Account', before.account, after.account],
     ['Model', before.model, after.model],
+    ['Effort', effortName(was.effort), effortName(to.effort)],
+    ['Approvals', approvalsName(was.approvals), approvalsName(to.approvals)],
   ];
   const moved = was.account !== to.account;
   const differs: Record<string, boolean> = {
@@ -105,6 +110,8 @@ export function AgentChangeCard({ message, change }: { message: string; change: 
     About: was.description !== to.description,
     Account: moved,
     Model: was.model !== to.model || (moved && before.model !== after.model),
+    Effort: (was.effort ?? null) !== (to.effort ?? null),
+    Approvals: approvalsName(was.approvals) !== approvalsName(to.approvals),
   };
   const shown = rows.filter(([field]) => differs[field]);
   return (

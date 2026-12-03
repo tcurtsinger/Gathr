@@ -1,10 +1,13 @@
 //! What the person's assistant proposes in its own chat, each a block (0078's `block` messages) the person acts on from
-//! its card, once. A project (`propose_project`), its body `{kind: "project", project: {name, folder, team, chat, brief,
-//! made?}}`: the person makes the project, its first chat and the brief as that chat's first message, drawn as the
-//! person's, which starts the lead's turn as their message would. An agent (`propose_agent`), its body `{kind: "agent",
-//! agent: {name, description, account, model, shape, eyes, colour, added?}}`: the person adds it. The block then records
-//! what was made or added. A change to an agent or a project the person has (`propose_agent_change`,
-//! `propose_project_change`) is kept the same way, with what it was and what it becomes, and saved from its card.
+//! its card, once. A project (`propose_project`), its body `{kind: "project", project: {name, folder, team,
+//! new_agents?, chat, brief, made?}}`: the person adds its new agents and makes the project, its first chat and the
+//! brief as that chat's first message, drawn as the person's, which starts the lead's turn as their message would. An
+//! agent (`propose_agent`), its body `{kind: "agent", agent: {name, description, account, model, effort, approvals,
+//! shape, eyes, colour, added?}}`: the person adds it. The block then records what was made or added. A change to an
+//! agent or a project the person has (`propose_agent_change`, `propose_project_change`) is kept the same way, with what
+//! it was and what it becomes, and saved from its card. A delete of one (`propose_agent_delete`,
+//! `propose_project_delete`) keeps only what it names: its card calls the agent's or project's own delete, and shows it
+//! deleted once it is gone.
 
 use std::collections::HashSet;
 
@@ -30,6 +33,9 @@ pub struct Proposal {
     pub folder: String,
     /// The lead first.
     pub team: Vec<Seat>,
+    /// Agents proposed with it, each in a seat of `team`; added when the project is made, and then only those added.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub new_agents: Vec<NewAgent>,
     /// The first chat's name.
     pub chat: String,
     pub brief: String,
@@ -39,9 +45,12 @@ pub struct Proposal {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Seat {
+    /// An agent's id; with `new`, the name of one of the proposal's `new_agents`, until the project is made.
     pub agent: String,
     #[serde(default)]
     pub lead: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub new: bool,
 }
 
 /// The project made from it, its first chat and the brief there.
@@ -93,9 +102,10 @@ fn proposed_in(conn: &Connection, message: &str) -> Result<String, Error> {
     Ok(conn.query_row(sql, [message], |r| r.get(0))?)
 }
 
-/// What making it did: the project's id, its chat, the proposal's block as it is now and the chat it is in, and the
-/// lead's turn.
+/// What making it did: the agents added, the project's id, its chat, the proposal's block as it is now and the chat it
+/// is in, and the lead's turn.
 pub struct Making {
+    pub agents: Vec<Agent>,
     pub project: String,
     pub chat: Value,
     pub block: Value,
@@ -104,13 +114,15 @@ pub struct Making {
 }
 
 /// Makes the project proposed in `message` with `name`, `folder` and `team` (checked already), in one transaction:
-/// the project, its first chat with that team, and the brief as the person's message there, its lead's turn queued.
-/// Refused for a proposal that isn't there or was made already.
+/// the new agents in `team`, named there as proposed, added as `agents::add` adds one; the project, its first chat with
+/// that team, and the brief as the person's message there, its lead's turn queued. Refused for a proposal that isn't
+/// there or was made already, or a new agent that can't be added, and then nothing is.
 pub fn make(
     conn: &mut Connection,
     message: &str,
     (name, folder): (&str, &str),
     team: &[(String, Role)],
+    removing: &HashSet<String>,
 ) -> Result<Making, Error> {
     let tx = conn.transaction()?;
     let mut p =
@@ -118,6 +130,30 @@ pub fn make(
     if p.made.is_some() {
         return Err(Error::Refused("This project was made already.".into()));
     }
+    let (mut team, mut added, mut kept) = (team.to_vec(), Vec::new(), Vec::new());
+    for (seat, _) in &mut team {
+        let Some(new) = p.new_agents.iter().find(|a| a.name == *seat) else {
+            continue;
+        };
+        let agent = match agents::add(&tx, &new.agent(), removing)? {
+            Ok(agent) => agent,
+            Err(Refused::Taken) => {
+                let why = format!(
+                    "An agent is called {} already, so nothing was made.",
+                    new.name
+                );
+                return Err(Error::Refused(why));
+            }
+            Err(why) => {
+                let why = format!("{} can't be added: {}", new.name, why.why());
+                return Err(Error::Refused(why));
+            }
+        };
+        seat.clone_from(&agent.id);
+        kept.push(new.as_added(&agent));
+        added.push(agent);
+    }
+    let team = &team[..];
     let project = crate::projects::add(&tx, name, folder, team)?;
     let chat = store::create_chat(&tx, &p.chat, (Some(&project), Some(folder)))?;
     let id = chat["id"].as_str().unwrap_or_default().to_string();
@@ -138,8 +174,10 @@ pub fn make(
         .map(|(agent, role)| Seat {
             agent: agent.clone(),
             lead: *role == Role::Supervisor,
+            new: false,
         })
         .collect();
+    p.new_agents = kept;
     p.made = Some(Made {
         project: project.clone(),
         chat: id.clone(),
@@ -159,6 +197,7 @@ pub fn make(
     let proposed_in = proposed_in(&tx, message)?;
     tx.commit()?;
     Ok(Making {
+        agents: added,
         project,
         chat,
         block,
@@ -205,6 +244,12 @@ pub struct NewAgent {
     /// `None` is the engine's own default.
     #[serde(default)]
     pub model: Option<String>,
+    /// `None` is the engine's own default. A proposal kept before effort and approvals were proposed reads as a new
+    /// agent's.
+    #[serde(default)]
+    pub effort: Option<String>,
+    #[serde(default)]
+    pub approvals: Approvals,
     /// Its face, picked as it was proposed, so the card shows the face it is added with.
     pub shape: String,
     pub eyes: String,
@@ -220,6 +265,22 @@ impl NewAgent {
         json!({ "kind": "agent", "agent": self }).to_string()
     }
 
+    /// What it records once added as `agent`.
+    fn as_added(&self, agent: &Agent) -> NewAgent {
+        NewAgent {
+            name: agent.name.clone(),
+            description: agent.description.clone().unwrap_or_default(),
+            account: agent.account.clone(),
+            model: agent.model.clone(),
+            effort: agent.effort.clone(),
+            approvals: agent.approvals,
+            shape: agent.shape.clone().unwrap_or_else(|| self.shape.clone()),
+            eyes: agent.eyes.clone().unwrap_or_else(|| self.eyes.clone()),
+            colour: agent.colour.clone().unwrap_or_else(|| self.colour.clone()),
+            added: Some(agent.id.clone()),
+        }
+    }
+
     /// The agent to add: what was proposed, and for the rest what a new agent gets.
     pub fn agent(&self) -> Agent {
         Agent {
@@ -227,8 +288,8 @@ impl NewAgent {
             name: self.name.clone(),
             account: self.account.clone(),
             model: self.model.clone(),
-            effort: None,
-            approvals: Approvals::default(),
+            effort: self.effort.clone(),
+            approvals: self.approvals,
             shape: Some(self.shape.clone()),
             eyes: Some(self.eyes.clone()),
             colour: Some(self.colour.clone()),
@@ -267,16 +328,7 @@ pub fn add_agent(
         Ok(agent) => agent,
         Err(refused) => return Ok(Err(refused)),
     };
-    p = NewAgent {
-        name: agent.name.clone(),
-        description: agent.description.clone().unwrap_or_default(),
-        account: agent.account.clone(),
-        model: agent.model.clone(),
-        shape: agent.shape.clone().unwrap_or(p.shape),
-        eyes: agent.eyes.clone().unwrap_or(p.eyes),
-        colour: agent.colour.clone().unwrap_or(p.colour),
-        added: Some(agent.id.clone()),
-    };
+    p = p.as_added(&agent);
     store::set_message_body(&tx, message, &p.body())?;
     let block = store::message(&tx, message)?;
     let proposed_in = proposed_in(&tx, message)?;
@@ -301,7 +353,7 @@ pub struct AgentChange {
     pub saved: bool,
 }
 
-/// What `propose_agent` sets on an agent, and its face: what `propose_agent_change` may change.
+/// What `propose_agent` sets on an agent: what `propose_agent_change` may change.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentSet {
     pub name: String,
@@ -311,6 +363,12 @@ pub struct AgentSet {
     /// `None` is the engine's own default.
     #[serde(default)]
     pub model: Option<String>,
+    /// `None` is the engine's own default. A change kept before effort and approvals were proposed has neither in
+    /// `was` or `to`, so it changes neither.
+    #[serde(default)]
+    pub effort: Option<String>,
+    #[serde(default)]
+    pub approvals: Approvals,
     /// Its face's shape, eyes and colour: none picked, the window works each out from its id.
     #[serde(default)]
     pub shape: Option<String>,
@@ -327,6 +385,8 @@ impl AgentSet {
             description: agent.description.clone().unwrap_or_default(),
             account: agent.account.clone(),
             model: agent.model.clone(),
+            effort: agent.effort.clone(),
+            approvals: agent.approvals,
             shape: agent.shape.clone(),
             eyes: agent.eyes.clone(),
             colour: agent.colour.clone(),
@@ -341,7 +401,7 @@ impl AgentChange {
     }
 
     /// The change to save: what differs from `was`. A new account always sets the model, since the old one came
-    /// from the other engine.
+    /// from the other engine; its effort is cleared unless `to` sets one.
     pub fn change(&self) -> agents::Change {
         let (was, to) = (&self.was, &self.to);
         let differs = |a: &String, b: &String| (a != b).then(|| b.clone());
@@ -350,11 +410,12 @@ impl AgentChange {
             name: differs(&was.name, &to.name),
             description: differs(&was.description, &to.description).map(Some),
             model: (account.is_some() || was.model != to.model).then(|| to.model.clone()),
+            effort: (was.effort != to.effort).then(|| to.effort.clone()),
+            approvals: (was.approvals != to.approvals).then_some(to.approvals),
             account,
             shape: (was.shape != to.shape).then(|| to.shape.clone()),
             eyes: (was.eyes != to.eyes).then(|| to.eyes.clone()),
             colour: (was.colour != to.colour).then(|| to.colour.clone()),
-            ..Default::default()
         }
     }
 }
@@ -388,6 +449,7 @@ impl ProjectSet {
             .map(|m| Seat {
                 agent: m.agent.clone(),
                 lead: m.role == Role::Supervisor,
+                new: false,
             })
             .collect();
         team.sort_by_key(|s| !s.lead);
@@ -434,8 +496,138 @@ pub fn find_project_change(
     proposed(conn, message, "project_change")
 }
 
+/// A delete of one of the person's agents the assistant proposed (`propose_agent_delete`), its body
+/// `{kind: "agent_delete", agent_delete: {agent, name, shape, eyes, colour}}`: the person deletes it from its card with
+/// the agent's own delete. Its name and face are kept so the card still names and draws it once it is gone.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentDelete {
+    /// The agent's id.
+    pub agent: String,
+    pub name: String,
+    #[serde(default)]
+    pub shape: Option<String>,
+    #[serde(default)]
+    pub eyes: Option<String>,
+    #[serde(default)]
+    pub colour: Option<String>,
+}
+
+impl AgentDelete {
+    pub fn of(agent: &Agent) -> AgentDelete {
+        AgentDelete {
+            agent: agent.id.clone(),
+            name: agent.name.clone(),
+            shape: agent.shape.clone(),
+            eyes: agent.eyes.clone(),
+            colour: agent.colour.clone(),
+        }
+    }
+
+    /// The block's body as kept.
+    pub fn body(&self) -> String {
+        json!({ "kind": "agent_delete", "agent_delete": self }).to_string()
+    }
+}
+
+/// A delete of one of the person's projects the assistant proposed (`propose_project_delete`), its body
+/// `{kind: "project_delete", project_delete: {project, name, folder}}`: the person deletes it from its card with the
+/// project's own delete.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectDelete {
+    /// The project's id.
+    pub project: String,
+    pub name: String,
+    pub folder: String,
+}
+
+impl ProjectDelete {
+    pub fn of(project: &crate::projects::Project) -> ProjectDelete {
+        ProjectDelete {
+            project: project.id.clone(),
+            name: project.name.clone(),
+            folder: project.folder.clone(),
+        }
+    }
+
+    /// The block's body as kept.
+    pub fn body(&self) -> String {
+        json!({ "kind": "project_delete", "project_delete": self }).to_string()
+    }
+}
+
 /// Keeps `body` as the proposal's block once its change is saved: the block as it is now, and the chat it is in.
 pub fn mark_saved(conn: &Connection, message: &str, body: &str) -> Result<(Value, String), Error> {
     store::set_message_body(conn, message, body)?;
     Ok((store::message(conn, message)?, proposed_in(conn, message)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A proposed agent kept as a block of a turn: its message's id.
+    fn kept(conn: &Connection, agent: Value) -> String {
+        let chat = store::create_chat(conn, "Assistant", (None, None)).unwrap();
+        let chat = chat["id"].as_str().unwrap().to_string();
+        let turn = ulid(now_us());
+        store::add_turn(
+            conn,
+            &chat,
+            &turn,
+            &trace_id(),
+            (None, None),
+            Opened::Picked,
+        )
+        .unwrap();
+        let body = json!({ "kind": "agent", "agent": agent }).to_string();
+        let message = store::add_message(conn, &chat, &turn, "assistant", "block", &body).unwrap();
+        message["id"].as_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn a_proposed_agent_is_added_with_its_effort_and_approvals_and_an_older_proposal_as_a_new_agent()
+     {
+        let dir = std::env::temp_dir().join(format!("gathr-proposals-{}", crate::ids::span_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut conn = crate::db::open(&dir.join("gathr.db")).unwrap();
+        let account = crate::accounts::add(&conn, "claude", "Work")
+            .unwrap()
+            .unwrap();
+        let face = json!({ "account": account.id, "model": null, "shape": "leaf", "eyes": "dots", "colour": "teal" });
+        let with = |more: Value| {
+            let mut agent = face.clone();
+            agent
+                .as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            agent
+        };
+        // Kept before effort and approvals were proposed: it reads, and adds as a new agent would be.
+        let old = kept(
+            &conn,
+            with(json!({ "name": "Kit", "description": "Tends the beds" })),
+        );
+        let new = json!({ "name": "Ivy", "description": "Waters", "effort": "high", "approvals": "edits" });
+        let new = kept(&conn, with(new));
+        for (message, effort, approvals) in [
+            (old, None, Approvals::Auto),
+            (new, Some("high"), Approvals::Edits),
+        ] {
+            let proposed = find_agent(&conn, &message).unwrap().expect("it reads");
+            let added = add_agent(&mut conn, &message, &proposed.agent(), &HashSet::new())
+                .unwrap()
+                .unwrap();
+            let saved = agents::get(&conn, &added.agent.id).unwrap().unwrap();
+            assert_eq!(
+                (saved.effort.as_deref(), saved.approvals),
+                (effort, approvals)
+            );
+            let block = find_agent(&conn, &message).unwrap().unwrap();
+            assert_eq!(
+                (block.effort.as_deref(), block.approvals),
+                (effort, approvals)
+            );
+            assert_eq!(block.added.as_deref(), Some(saved.id.as_str()));
+        }
+    }
 }
