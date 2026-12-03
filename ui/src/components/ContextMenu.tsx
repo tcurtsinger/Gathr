@@ -1,6 +1,6 @@
 import { ClipboardPaste, Copy, ExternalLink, Link, Scissors, TextSelect } from 'lucide-react';
 import { DropdownMenu } from 'radix-ui';
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import { zoom } from '../zoom';
 import { DialogMenuContent } from './DialogMenu';
@@ -138,66 +138,87 @@ interface Shown {
   items: Items;
   /** A modal dialog the click was in: the menu goes in it, as a menu in the body would open behind it. */
   host: HTMLElement | null;
-  /** What had focus, which takes it back as the menu closes. */
-  back: Element | null;
   open: boolean;
+  /** Each right-click's own, so the menu moves to its place. */
   key: number;
 }
 
 /**
  * Gathr's one right-click menu, in place of the window's own everywhere: drawn as the More menu, at the pointer, or
  * at the focused part from the Menu key or Shift+F10. Where nothing applies, nothing opens.
+ *
+ * One menu stays mounted and moves: a right-click while it is open, or still fading, opens it again in place. Radix
+ * gives focus back a tick after its list unmounts, and a list mounted anew per right-click had the old one's late
+ * focus land outside the new one, which closed it.
  */
 export function ContextMenu() {
   const [shown, setShown] = useState<Shown | null>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const open = useRef(false);
+  // What had focus before the first of a run of right-clicks; undefined once it has it back.
+  const back = useRef<Element | null | undefined>(undefined);
+  const openAs = useCallback((now: boolean) => {
+    open.current = now;
+    setShown((s) => s && { ...s, open: now });
+  }, []);
   useEffect(() => {
     let key = 0;
     const show = (e: MouseEvent) => {
       // The Browser tab's page picture takes its own right-clicks.
       if (e.defaultPrevented) return;
       e.preventDefault();
-      if (!(e.target instanceof Element)) return;
+      if (!(e.target instanceof Element) || content.current?.contains(e.target)) return;
       const box = e.target.getBoundingClientRect();
       const pointer =
         e.clientX >= box.left && e.clientX <= box.right && e.clientY >= box.top && e.clientY <= box.bottom;
       const found = at(e.target, pointer ? [e.clientX, e.clientY] : null);
-      if (found instanceof HTMLElement) {
-        found.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+      const items = found instanceof HTMLElement ? null : found?.filter((group) => group.length);
+      if (!items?.length) {
+        if (found instanceof HTMLElement) {
+          // The row's menu takes focus and gives it back itself.
+          back.current = undefined;
+          found.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+        }
+        openAs(false);
         return;
       }
-      const items = found?.filter((group) => group.length);
-      if (!items?.length) return;
+      // Never the menu itself: focus goes back where it was before the menu.
+      if (back.current === undefined && !content.current?.contains(document.activeElement))
+        back.current = document.activeElement;
+      open.current = true;
       setShown({
         x: (pointer ? e.clientX : box.left) / zoom(),
         y: (pointer ? e.clientY : box.bottom) / zoom(),
         items,
         host: e.target.closest('dialog'),
-        back: document.activeElement,
         open: true,
         key: ++key,
       });
     };
     window.addEventListener('contextmenu', show);
     return () => window.removeEventListener('contextmenu', show);
-  }, []);
+  }, [openAs]);
+  // Opened again before its list unmounted: Radix focuses a list only as it mounts.
+  useEffect(() => {
+    if (shown?.open && !content.current?.contains(document.activeElement)) content.current?.focus();
+  }, [shown]);
   if (!shown) return null;
   return (
-    <DropdownMenu.Root
-      key={shown.key}
-      open={shown.open}
-      modal={false}
-      onOpenChange={(open) => setShown((s) => s && { ...s, open })}
-    >
+    <DropdownMenu.Root open={shown.open} modal={false} onOpenChange={openAs}>
       <DropdownMenu.Trigger asChild>
-        <span aria-hidden="true" style={{ position: 'fixed', left: shown.x, top: shown.y }} />
+        <span key={shown.key} aria-hidden="true" style={{ position: 'fixed', left: shown.x, top: shown.y }} />
       </DropdownMenu.Trigger>
       <DialogMenuContent
+        ref={content}
         host={shown.host}
         align="start"
         sideOffset={2}
         onCloseAutoFocus={(e) => {
           e.preventDefault();
-          if (shown.back instanceof HTMLElement) shown.back.focus({ preventScroll: true });
+          if (open.current) return;
+          const to = back.current;
+          back.current = undefined;
+          if (to instanceof HTMLElement) to.focus({ preventScroll: true });
         }}
       >
         {shown.items.map((group, i) => (
