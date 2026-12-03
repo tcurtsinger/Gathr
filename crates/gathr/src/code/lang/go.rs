@@ -110,8 +110,7 @@ fn top_group(n: Node) -> bool {
 }
 
 const USES: &str = r#"
-(call_expression function: (identifier) @name)
-(call_expression function: (selector_expression field: (field_identifier) @name))
+(identifier) @name
 (selector_expression field: (field_identifier) @name)
 (type_identifier) @name
 "#;

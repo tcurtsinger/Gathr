@@ -19,27 +19,13 @@ pub static SPEC_TSX: Spec = Spec::new(
     || tree_sitter_typescript::LANGUAGE_TSX.into(),
     (ATTACHED, WRAPPERS),
     super::javascript::classify,
-    USES_TSX,
+    USES,
 );
 
 const USES: &str = r#"
-(call_expression function: (identifier) @name)
-(call_expression function: (member_expression property: (property_identifier) @name))
-(new_expression constructor: (identifier) @name)
+(identifier) @name
 (member_expression property: (property_identifier) @name)
-(import_specifier name: (identifier) @name)
-(extends_clause value: (identifier) @name)
+(shorthand_property_identifier) @name
+(shorthand_property_identifier_pattern) @name
 (type_identifier) @name
-"#;
-
-const USES_TSX: &str = r#"
-(call_expression function: (identifier) @name)
-(call_expression function: (member_expression property: (property_identifier) @name))
-(new_expression constructor: (identifier) @name)
-(member_expression property: (property_identifier) @name)
-(import_specifier name: (identifier) @name)
-(extends_clause value: (identifier) @name)
-(type_identifier) @name
-(jsx_opening_element name: (identifier) @name (#match? @name "^[A-Z]"))
-(jsx_self_closing_element name: (identifier) @name (#match? @name "^[A-Z]"))
 "#;

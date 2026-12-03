@@ -36,11 +36,6 @@ fn classify<'t>(n: Node<'t>, src: &[u8]) -> Vec<Def<'t>> {
 }
 
 const USES: &str = r#"
-(method_invocation name: (identifier) @name)
-(object_creation_expression type: (type_identifier) @name)
+(identifier) @name
 (type_identifier) @name
-(field_access field: (identifier) @name)
-(marker_annotation name: (identifier) @name)
-(annotation name: (identifier) @name)
-(method_reference (identifier) @name .)
 "#;

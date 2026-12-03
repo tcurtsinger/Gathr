@@ -47,11 +47,5 @@ fn classify<'t>(n: Node<'t>, src: &[u8]) -> Vec<Def<'t>> {
 }
 
 const USES: &str = r#"
-(call function: (identifier) @name)
-(call function: (attribute attribute: (identifier) @name))
-(attribute attribute: (identifier) @name)
-(type (identifier) @name)
-(decorator (identifier) @name)
-(class_definition superclasses: (argument_list (identifier) @name))
-(import_from_statement name: (dotted_name (identifier) @name))
+(identifier) @name
 "#;

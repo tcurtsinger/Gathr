@@ -58,18 +58,5 @@ fn classify<'t>(n: Node<'t>, src: &[u8]) -> Vec<Def<'t>> {
 }
 
 const USES: &str = r#"
-(invocation_expression function: (identifier) @name)
-(invocation_expression function: (member_access_expression name: (identifier) @name))
-(invocation_expression function: (generic_name (identifier) @name))
-(member_access_expression name: (identifier) @name)
-(object_creation_expression type: (identifier) @name)
-(base_list (identifier) @name)
-(generic_name (identifier) @name)
-(attribute name: (identifier) @name)
-(parameter type: (identifier) @name)
-(variable_declaration type: (identifier) @name)
-(method_declaration returns: (identifier) @name)
-(property_declaration type: (identifier) @name)
-(type_argument_list (identifier) @name)
-(type_parameter_constraints_clause (identifier) @name)
+(identifier) @name
 "#;

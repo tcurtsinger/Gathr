@@ -12,7 +12,7 @@ use rusqlite::{Connection, params};
 use super::extract::Extracted;
 
 /// Raised when the tables or what goes in them change: an older store is then made again.
-const VERSION: i64 = 2;
+const VERSION: i64 = 3;
 
 /// Content no checkout has had for this many days is removed.
 const KEPT_DAYS: i64 = 30;

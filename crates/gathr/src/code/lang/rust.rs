@@ -58,19 +58,8 @@ fn classify<'t>(n: Node<'t>, src: &[u8]) -> Vec<Def<'t>> {
 }
 
 const USES: &str = r#"
-(call_expression function: (identifier) @name)
-(call_expression function: (field_expression field: (field_identifier) @name))
-(call_expression function: (scoped_identifier name: (identifier) @name))
-(generic_function function: (identifier) @name)
-(generic_function function: (field_expression field: (field_identifier) @name))
-(generic_function function: (scoped_identifier name: (identifier) @name))
-(macro_invocation macro: (identifier) @name)
-(macro_invocation macro: (scoped_identifier name: (identifier) @name))
-(scoped_identifier path: (identifier) @name)
-(scoped_identifier name: (identifier) @name)
-(use_list (identifier) @name)
+; A bare identifier is any name code uses, inside a macro call's tokens too.
+(identifier) @name
 (field_expression field: (field_identifier) @name)
 (type_identifier) @name
-; Inside a macro call the arguments are bare tokens: a name followed by `(...)` is taken as a call.
-(token_tree (identifier) @name . (token_tree))
 "#;
