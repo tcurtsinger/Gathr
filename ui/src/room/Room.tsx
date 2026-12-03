@@ -425,7 +425,7 @@ function Main({ card, ctx }: { card: Card; ctx: Ctx }) {
   // A turn sent to no agent has none: it is drawn as "An agent".
   const agent = card.turn.agent ?? '';
   const running = working(card);
-  const rest = work(card.steps, running);
+  const rest = work(card.steps, running, card.text);
   // A turn that waits on the person's approval has the blue frame, as a question does, and its clock stops.
   const needs = ctx.approvals.some((a) => a.turn === card.id);
   const behind = ctx.behind.get(card.id);

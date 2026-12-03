@@ -10,14 +10,17 @@ import './steps.css';
 /**
  * The steps the line counts and lists. Gathr's own calls whose answer the card already shows (a note, a tool, a skill
  * or a schedule kept, a table or a chart shown) and the engine's tool search are left out (the owner's pick,
- * 2026-11-23); once the turn ends, so are the steps that changed a file, which the files card holds.
+ * 2026-11-23); once the turn ends, so are the steps that changed a file, which the files card holds. The card's own
+ * words, a note when tools came after them, are left out too when none of those tools is listed.
  */
-export function work(steps: Step[], running: boolean) {
-  return steps.filter((s) => {
+export function work(steps: Step[], running: boolean, text: string) {
+  const listed = steps.filter((s) => {
     if ('note' in s) return true;
     if (HIDDEN.has(s.tool) || keptOf([s]).length) return false;
     return running || !s.changed?.length;
   });
+  const tool = (s?: Step) => !!s && 'tool' in s;
+  return listed.filter((s, i) => !('note' in s && s.note === text && !tool(listed[i + 1])));
 }
 const HIDDEN = new Set([
   'ToolSearch',

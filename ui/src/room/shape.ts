@@ -79,11 +79,21 @@ function faceOf(mine: Message[]) {
   return { said, newest: said.at(-1), blocks };
 }
 
-/** A message as a step: a tool run, or words that aren't the ones the card shows as its text. */
-const stepOf = (m: Message, shown?: Message): Step[] => {
+/** A message as a step: a tool run, or words other than `out`. */
+const stepOf = (m: Message, out?: Message): Step[] => {
   if (m.kind === 'tool') return [m.body as ToolBody];
-  return m.kind === 'text' && m !== shown && m.body ? [{ note: m.body as string }] : [];
+  return m.kind === 'text' && m !== out && m.body ? [{ note: m.body as string }] : [];
 };
+
+/**
+ * A part's tool runs and words as its steps, in order. The words the card shows as its text are left out only when no
+ * tool run came after them: words the agent went on from to tools are a note at their place too, the tools after them
+ * under it.
+ */
+function stepsOf(mine: Message[], shown?: Message): Step[] {
+  const went = !!shown && mine.slice(mine.indexOf(shown) + 1).some((m) => m.kind === 'tool');
+  return mine.flatMap((m) => stepOf(m, went ? undefined : shown));
+}
 
 /** The room as the screen shows it: what was said, in order, and the turns at work with nothing to show yet. */
 export interface Shaped {
@@ -149,7 +159,7 @@ export function shape(s: RoomState): Shaped {
     const done = { ...turn, status: 'done' as const, why: null };
     for (const [k, mine] of parts.slice(0, -1).entries()) {
       const { said, newest, blocks } = faceOf(mine);
-      const steps = mine.flatMap((m) => stepOf(m, newest));
+      const steps = stepsOf(mine, newest);
       if (!newest && !blocks.length && !steps.length) continue;
       const text = (newest?.body as string | undefined) ?? '';
       const part = { id: `${id}/${k}`, turn: done, text, said, last: newest, steps, blocks, at: place(k) };
@@ -158,17 +168,17 @@ export function shape(s: RoomState): Shaped {
     const k = parts.length - 1;
     const mine = parts[k];
     const { said, newest, blocks } = faceOf(mine);
-    // Only the last words are the message. While the turn runs, words it went on from to a tool are a note already.
+    // Only the last words are the message. While the turn runs, words it went on from to a tool are not yet its last.
     const moved = mine.findLast((m) => m.kind === 'tool' || m.kind === 'text') !== newest;
     const last = !streaming && newest && !(open(turn) && moved) ? newest : undefined;
     // While the turn runs, its newest words stay in the card until the next words replace them (the owner's pick,
-    // 2026-11-23); the words before them are notes in the steps.
+    // 2026-11-23); the words before them are notes in the steps, and so are they once a tool run follows them.
     const shown = streaming ? undefined : (last ?? (open(turn) ? newest : undefined));
     const text = streaming || ((shown?.body as string | undefined) ?? '');
     // A turn that said nothing shows only while something it started still runs, then only that.
     const silent = !text && !blocks.length && turn.status === 'done';
     if (silent && !left.has(id)) continue;
-    const steps = silent ? [] : mine.flatMap((m) => stepOf(m, shown));
+    const steps = silent ? [] : stepsOf(mine, shown);
     // One stopped before it said or did anything shows nothing either: an empty card is shorter than its face.
     const bare = !text && !blocks.length && !steps.length && !turn.why && !left.has(id);
     if (turn.status === 'stopped' && bare) continue;
@@ -306,11 +316,14 @@ export function stepsLine(steps: Step[], running: boolean): string {
 
 /** Programs whose first word that isn't an option says what they did: `git log`, `cargo clippy`. */
 const SUBCOMMANDS = new Set('git gh npm npx pnpm yarn cargo dotnet go docker kubectl'.split(' '));
+/** Their options that take the next word as a value. */
+const VALUED = new Set('-C -c --prefix --manifest-path -R --repo'.split(' '));
 
 /**
  * A command as its step's line names it: `cd /x/app && git log --oneline -5` reads "git log", `grep -rn foo src`
  * "grep". Leading `cd <dir> &&` or `cd <dir>;` parts and `NAME=value` settings are skipped; the program is named as it
- * is written, without its folder or `.exe`. Empty when there is no program to name.
+ * is written, without its folder or `.exe`; `npm run build` keeps the script's name. Empty when there is no program
+ * to name.
  */
 export function commandName(command: string): string {
   // A word is quoted whole, as a program's path with spaces in it is.
@@ -320,6 +333,10 @@ export function commandName(command: string): string {
   while (skip.test(rest)) rest = rest.replace(skip, '');
   const [first = '', ...words] = rest.match(new RegExp(word, 'g')) ?? [];
   const program = fileName(first.replace(/^["']|["']$/g, '')).replace(/\.exe$/i, '');
-  const sub = SUBCOMMANDS.has(program) && words.find((w) => !w.startsWith('-'));
-  return sub ? `${program} ${sub}` : program;
+  if (!SUBCOMMANDS.has(program)) return program;
+  // An option that takes a value is skipped with it: `git -C repo status` reads "git status".
+  const at = words.findIndex((w, i) => !w.startsWith('-') && !VALUED.has(words[i - 1]));
+  const script = words[at] === 'run' && !words[at + 1]?.startsWith('-');
+  const sub = words.slice(at, script ? at + 2 : at + 1);
+  return at < 0 ? program : [program, ...sub].join(' ');
 }
