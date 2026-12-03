@@ -5,8 +5,8 @@ use serde_json::Value;
 use crate::steps::{self, StepInput, StepResult, counted};
 
 /// What the item's step keeps, or the name of the field it's read from when the item lacks it.
-/// Gathr's terminal and code tools keep their command, terminal, file or name; other MCP calls,
-/// image views and anything not listed keep nothing.
+/// Gathr's terminal tools keep their command or terminal; other MCP calls, image views and anything
+/// not listed keep nothing.
 pub(super) fn step(item: &Value) -> Result<Option<StepInput>, &'static str> {
     match item["type"].as_str() {
         Some("commandExecution") => {

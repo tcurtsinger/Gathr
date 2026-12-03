@@ -226,6 +226,8 @@ async fn serve(
     .write(data)?;
     // Briefings live as long as their engines; any left are from a run that didn't stop cleanly.
     let _ = std::fs::remove_dir_all(data.path().join("briefings"));
+    // A code index's files, which nothing reads now: an update leaves none behind.
+    let _ = std::fs::remove_dir_all(data.path().join("code"));
     let chats = chats::Chats::new(writer.clone(), data.clone(), port, (live, states));
     let updates = Arc::new(updates::Updates::new(data.clone(), writer.clone()));
     let codex_updates = Arc::new(updates::Updates::for_engine(

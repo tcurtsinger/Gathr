@@ -565,15 +565,6 @@ impl Task {
         let (ids, span) = (turn.ids.clone(), turn.span.clone());
         let duration_us = now_us() - open.started_us;
         let mut body = tool_body(&name, status, Some(duration_us / 1000), input.as_ref());
-        let mut result = result;
-        // The file a `code_edit` changed, which only Gathr knows: its step keeps it as a file tool's.
-        let edited = (name == "mcp__gathr__code_edit")
-            .then(|| self.pass.as_ref()?.edit(&input.as_ref()?.text))
-            .flatten();
-        if let Some(changed) = edited.filter(|_| status == "ok") {
-            let said = result.get_or_insert_with(|| gathr::steps::said(String::new()));
-            said.changed = vec![changed];
-        }
         if let Some(result) = result {
             if !result.changed.is_empty() {
                 body["changed"] = changed(&result.changed, self.cwd.as_deref());

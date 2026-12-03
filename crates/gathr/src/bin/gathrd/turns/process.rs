@@ -205,7 +205,7 @@ impl Task {
         let point = self.compact_at(&assigned).await;
         let compact_at = point.as_ref().map(|(at, _)| *at);
         let first = if codex {
-            args = gathr::codex::command::args(Some((&url, assigned.approvals)));
+            args = gathr::codex::command::args(Some(&url));
             args.extend(gathr::codex::command::outside(&outside));
             let model = assigned.model.as_deref();
             args.extend(gathr::codex::command::bedrock(assigned.bedrock, model));
@@ -254,14 +254,7 @@ impl Task {
         } else {
             self.driver = Default::default();
             let names = crate::tools::names();
-            let approvals = assigned.approvals;
-            args.extend(command::given(
-                &url,
-                &pass.briefing,
-                &names,
-                &outside,
-                approvals,
-            ));
+            args.extend(command::given(&url, &pass.briefing, &names, &outside));
             if assigned.slash {
                 args.retain(|a| a != command::NO_SLASH);
             }

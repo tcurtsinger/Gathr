@@ -57,17 +57,12 @@ pub fn command(command: &str, title: Option<&str>) -> Option<StepInput> {
     Some(step)
 }
 
-/// A step of Gathr's own terminal and code tools, by either engine: a command run or asked of the
-/// person, the id of the terminal read or typed in, which the chat names and opens, or the file or
-/// name looked up.
+/// A step of Gathr's own terminal tools, by either engine: a command run or asked of the person, or
+/// the id of the terminal read or typed in, which the chat names and opens.
 pub fn gathr_tool(tool: &str, args: &serde_json::Value) -> Option<StepInput> {
     let field = match tool.strip_prefix("mcp__gathr__")? {
         "terminal_run" | "ask_to_run" => "command",
         "terminal_read" | "terminal_send" => "id",
-        "code_outline" => "path",
-        "code_find" | "code_uses" => "name",
-        "code_edit" => "symbol",
-        "code_changes" => "of",
         _ => return None,
     };
     let text = args[field].as_str()?;

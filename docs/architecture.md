@@ -22,10 +22,8 @@ first turn also names the 12 newest Markdown files in Shared, with their dates a
 ([0081](archive/decisions/0081-agents-hear-the-room-and-name-each-other.md)), and quoting a member's line (`> Name: …`)
 wakes that member too. Switching closes the old process gently;
 after compaction, the conversation's next turn hears the chat's last lines, then what the agent had in hand from Gathr's
-record of its steps (`in_hand.rs`): what it changed against the main line, in its worktree and each checkout in its own
-folder its steps named (under the checkout's folder), and the files it named most, those of another checkout on a line
-after its folder.
-The same record says where an agent works for the code tools: every git checkout its steps name, newest first.
+record of its steps (`in_hand.rs`): the files it changed against the main line in its worktree (`changes::list`), and
+the files it named most, those of another checkout on a line after its folder.
 Stop uses the provider's interrupt; an engine that hasn't ended the turn 10 s later is closed as shutdown
 closes one, and the agent's next turn resumes the conversation on a new engine.
 The turn boundary uses a `Driver` enum and shared `Frame` values, not the originally planned shared trait. Shared process cleanup follows 0031.
@@ -87,28 +85,10 @@ chat (`terminal_run`), see and read every terminal of the chat (`terminal_list`,
 out) and type in one (`terminal_send`; run and send ask as the agent's Approvals say, as its own commands do; at most 5 of an
 agent's run at once in a chat), wait with a check Gathr runs every 2 minutes and be woken when it passes, at its
 limit or when it can't run (`wait`, `wait_done`; `waits.rs`, `gathrd/waiting.rs`), open, read, look at and act in the person's browser's pages (`browser_pages`, `browser_read`, `browser_look`, `browser_scroll`, `browser_size`, `browser_console`, `browser_network`, and
-`browser_open`, `browser_click`, `browser_type`, `browser_script` and `browser_attach`, which ask as the agent's Approvals say), outline a file,
-find a symbol or where code names it in its checkout or a teammate's or change one symbol there, or see what each agent changed by symbol (`code_outline`, `code_find`, `code_uses`, `code_edit`, `code_changes`: below), ask the person to run a command themselves (`ask_to_run`, one line: a card with Run, Open in terminal
+`browser_open`, `browser_click`, `browser_type`, `browser_script` and `browser_attach`, which ask as the agent's Approvals say),
+ask the person to run a command themselves (`ask_to_run`, one line: a card with Run, Open in terminal
 and Not now on its turn, as a push's approval is) and, the assistant in its own chat,
 send an agent it brought in back out (`send_out`) or propose a project (`propose_project`) or an agent (`propose_agent`), or a change to one (`propose_project_change`, `propose_agent_change`) or its delete (`propose_project_delete`, `propose_agent_delete`), or another agent as the assistant (`propose_assistant`).
-The code index (`code/`, `gathrd/tools/code.rs`) reads Rust, TypeScript, JavaScript, Python, C, C++, C#, Go and Java with
-tree-sitter: each call asks git for the checkout's files and content hashes, parses only content it hasn't stored (at most 8
-threads; a file over 4 MB, minified or taking over 5 s to parse is skipped) and answers from `<data>/code/<project>.db`,
-one SQLite file per project apart from `gathr.db` (per chat, `<chat>.db`, in a chat with no project, removed with the
-chat), shared by every worktree of it and keyed by content, made again when
-its version changes or it won't open; content no checkout has had for 30 days is dropped when it opens.
-`code_outline` of a folder whose files and top-level symbols don't fit in an answer gives its map instead: each file or
-folder directly in it with its counts and three top-level symbols: types first, then the rest, each by how often code
-names it, counted only for a name defined once in the checkout.
-`code_edit` (`code/edit.rs`) replaces a symbol's whole range (what `code_find` with `body` shows), puts text on whole lines
-before or after it, or deletes it with its lines; it refuses while several symbols match until `in` or `line` picks one,
-when the file changed since it was read, or when the edit would add a parse error, and writes the file in one rename.
-Engines report only their own tools' changes, so the tool hands its step the file it changed (`Caller::edited`), kept as a
-file tool's (`changed`, with its diff). An engine asks about it only in Ask, as about its own edits.
-`code_changes` (`code/compare.rs`) takes each checkout's change from `changes::list` (a checkout of another repository
-with no `origin/HEAD` is counted from its own HEAD) and compares each changed file's symbols with its blob at the
-merge-base, read from that checkout's git and stored when no checkout had it: a symbol's own text (its
-children's cut out, `\r` left out) is hashed in the store, and symbols of one name path and kind are matched by that hash.
 The team checks the lead's answer in the open ([0080](archive/decisions/0080-the-team-checks-the-leads-answer-in-the-open.md)), in every chat but the assistant's.
 When a turn ends and the chat is quiet (no turn running or queued, not archived or paused, no question, approval or
 sign-in waiting), each agent whose board line still says `doing`, whose engine runs nothing in the background and with no wait open gets

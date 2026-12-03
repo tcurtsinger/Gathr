@@ -149,8 +149,8 @@ pub async fn delete(s: &Arc<State>, t: &Trace, chat: &str) -> Result<Vec<String>
     Ok(left)
 }
 
-/// The chat's worktrees from before the agent folder, its code index, hooks and folder: what
-/// couldn't be removed, with why.
+/// The chat's worktrees from before the agent folder, its hooks and folder: what couldn't be
+/// removed, with why.
 async fn remove_files(s: &State, chat: &str, project: Option<PathBuf>) -> Vec<String> {
     let data = s.data.path();
     let fresh =
@@ -164,8 +164,6 @@ async fn remove_files(s: &State, chat: &str, project: Option<PathBuf>) -> Vec<St
             left.push(why);
         }
     }
-    // A chat with no project kept its own code index.
-    gathr::code::forget(data, chat);
     for folder in [data.join("hooks").join(chat), data.join("chats").join(chat)] {
         match std::fs::remove_dir_all(&folder) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {

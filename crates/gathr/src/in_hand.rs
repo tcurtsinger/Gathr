@@ -1,7 +1,6 @@
 //! What an agent had in hand before an engine compacted its conversation, from Gathr's record of its
 //! steps: what it changed against the main line and the files its steps named most. Its next turn
-//! is sent it before its ask, so it needn't find them again. The same record says where an agent
-//! works (`checkouts`), which the code tools answer from.
+//! is sent it before its ask, so it needn't find them again.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
@@ -11,8 +10,7 @@ use serde_json::Value;
 
 use crate::Error;
 
-/// The most steps read, newest first: where an agent works and what it had in hand both come from
-/// this many of its latest steps.
+/// The most steps read, newest first.
 const STEPS: usize = 400;
 /// The most files `looked` gives.
 const FILES: usize = 12;
@@ -20,8 +18,8 @@ const FILES: usize = 12;
 const MOST: usize = 2_000;
 
 /// The words of each of the agent's steps in the chat since its compaction before the last one, or
-/// the chat's start, newest first, at most `STEPS`: the file a file tool or `code_outline` names, or
-/// those of a command that may be paths (`words`).
+/// the chat's start, newest first, at most `STEPS`: the file a file tool names, or those of a
+/// command that may be paths (`words`).
 pub fn steps(conn: &Connection, chat: &str, agent: &str) -> Result<Vec<Vec<String>>, Error> {
     let mut statement = conn.prepare(
         "SELECT m.role, m.kind, m.body FROM messages m JOIN turns t ON t.id = m.turn_id
@@ -47,26 +45,6 @@ pub fn steps(conn: &Connection, chat: &str, agent: &str) -> Result<Vec<Vec<Strin
         }
     }
     Ok(out)
-}
-
-/// Where an agent works: the checkouts the full paths in its `steps` (newest first) lie in, as
-/// `top` finds them (`top` itself on the disk), newest first, each once. A relative word names none.
-pub fn checkouts(
-    steps: &[Vec<String>],
-    mut top: impl FnMut(&Path) -> Option<PathBuf>,
-) -> Vec<PathBuf> {
-    let mut found: HashMap<&str, Option<PathBuf>> = HashMap::new();
-    let mut out: Vec<PathBuf> = Vec::new();
-    for word in steps.iter().flatten() {
-        let at = found.entry(word).or_insert_with(|| {
-            let path = Path::new(word);
-            path.is_absolute().then(|| top(path)).flatten()
-        });
-        if let Some(at) = at.as_ref().filter(|at| !out.contains(at)) {
-            out.push(at.clone());
-        }
-    }
-    out
 }
 
 /// The git checkout `path` lies in: the nearest folder at or above it that holds a `.git` (a
@@ -101,7 +79,6 @@ fn words(body: &Value) -> Vec<String> {
     };
     match body["tool"].as_str().unwrap_or_default() {
         "Read" | "Write" | "Edit" => one(crate::changes::named(input)),
-        "mcp__gathr__code_outline" => one(input["text"].as_str()),
         "Bash" | "Shell" | "PowerShell" | "mcp__gathr__terminal_run" => {
             let command = input["request"].as_str().or(input["text"].as_str());
             command.map(paths).unwrap_or_default()
@@ -277,9 +254,8 @@ fn shown(dir: &Path, path: &Path) -> String {
 
 /// The part as the agent is sent it, at most `MOST` characters: `changed`, what it changed against
 /// the main line, and the files it `looked` at most, those of each other checkout on a line of
-/// their own after the checkout's path; with `tools`, a pointer to the code tools. None when both
-/// are empty.
-pub fn told(changed: &str, looked: &[Looked], tools: bool) -> Option<String> {
+/// their own after the checkout's path. None when both are empty.
+pub fn told(changed: &str, looked: &[Looked]) -> Option<String> {
     if changed.is_empty() && looked.is_empty() {
         return None;
     }
@@ -287,12 +263,9 @@ pub fn told(changed: &str, looked: &[Looked], tools: bool) -> Option<String> {
         "From Gathr's record of your steps before your conversation was compacted:".to_string(),
     ];
     if !changed.is_empty() {
-        lines.push(format!("Changed against the main line:\n{changed}"));
+        lines.push(format!("Changed against the main line: {changed}"));
     }
-    let last = tools.then(|| {
-        "code_outline and code_find give a file's symbols without reading it again.".to_string()
-    });
-    let mut used: usize = lines.iter().chain(&last).map(|l| l.len() + 1).sum();
+    let mut used: usize = lines.iter().map(|l| l.len() + 1).sum();
     // The folder it works in first, then each checkout in the order its files come.
     let mut groups: Vec<Option<&PathBuf>> = vec![None];
     for l in looked {
@@ -323,7 +296,6 @@ pub fn told(changed: &str, looked: &[Looked], tools: bool) -> Option<String> {
         used += most.len() + 1;
         lines.extend((!most.is_empty()).then_some(most));
     }
-    lines.extend(last);
     Some(lines.join("\n"))
 }
 
@@ -364,7 +336,7 @@ mod tests {
     }
 
     #[test]
-    fn a_shell_step_names_the_checkout_of_its_full_paths_and_its_cd() {
+    fn a_shell_step_names_its_full_paths_and_those_after_its_cd() {
         let shell = |tool: &str, command: &str| {
             words(&serde_json::json!({ "tool": tool, "input": { "text": command } }))
         };
@@ -390,19 +362,5 @@ mod tests {
         let words2 = shell("PowerShell", &set);
         assert_eq!(words2[0], other, "{words2:?}");
         assert!(words2[1].starts_with(other), "{words2:?}");
-
-        // Newest first; a relative cd names none.
-        let steps = [words2, shell("Bash", "cd ../x && ls"), words];
-        let top = |p: &Path| {
-            let p = p.display().to_string();
-            [clone, other]
-                .into_iter()
-                .find(|c| p.starts_with(c))
-                .map(PathBuf::from)
-        };
-        assert_eq!(
-            checkouts(&steps, top),
-            [PathBuf::from(other), PathBuf::from(clone)]
-        );
     }
 }
