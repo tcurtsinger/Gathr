@@ -76,7 +76,9 @@ fn title(path: &Path) -> Option<String> {
     if text.contains('\0') {
         return None;
     }
+    // Some editors save a file with a byte order mark before its first heading mark.
     let line = text
+        .trim_start_matches('\u{feff}')
         .lines()
         .map(|l| l.trim_start_matches('#').trim())
         .find(|l| !l.is_empty())?;
@@ -98,7 +100,11 @@ mod tests {
             file.set_modified(UNIX_EPOCH + std::time::Duration::from_secs(secs))
                 .unwrap();
         };
-        write("plan.MD", b"\n## Route (b) plan\nmore", 1_764_633_600);
+        write(
+            "plan.MD",
+            b"\xef\xbb\xbf## Route (b) plan\nmore",
+            1_764_633_600,
+        );
         write("notes/a.md", b"\xff\xfe", 1_764_720_000);
         write("node_modules/x/readme.md", b"# no", 1_764_806_400);
         write(".git/notes.md", b"# no", 1_764_806_400);
