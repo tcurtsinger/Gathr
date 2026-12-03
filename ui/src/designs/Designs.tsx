@@ -1,5 +1,5 @@
 import { ChevronLeft, Search } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { api, type Design, type DesignPart, type Failure } from '../api';
 import { useCard } from '../components/Corner';
@@ -29,10 +29,23 @@ export function Designs({ onChat }: { onChat: (chat: string, design: Design, pag
   // A part's folder, or every part.
   const [picked, setPicked] = useState<string>();
   const [query, setQuery] = useState('');
-  const [open, setOpen] = useState<{ part: DesignPart; design: Design }>();
+  // The opened design's path: it shows as the list last read has it.
+  const [open, setOpen] = useState<string>();
+  // Agents move, delete and add pages while the screen is open: the list is read again when the window comes back, on
+  // going back from a design, and when a page can't be shown, which then shows no card.
+  const read = useCallback(() => api.designs().then(setParts, setFailure), []);
   useEffect(() => {
-    api.designs().then(setParts, setFailure);
-  }, []);
+    read();
+    window.addEventListener('focus', read);
+    return () => window.removeEventListener('focus', read);
+  }, [read]);
+  const opened = parts
+    ?.flatMap((part) => part.designs.map((design) => ({ part, design })))
+    .find((o) => o.design.path === open);
+  const gone = !!open && !!parts && !opened;
+  useEffect(() => {
+    if (gone) setOpen(undefined);
+  }, [gone]);
   const pick = (folder?: string) => {
     setPicked(folder);
     setOpen(undefined);
@@ -86,13 +99,17 @@ export function Designs({ onChat }: { onChat: (chat: string, design: Design, pag
         </>
       }
     >
-      {open ? (
+      {opened ? (
         <Opened
-          key={open.design.path}
-          part={open.part}
-          design={open.design}
-          onBack={() => setOpen(undefined)}
+          key={opened.design.path}
+          part={opened.part}
+          design={opened.design}
+          onBack={() => {
+            setOpen(undefined);
+            read();
+          }}
           onChat={onChat}
+          onFail={read}
         />
       ) : (
         <>
@@ -124,7 +141,7 @@ export function Designs({ onChat }: { onChat: (chat: string, design: Design, pag
                     </h2>
                     <ul className="designs-grid">
                       {p.designs.map((d) => (
-                        <Card key={d.path} design={d} onOpen={() => setOpen({ part: p, design: d })} />
+                        <Card key={d.path} design={d} onOpen={() => setOpen(d.path)} onFail={read} />
                       ))}
                     </ul>
                   </section>
@@ -139,10 +156,10 @@ export function Designs({ onChat }: { onChat: (chat: string, design: Design, pag
 }
 
 /** A design's card: its first page as it looks, small. The page takes no clicks: the card does. */
-function Card({ design, onOpen }: { design: Design; onOpen: () => void }) {
+function Card({ design, onOpen, onFail }: { design: Design; onOpen: () => void; onFail: () => void }) {
   return (
     <li className="designs-card">
-      <PagePreview className="designs-preview" path={design.pages[0]} name={design.name} />
+      <PagePreview className="designs-preview" path={design.pages[0]} name={design.name} onFail={onFail} />
       <button type="button" onClick={onOpen}>
         {design.name}
       </button>
@@ -156,10 +173,11 @@ interface OpenedProps {
   design: Design;
   onBack: () => void;
   onChat: (chat: string, design: Design, page: string) => void;
+  onFail: () => void;
 }
 
 /** A design opened from its card: its name and facts, A, B, C for its options, its page as it looks. */
-function Opened({ part, design, onBack, onChat }: OpenedProps) {
+function Opened({ part, design, onBack, onChat, onFail }: OpenedProps) {
   const [at, setAt] = useState(0);
   const shown = Math.min(at, design.pages.length - 1);
   const page = design.pages[shown];
@@ -195,7 +213,7 @@ function Opened({ part, design, onBack, onChat }: OpenedProps) {
         </div>
       </div>
       <div className="designs-page">
-        <PageFrame key={page} path={page} name={design.name} />
+        <PageFrame key={page} path={page} name={design.name} onFail={onFail} />
       </div>
     </>
   );
