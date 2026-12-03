@@ -21,7 +21,7 @@ use rmcp::{ErrorData, ServerHandler, schemars, tool, tool_handler, tool_router};
 use serde_json::{Value, json};
 
 use super::add;
-use super::propose::{drafted, listed_model, project_name, team};
+use super::propose::{drafted, engine_set, project_name, team};
 use super::work::{self, ReadChat, SendTo};
 use crate::api::{State, Trace};
 
@@ -80,6 +80,15 @@ pub struct AddAgent {
     account: Option<String>,
     /// A model that account lists. Its engine's default if not given.
     model: Option<String>,
+    /// An effort that model lists. The engine's default if not given.
+    effort: Option<String>,
+    /// Its face's colour: red, orange, amber, lime, green, teal, sky, blue, violet, plum, pink or grey. Picked at
+    /// random if not given, as are shape and eyes.
+    colour: Option<String>,
+    /// Its face's shape: circle, tile, cloud, flower, hexagon, pebble, shield, drop, star, diamond, bubble or leaf.
+    shape: Option<String>,
+    /// Its face's eyes: lines, glance, side, squint, dots, rings, ovals, happy, rest, wink, calm or quirk.
+    eyes: Option<String>,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -173,8 +182,8 @@ impl Outside {
     }
 
     #[tool(
-        description = "Add an agent to the person's Gathr: its name, what it is for, and the account and model it \
-                       runs on."
+        description = "Add an agent to the person's Gathr: its name, what it is for, the account, model and effort it \
+                       runs on, and its face."
     )]
     async fn add_agent(
         &self,
@@ -365,26 +374,13 @@ async fn look(s: &Arc<State>, trace: &str) -> Result<String, String> {
 
 /// Adds the agent asked for, checked as `propose_agent` checks one, as the Agents screen adds one.
 async fn agent(s: &Arc<State>, trace: &str, ask: AddAgent, app: &str) -> Result<String, String> {
-    let asked = (
-        ask.name.clone(),
-        ask.description.clone(),
-        ask.account.clone(),
-    );
+    let face = [ask.shape, ask.eyes, ask.colour];
     let (mut new, account) = db(s, move |c| {
-        drafted(
-            c,
-            (&asked.0, &asked.1, asked.2.as_deref()),
-            None,
-            Default::default(),
-        )
+        let named = (ask.name.as_str(), ask.description.as_str());
+        drafted(c, (named.0, named.1, ask.account.as_deref()), None, face)
     })
     .await?;
-    if let Some(model) = &ask.model {
-        let listed = crate::models::list(s, trace, &account)
-            .await
-            .map_err(|why| format!("The models of {} weren't listed: {why}", account.name))?;
-        new.model = Some(listed_model(&listed, model, &account)?);
-    }
+    engine_set(s, trace, (&mut new, &account), (ask.model, ask.effort)).await?;
     let (chats, app) = (s.chats.clone(), app.to_string());
     let added = db(s, move |c| {
         let added = gathr::agents::add(c, &new.agent(), &chats.being_removed())?;

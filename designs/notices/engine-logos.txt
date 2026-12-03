@@ -6,7 +6,7 @@ https://github.com/assistant-ui/assistant-ui/blob/7730e8cac04cc049dcc4bab3bcfa94
 Changes: none. The window uses ClaudeLogo and OpenAILogo (ui/src/components/EngineLogo.tsx), scaled to the size of an
 icon; the OpenAI logo takes the window's text colour, as the file draws it.
 
-The README's pictures (docs/images) show the same two and the file's GeminiLogo, unchanged.
+The README's pictures (docs/images) show the same two and the file's GeminiLogo, unchanged; the window shows GeminiLogo too, for a Gemini account (the Add menu and the account row).
 
 Licence: MIT, as assistant-ui.txt beside this notice states.
 

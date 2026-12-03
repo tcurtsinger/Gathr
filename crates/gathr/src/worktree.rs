@@ -71,7 +71,8 @@ pub async fn in_repo(dir: &Path, env: &Vars) -> bool {
 }
 
 /// Makes `dir` a git repository with its files as they are as the first commit, so worktrees have a
-/// commit to start from: New project's "Set up git and create". A folder already in one is left as it is.
+/// commit to start from: New project's "Set up git and create" and "Create folder and project". A folder already in one
+/// is left as it is.
 pub async fn init(dir: &Path, env: &Vars) -> Result<(), String> {
     if !dir.is_dir() {
         return Err(format!("{} isn't a folder", dir.display()));

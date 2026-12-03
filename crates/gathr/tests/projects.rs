@@ -158,10 +158,16 @@ fn a_folder_outside_git_is_made_a_repository_when_new_project_asks() {
     let ids = agents(&service, &data.0, &["Orin"]);
 
     let checked = service.send("POST", "/api/projects/check", json!({ "folder": folder }));
-    assert_eq!(checked.json(), json!({ "folder": true, "repo": false }));
+    assert_eq!(
+        checked.json(),
+        json!({ "folder": true, "repo": false, "new": false })
+    );
     let missing = folders.0.join("Gone");
     let checked = service.send("POST", "/api/projects/check", json!({ "folder": missing }));
-    assert_eq!(checked.json(), json!({ "folder": false, "repo": false }));
+    assert_eq!(
+        checked.json(),
+        json!({ "folder": false, "repo": false, "new": true })
+    );
 
     let body =
         json!({ "name": "Game", "folder": folder, "members": [member(&ids[0], "supervisor")] });
@@ -174,7 +180,10 @@ fn a_folder_outside_git_is_made_a_repository_when_new_project_asks() {
     let made = service.send("POST", "/api/projects", asked);
     assert_eq!(made.status, 200, "{}", made.body);
     let checked = service.send("POST", "/api/projects/check", json!({ "folder": folder }));
-    assert_eq!(checked.json(), json!({ "folder": true, "repo": true }));
+    assert_eq!(
+        checked.json(),
+        json!({ "folder": true, "repo": true, "new": false })
+    );
     let files = std::process::Command::new("git")
         .args(["ls-tree", "-r", "--name-only", "HEAD"])
         .current_dir(&folder)

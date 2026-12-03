@@ -12,7 +12,7 @@ import { ConfirmRemove } from '../components/ConfirmRemove';
 import { useCard } from '../components/Corner';
 import { DialogMenuContent } from '../components/DialogMenu';
 import { Dropdown } from '../components/Dropdown';
-import { BedrockLogo, EngineLogo } from '../components/EngineLogo';
+import { BedrockLogo, EngineLogo, GeminiLogo } from '../components/EngineLogo';
 import { IconButton } from '../components/IconButton';
 import { listen } from '../live';
 import { Group, Row } from './Row';
@@ -22,19 +22,24 @@ import { SignInFailed, SignInWaiting } from './SignIn';
 export const engines: [string, string][] = [
   ['claude', 'Claude Code'],
   ['codex', 'Codex'],
+  ['antigravity', 'Antigravity'],
 ];
 export const engineName = (engine: string) => engines.find(([id]) => id === engine)?.[1] ?? engine;
 
-/** What an account can be added as, in Add's menu: an engine with its own sign-in, or a kind of Codex account. */
+/** What an account can be added as, in Add's menu: an engine with its own sign-in, or a kind of account on one.
+ * Antigravity is added only as Gemini, an API key's account. */
 export interface Kind {
   engine: string;
   kind?: string;
   label: string;
 }
 export const kinds: Kind[] = [
-  ...engines.map(([engine, label]) => ({ engine, label })),
+  ...engines.filter(([engine]) => engine !== 'antigravity').map(([engine, label]) => ({ engine, label })),
   { engine: 'codex', kind: 'bedrock', label: 'Amazon Bedrock' },
+  { engine: 'antigravity', kind: 'gemini', label: 'Gemini' },
 ];
+/** A kind of account that signs in with a key, under its row. */
+const keyed = (a: Kinded) => a.kind === 'bedrock' || a.kind === 'gemini';
 type Kinded = { engine: string; kind?: string | null };
 const kindName = (a: Kinded) =>
   kinds.find((k) => k.engine === a.engine && k.kind === (a.kind ?? undefined))?.label;
@@ -45,6 +50,7 @@ export const accountName = (a: Kinded & { name: string }) =>
 /** The logo of an account's engine, or of its kind. */
 export function KindLogo({ of }: { of: Kinded }) {
   if (of.kind === 'bedrock') return <BedrockLogo className="engine-logo" />;
+  if (of.kind === 'gemini') return <GeminiLogo className="engine-logo" />;
   return <EngineLogo engine={of.engine} className="engine-logo" />;
 }
 
@@ -94,8 +100,20 @@ const said: Record<string, string> = {
 
 /** Settings > Engines' accounts: each named, on one engine, signed in on its own. `adding`: what was picked from the
  * page's Add, and a row to name the new account shows under the list. */
-export function Accounts({ adding, onAdded }: { adding: Kind | null; onAdded: () => void }) {
+export function Accounts({
+  adding,
+  onAdded,
+  onList,
+}: {
+  adding: Kind | null;
+  onAdded: () => void;
+  /** Told each list as it loads. */
+  onList?: (accounts: Account[]) => void;
+}) {
   const [accounts, setAccounts] = useState<Account[] | null>(null);
+  useEffect(() => {
+    if (accounts) onList?.(accounts);
+  }, [accounts, onList]);
   const [failure, setFailure] = useState<Failure | null>(null);
   useCard(failure);
   /** The account being renamed, or given a new key, in its own row. */
@@ -154,12 +172,13 @@ interface FormProps {
 }
 
 /** One row to name an account (the owner's pick 5A, 2026-11-24), its logo for what Add picked; Add then signs in. Rename
- * keeps the engine. An Amazon Bedrock account takes its key and Region under the row, on Add and on Sign in. */
+ * keeps the engine. An Amazon Bedrock account takes its key and Region under the row, on Add and on Sign in; a Gemini
+ * account its key alone. */
 function AccountForm({ account, kind, keying, onClose, onFailure }: FormProps) {
   const of = account ?? kind ?? kinds[0];
-  const withKey = of.kind === 'bedrock' && (!account || keying);
+  const withKey = keyed(of) && (!account || keying);
   /** A refused key's account keeps its Region: only the key is asked for again. */
-  const withRegion = withKey && !account?.refused;
+  const withRegion = withKey && of.kind === 'bedrock' && !account?.refused;
   const [name, setName] = useState(account?.name ?? '');
   const [key, setKey] = useState('');
   const [region, setRegion] = useState('us-east-1');
@@ -301,7 +320,7 @@ function AccountRow({ account, engineWaits, onRename, onKey, onFailure }: RowPro
       variant="outline"
       aria-describedby={name}
       disabled={held}
-      onClick={() => (account.kind === 'bedrock' ? onKey() : act('Signing in', api.signIn(id)))}
+      onClick={() => (keyed(account) ? onKey() : act('Signing in', api.signIn(id)))}
     >
       Sign in
     </Button>

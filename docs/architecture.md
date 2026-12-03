@@ -15,7 +15,7 @@ the planned read-only pool is not built yet. The CLI's diagnostics open a read-o
 
 ## Engines and accounts
 
-Claude Code uses a long-lived stream-json process; Codex uses a long-lived app-server.
+Claude Code uses a long-lived stream-json process; Codex uses a long-lived app-server; Antigravity a long-lived `agy acp`.
 Each agent has at most one engine on one conversation at a time: its latest in the chat. Each turn's opening carries
 the chat's lines the agent hasn't heard and the notes others kept in Memory since its last turn; a new conversation's
 first turn also names the 12 newest Markdown files in Shared, with their dates and titles (`shared.rs`). `@Name` in an agent's words wakes that member when its turn ends, or in a chat with no project brings that agent in
@@ -32,9 +32,11 @@ The turn boundary uses a `Driver` enum and shared `Frame` values, not the origin
 [0001](archive/decisions/0001-engine-interface.md), [0031](archive/decisions/0031-short-programs-end-together.md),
 [0033](archive/decisions/0033-codex-driver.md).
 
-Gathr owns and updates both engine copies; an installed app waits for its checked copy.
-Each account has its own `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, never a copied personal login. An Amazon Bedrock
-account is a Codex account of kind `bedrock`, signed in with an API key Codex keeps in its folder, running Ergo 1.0.
+Gathr owns and updates the engine copies; an installed app waits for its checked copy of Claude Code or Codex.
+Each account has its own `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or agy `--gemini-dir`, never a copied personal login. An
+Amazon Bedrock account is a Codex account of kind `bedrock`, signed in with an API key Codex keeps in its folder,
+running Ergo 1.0. A Gemini account is an Antigravity account of kind `gemini`: its API key is sealed in the account's
+row (`accounts.sealed`, migration 0094) and given to agy at each start, and its copy is fetched only while one exists.
 Agents select an account, live model/effort options and an approval mode. Account isolation and gates are built;
 a background login watcher is not built yet. The account's own connectors and MCP tools stay off, and
 Codex's plugins and apps: an agent gets the tools and skills added in Gathr.
@@ -88,7 +90,7 @@ limit or when it can't run (`wait`, `wait_done`; `waits.rs`, `gathrd/waiting.rs`
 `browser_open`, `browser_click`, `browser_type`, `browser_script` and `browser_attach`, which ask as the agent's Approvals say), outline a file,
 find a symbol or where code names it in its checkout or a teammate's or change one symbol there, or see what each agent changed by symbol (`code_outline`, `code_find`, `code_uses`, `code_edit`, `code_changes`: below), ask the person to run a command themselves (`ask_to_run`, one line: a card with Run, Open in terminal
 and Not now on its turn, as a push's approval is) and, the assistant in its own chat,
-send an agent it brought in back out (`send_out`) or propose a project (`propose_project`) or an agent (`propose_agent`), or a change to one (`propose_project_change`, `propose_agent_change`) or its delete (`propose_project_delete`, `propose_agent_delete`).
+send an agent it brought in back out (`send_out`) or propose a project (`propose_project`) or an agent (`propose_agent`), or a change to one (`propose_project_change`, `propose_agent_change`) or its delete (`propose_project_delete`, `propose_agent_delete`), or another agent as the assistant (`propose_assistant`).
 The code index (`code/`, `gathrd/tools/code.rs`) reads Rust, TypeScript, JavaScript, Python, C, C++, C#, Go and Java with
 tree-sitter: each call asks git for the checkout's files and content hashes, parses only content it hasn't stored (at most 8
 threads; a file over 4 MB, minified or taking over 5 s to parse is skipped) and answers from `<data>/code/<project>.db`,

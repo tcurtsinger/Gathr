@@ -492,7 +492,7 @@ export interface Account {
   id: string;
   name: string;
   engine: string;
-  kind: 'bedrock' | null;
+  kind: 'bedrock' | 'gemini' | null;
   refused: boolean;
   login: string;
   /** A sign-in from Settings: waiting (its page, `paste`, a device's `user_code`), or failed with why and a reference. */
@@ -634,9 +634,9 @@ export const api = {
     members: { agent: string; role: Role }[];
     init?: boolean;
   }) => call<Project>('New project', 'POST', '/api/projects', project),
-  /** Whether a folder is there and in a git repository: New project's Folder row. */
+  /** Whether a folder is there and in a git repository, or a full path with nothing there yet: New project's Folder row. */
   checkFolder: (folder: string) =>
-    call<{ folder: boolean; repo: boolean }>('Check', 'POST', '/api/projects/check', { folder }),
+    call<Record<'folder' | 'repo' | 'new', boolean>>('Check', 'POST', '/api/projects/check', { folder }),
   /** Make project, from the card of a project the assistant proposed: as proposed, or as the New project form says. */
   makeProject: (message: string, change?: ProjectChange) =>
     call<{ project: string; chat: string; turn: string; message: Message }>(
@@ -842,7 +842,7 @@ export const api = {
   /** Add agent, from the card of an agent the assistant proposed: as proposed, or as the Agents screen's form says. */
   addProposedAgent: (message: string, agent?: AgentDraft) =>
     call<{ agent: Agent; message: Message }>('Add', 'POST', `/api/proposals/${message}/add`, agent ?? {}),
-  /** Save, from the card of a change the assistant proposed to an agent or a project. */
+  /** Save, from the card of a change the assistant proposed to an agent or a project, or Make assistant from its card. */
   saveProposedChange: (message: string) =>
     call<{ message: Message }>('Save', 'POST', `/api/proposals/${message}/save`),
   saveAgent: ({ id, ...agent }: AgentDraft & { id: string }) =>
