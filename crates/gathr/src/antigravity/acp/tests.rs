@@ -97,6 +97,13 @@ fn a_refused_key_reads_as_a_sign_in_and_none_of_its_words() {
         !recorded.contains("made-up-gemini-key") && !recorded.contains("made-up-token"),
         "{recorded}"
     );
+    // Every engine's frames are recorded through it: one with nothing to hide is kept as it was.
+    for kept in [
+        json!({ "type": "user" }),
+        json!({ "method": "initialize", "params": { "protocolVersion": 1 } }),
+    ] {
+        assert_eq!(super::recorded(&kept), kept);
+    }
 }
 
 /// `agy_turn_live` is the real handshake, then a turn hand-written in the protocol's shapes (its first row says

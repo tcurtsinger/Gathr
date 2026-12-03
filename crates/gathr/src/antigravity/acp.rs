@@ -49,17 +49,27 @@ pub fn server(name: &str, url: &str, token: &str) -> Value {
 /// A line as it is recorded: neither the key `authenticate` carries nor the token in a server's header is kept.
 pub fn recorded(line: &Value) -> Value {
     let mut line = line.clone();
-    if let Some(meta) = line["params"]["_meta"].as_object_mut()
-        && meta.contains_key("apiKey")
-    {
-        meta.insert("apiKey".into(), "[redacted:named]".into());
+    // Read with `get_mut`, never by index: indexing adds what's missing, and every engine's frames come through here.
+    let Some(params) = line.get_mut("params").and_then(Value::as_object_mut) else {
+        return line;
+    };
+    if let Some(key) = params.get_mut("_meta").and_then(|m| m.get_mut("apiKey")) {
+        *key = "[redacted:named]".into();
     }
-    let servers = line["params"]["mcpServers"]
-        .as_array_mut()
+    let servers = params
+        .get_mut("mcpServers")
+        .and_then(Value::as_array_mut)
         .into_iter()
         .flatten();
-    for header in servers.flat_map(|s| s["headers"].as_array_mut().into_iter().flatten()) {
-        header["value"] = "[redacted:header]".into();
+    for server in servers {
+        let headers = server
+            .get_mut("headers")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten();
+        for value in headers.filter_map(|h| h.get_mut("value")) {
+            *value = "[redacted:header]".into();
+        }
     }
     line
 }
