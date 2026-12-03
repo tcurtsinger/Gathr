@@ -63,6 +63,7 @@ pub mod seal;
 pub mod search;
 pub mod seed;
 pub mod sessions;
+pub mod shared;
 pub mod skills;
 pub mod steps;
 pub mod store;

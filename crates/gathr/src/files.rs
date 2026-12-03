@@ -291,7 +291,7 @@ pub async fn find(tree: &Tree, words: &str) -> Vec<Found> {
         reads.spawn(async move {
             let listed = match git_files(&root).await {
                 Some(listed) => listed,
-                None => tokio::task::spawn_blocking(move || walk(&root))
+                None => tokio::task::spawn_blocking(move || walk(&root, |n| n == ".git"))
                     .await
                     .unwrap_or_default(),
             };
@@ -400,9 +400,9 @@ pub(crate) async fn git_env(dir: &Path, vars: Vars) -> Result<Vars, String> {
     Ok(env)
 }
 
-/// The files under `root`, each as its path from it with `/` between steps, never inside `.git` or
-/// through a link.
-fn walk(root: &Path) -> Vec<String> {
+/// The files under `root`, each as its path from it with `/` between steps, never inside a folder
+/// named as `skip` says or through a link.
+pub(crate) fn walk(root: &Path, skip: impl Fn(&str) -> bool) -> Vec<String> {
     let mut files = Vec::new();
     let mut folders = vec![(root.to_path_buf(), String::new())];
     while let Some((dir, at)) = folders.pop() {
@@ -418,7 +418,7 @@ fn walk(root: &Path) -> Vec<String> {
                 true => name.to_string(),
                 false => format!("{at}/{name}"),
             };
-            if kind.is_dir() && name != ".git" {
+            if kind.is_dir() && !skip(&name) {
                 folders.push((entry.path(), here));
             } else if kind.is_file() {
                 files.push(here);

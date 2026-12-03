@@ -1,6 +1,7 @@
 //! What an agent hears as its turn opens, since its last turn there was sent: its chat's lines (0081)
-//! and the notes others kept in Memory. Read when the turn is sent, which marks it sent, counted on its
-//! trace. A failed read is recorded, and the turn goes without it.
+//! and the notes others kept in Memory; in a new conversation, the newest documents in Shared. Read
+//! when the turn is sent, which marks it sent, counted on its trace. A failed read is recorded, and
+//! the turn goes without it.
 
 use gathr::event::Event;
 
@@ -98,6 +99,30 @@ impl Task {
             failed => {
                 let why = format!("Memory wasn't read: {failed:?}");
                 self.record(event.error("memory").attr("why", why));
+                None
+            }
+        }
+    }
+
+    /// The newest documents in the team's shared folder, for a new conversation's first turn.
+    pub(super) async fn newest(&self, ids: &Ids) -> Option<String> {
+        let shared = self.shared.clone()?;
+        let started = std::time::Instant::now();
+        let walked = tokio::task::spawn_blocking(move || gathr::shared::newest(&shared)).await;
+        let mut event = Event::point("gathr.shared.newest")
+            .trace(&ids.trace)
+            .chat(&ids.chat)
+            .attr("gathr.turn.id", ids.turn.clone())
+            .attr("gen_ai.agent.id", ids.agent.clone());
+        event.duration_us = Some(started.elapsed().as_micros() as i64);
+        match walked {
+            Ok((part, documents)) => {
+                self.record(event.ok().attr("documents", documents));
+                part
+            }
+            Err(e) => {
+                let why = format!("Shared wasn't read: {e}");
+                self.record(event.error("shared").attr("why", why));
                 None
             }
         }

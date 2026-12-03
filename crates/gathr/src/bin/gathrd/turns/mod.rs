@@ -238,6 +238,8 @@ struct Task {
     session: session::Session,
     /// The folder the engine runs in: a changed file's path is shown from it.
     cwd: Option<PathBuf>,
+    /// The team's shared folder the engine's briefing names.
+    shared: Option<PathBuf>,
     /// Set while a turn starts: the task reads no command until it's done (`Chats::ask_all`).
     starting: watch::Sender<bool>,
 }
@@ -280,6 +282,7 @@ pub async fn run(
         held_raw: Vec::new(),
         session: Default::default(),
         cwd: None,
+        shared: None,
     };
     // An interval, not a sleep in the select: a sleep restarts on every command, so a window
     // asking for the chat more often than this would hold a waiting message forever.
