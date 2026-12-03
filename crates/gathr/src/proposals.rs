@@ -590,7 +590,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("gathr-proposals-{}", crate::ids::span_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut conn = crate::db::open(&dir.join("gathr.db")).unwrap();
-        let account = crate::accounts::add(&conn, "claude", "Work")
+        let account = crate::accounts::add(&conn, "claude", "Work", None)
             .unwrap()
             .unwrap();
         let face = json!({ "account": account.id, "model": null, "shape": "leaf", "eyes": "dots", "colour": "teal" });
