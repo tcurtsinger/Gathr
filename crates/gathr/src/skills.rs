@@ -1,7 +1,9 @@
 //! Skills, in the open Agent Skills format: each a folder in `<agent folder>/Skills` holding a
 //! SKILL.md whose front matter gives its `name` and `description`. The folder is the list: a skill
 //! put there by hand counts too. Gathr keeps no copy and no table, only the names the person
-//! disabled, in one setting. Every agent reads them where they sit.
+//! disabled, in one setting. Every agent reads them where they sit. Gathr's own skills come with
+//! it and follow its updates: written into the hidden `.gathr` folder there, and listed with the
+//! person's, whose skill of the same name replaces Gathr's.
 
 use std::io::{Cursor, Read};
 use std::path::{Component, Path, PathBuf};
@@ -23,6 +25,10 @@ const LONGEST: usize = 64;
 const MOST_UNPACKED: u64 = 50 * 1024 * 1024;
 /// A zip's files at most, however small each is.
 const MOST_FILES: usize = 2_000;
+/// Gathr's own skills, by name, each with its SKILL.md.
+const BUILT_IN: &[(&str, &str)] = &[("designs", include_str!("../skills/designs/SKILL.md"))];
+/// Where in the Skills folder they are written: hidden, so never read as one of the person's.
+const OWN: &str = ".gathr";
 
 #[derive(Debug, Serialize)]
 pub struct Skill {
@@ -33,6 +39,8 @@ pub struct Skill {
     pub enabled: bool,
     /// Why it can't be read, in the person's words.
     pub problem: Option<String>,
+    /// One of Gathr's own.
+    pub built_in: bool,
 }
 
 /// The Skills folder, made or not.
@@ -40,34 +48,75 @@ pub fn folder(conn: &Connection, data: &Path) -> Result<PathBuf, Error> {
     Ok(folders::real(&folders::root(conn, data)?).join(FOLDER))
 }
 
-/// Every folder in `dir` as a skill, by name; none when `dir` isn't there.
+/// Every folder in `dir` as a skill, by name, with Gathr's own that no folder there has the name of.
 pub fn list(dir: &Path, off: &[String]) -> Vec<Skill> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
+    let mut skills: Vec<Skill> = match std::fs::read_dir(dir) {
+        Ok(entries) => entries
+            .flatten()
+            .filter(|e| e.path().is_dir())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            // A hidden folder, such as a .git kept there, is no skill.
+            .filter(|name| !name.starts_with('.'))
+            .map(|name| skill(dir, name, off, false))
+            .collect(),
+        Err(_) => Vec::new(),
     };
-    let mut skills: Vec<Skill> = entries
-        .flatten()
-        .filter(|e| e.path().is_dir())
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        // A hidden folder, such as a .git kept there, is no skill.
-        .filter(|name| !name.starts_with('.'))
-        .map(|name| {
-            let path = dir.join(&name);
-            let (description, problem) = match described(&path) {
-                Ok(description) => (Some(description), None),
-                Err(why) => (None, Some(why)),
-            };
-            Skill {
-                enabled: !off.contains(&name),
-                name,
-                description,
-                path,
-                problem,
-            }
-        })
-        .collect();
+    let own = dir.join(OWN);
+    for name in written(&own) {
+        if !skills.iter().any(|s| s.name == name) {
+            skills.push(skill(&own, name.to_string(), off, true));
+        }
+    }
     skills.sort_by_key(|s| s.name.to_lowercase());
     skills
+}
+
+fn skill(dir: &Path, name: String, off: &[String], built_in: bool) -> Skill {
+    let path = dir.join(&name);
+    let (description, problem) = match described(&path) {
+        Ok(description) => (Some(description), None),
+        Err(why) => (None, Some(why)),
+    };
+    Skill {
+        enabled: !off.contains(&name),
+        name,
+        description,
+        path,
+        problem,
+        built_in,
+    }
+}
+
+/// Gathr's own skills in `own`, each written when missing or changed, and any other folder there
+/// (one a later version dropped) removed: the names that are there now. One that can't be written
+/// isn't listed, so no agent is sent to a file that isn't there.
+fn written(own: &Path) -> Vec<&'static str> {
+    // A `.gathr` that is a file or a link isn't Gathr's to write in.
+    if std::fs::symlink_metadata(own).is_ok_and(|m| !m.is_dir()) {
+        return Vec::new();
+    }
+    if let Ok(entries) = std::fs::read_dir(own) {
+        for entry in entries.flatten() {
+            // A link is no folder of Gathr's: it is left, and what it leads to is never touched.
+            let folder = entry.file_type().is_ok_and(|t| t.is_dir());
+            let name = entry.file_name();
+            if folder && !BUILT_IN.iter().any(|(n, _)| name == *n) {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+    let there = |name: &str, text: &str| {
+        let file = own.join(name).join(FILE);
+        if std::fs::read_to_string(&file).is_ok_and(|t| t == text) {
+            return true;
+        }
+        std::fs::create_dir_all(own.join(name)).is_ok() && std::fs::write(&file, text).is_ok()
+    };
+    BUILT_IN
+        .iter()
+        .filter(|(name, text)| there(name, text))
+        .map(|(name, _)| *name)
+        .collect()
 }
 
 /// The skill's description, or why it can't be read.
@@ -493,5 +542,47 @@ pub fn path(dir: &Path, name: &str) -> Result<PathBuf, Error> {
     match path.is_dir() {
         true => Ok(path),
         false => Err(Error::Refused(format!("There's no skill {name}"))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Listing writes Gathr's own skills and removes a dropped one, and never touches the person's.
+    #[test]
+    fn listing_keeps_the_persons_skills_and_removes_only_a_dropped_built_in() {
+        let dir = std::env::temp_dir().join(format!("gathr-skills-{}", crate::ids::span_id()));
+        let mine = "---\nname: designs\ndescription: My own way\n---\nMine\n";
+        let other = "---\nname: notes\ndescription: Notes\n---\nNotes\n";
+        let stale = dir.join(OWN).join("dropped");
+        for (path, text) in [
+            (dir.join("designs"), mine),
+            (dir.join("notes"), other),
+            (stale.clone(), other),
+        ] {
+            std::fs::create_dir_all(&path).unwrap();
+            std::fs::write(path.join(FILE), text).unwrap();
+        }
+
+        let listed = list(&dir, &[]);
+        let seen: Vec<(&str, bool, &Path)> = listed
+            .iter()
+            .map(|s| (s.name.as_str(), s.built_in, s.path.as_path()))
+            .collect();
+        let (designs, notes) = (dir.join("designs"), dir.join("notes"));
+        assert_eq!(
+            seen,
+            [
+                ("designs", false, designs.as_path()),
+                ("notes", false, notes.as_path())
+            ]
+        );
+        assert_eq!(std::fs::read_to_string(designs.join(FILE)).unwrap(), mine);
+        assert_eq!(std::fs::read_to_string(notes.join(FILE)).unwrap(), other);
+        assert!(!stale.exists(), "the dropped one is removed");
+        let own = std::fs::read_to_string(dir.join(OWN).join("designs").join(FILE)).unwrap();
+        assert_eq!(own, BUILT_IN[0].1, "Gathr's own is written all the same");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

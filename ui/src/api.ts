@@ -525,6 +525,8 @@ export interface Skill extends Added {
   path: string;
   enabled: boolean;
   problem: string | null;
+  /** One of Gathr's own, in the Skills folder's hidden `.gathr`: it can't be deleted. */
+  built_in: boolean;
 }
 
 const memoryPath = (place: string) => `/api/memory/${encodeURIComponent(place)}`;

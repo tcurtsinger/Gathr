@@ -149,7 +149,12 @@ export function Plugins({ at }: { at?: PluginAt }) {
         </span>
         <span className="screen-words">
           <strong>{s.name}</strong>
-          {s.problem ? <span className="plugin-problem">{s.problem}</span> : <span>{s.description}</span>}
+          {s.problem ? (
+            <span className="plugin-problem">{s.problem}</span>
+          ) : (
+            // Said first, where a long description's cut never hides it.
+            <span>{s.built_in ? `Built in · ${s.description}` : s.description}</span>
+          )}
         </span>
       </button>
       <SkillMenu

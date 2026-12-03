@@ -77,7 +77,12 @@ fn a_skill_name_or_path_that_leaves_the_skills_folder_is_refused_and_nothing_out
         .count();
     assert_eq!(in_notes, 1, "only its SKILL.md");
     let listed = service.call("GET", "/api/skills").json();
-    assert_eq!(listed["skills"].as_array().unwrap().len(), 1, "{listed}");
+    let mine = listed["skills"].as_array().unwrap().iter();
+    assert_eq!(
+        mine.filter(|s| s["built_in"] == false).count(),
+        1,
+        "{listed}"
+    );
 }
 
 /// A zip made of `(path, text)` entries, stored as they are.
@@ -175,6 +180,8 @@ fn a_skill_folder_made_by_hand_is_listed_as_it_reads() {
         .as_array()
         .unwrap()
         .iter()
+        // Gathr's own, listed beside them.
+        .filter(|s| s["built_in"] == false)
         .map(|s| {
             assert_eq!(s["enabled"], true);
             (

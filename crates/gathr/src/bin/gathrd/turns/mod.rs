@@ -98,7 +98,7 @@ fn plugins(conn: &rusqlite::Connection, data: &std::path::Path) -> Result<String
     let dir = gathr::skills::folder(conn, data)?;
     let skills = gathr::skills::list(&dir, &gathr::skills::off(conn)?).into_iter();
     let usable: Vec<_> = (skills.filter(|s| s.enabled))
-        .filter_map(|s| Some((s.name, s.description?)))
+        .filter_map(|s| Some((s.name, s.description?, s.built_in)))
         .collect();
     Ok(format!("{}{usable:?}", gathr::web_tools::given(conn)?))
 }

@@ -19,7 +19,7 @@ interface Props {
   onRemove: (opener: HTMLElement | null) => void;
 }
 
-/** A skill row's More: Open folder (in the desktop window), Disable or Enable, then Delete. */
+/** A skill row's More: Open folder (in the desktop window), Disable or Enable, then Delete; Gathr's own has only Disable or Enable. */
 export function SkillMenu({ skill, onOpen, onEnable, onRemove }: Props) {
   const trigger = useRef<HTMLButtonElement>(null);
   return (
@@ -30,7 +30,7 @@ export function SkillMenu({ skill, onOpen, onEnable, onRemove }: Props) {
         </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" sideOffset={8}>
-        {desktop() && (
+        {desktop() && !skill.built_in && (
           <DropdownMenuItem onSelect={onOpen}>
             <FolderOpen />
             Open folder
@@ -40,11 +40,15 @@ export function SkillMenu({ skill, onOpen, onEnable, onRemove }: Props) {
           {skill.enabled ? <CircleOff /> : <CircleCheck />}
           {skill.enabled ? 'Disable' : 'Enable'}
         </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem variant="destructive" onSelect={() => onRemove(trigger.current)}>
-          <Trash2 />
-          Delete
-        </DropdownMenuItem>
+        {!skill.built_in && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant="destructive" onSelect={() => onRemove(trigger.current)}>
+              <Trash2 />
+              Delete
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

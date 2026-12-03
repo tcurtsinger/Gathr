@@ -43,13 +43,13 @@ export function SkillPage({ skill, onBack, onFailure, onEnable, onRemove }: Prop
             <p className="plugin-problem">{skill.problem}</p>
           ) : (
             <p className="muted">
-              {skill.description}
+              {skill.built_in ? `Built in · ${skill.description}` : skill.description}
               <AddedBy app={skill.added_by} />
             </p>
           )}
         </div>
         <div className="screen-actions">
-          {desktop() && (
+          {desktop() && !skill.built_in && (
             <Button
               type="button"
               size="sm"
@@ -59,16 +59,18 @@ export function SkillPage({ skill, onBack, onFailure, onEnable, onRemove }: Prop
               Open folder
             </Button>
           )}
-          <Button
-            ref={remove}
-            type="button"
-            size="sm"
-            variant="outline"
-            className={danger}
-            onClick={() => onRemove(skill, remove.current)}
-          >
-            Delete
-          </Button>
+          {!skill.built_in && (
+            <Button
+              ref={remove}
+              type="button"
+              size="sm"
+              variant="outline"
+              className={danger}
+              onClick={() => onRemove(skill, remove.current)}
+            >
+              Delete
+            </Button>
+          )}
         </div>
       </header>
       <p className="skill-folder">
