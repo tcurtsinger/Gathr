@@ -120,7 +120,7 @@ export function Agents({ at, onAssistant, onGoes }: Props) {
                 {accounts?.find((x) => x.id === a.account)?.login === 'signed_out' && (
                   // Its account is signed out: the mark the sidebar's assistant row shows.
                   <i className="chat-mark" role="img" aria-label={WORD.cant}>
-                    <StateMark state="cant" size={9} />
+                    <StateMark state="cant" size={8} />
                   </i>
                 )}
               </button>

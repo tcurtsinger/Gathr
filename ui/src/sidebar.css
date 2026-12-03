@@ -101,13 +101,20 @@
   min-width: 0;
   padding-right: 10px;
 }
-/* A chat's most pressing mark (0071), only for Needs you, Can't run and Working: the state's mark at 9px,
-   Working turning, 8px after the title, which is cut before it. */
+/* A chat's most pressing mark (0071), only for Needs you, Can't run and Working, Working turning, 8px after the
+   title, which is cut before it. An even 8px box centres on whole pixels in the 30px row; Needs you's plain dot
+   is 6px, as it has no detail to show. */
 .chat-mark {
   display: inline-grid;
   flex: none;
-  --mark: 9px;
+  place-items: center;
+  width: 8px;
+  height: 8px;
+  --mark: 8px;
   --behind: var(--frame);
+}
+.chat-mark .mark[data-state="needs"] {
+  --mark: 6px;
 }
 .chatrow:hover .chat-mark {
   --behind: color-mix(in oklab, var(--foreground) 5%, var(--frame));
@@ -174,7 +181,7 @@
   color: var(--muted-foreground);
   font-size: 13px;
 }
-/* Its own icon only: a chat's mark in the assistant's row keeps its 9px. */
+/* Its own icon only: a chat's mark in the assistant's row keeps its 8px. */
 .navbutton > svg {
   width: 16px;
   height: 16px;
