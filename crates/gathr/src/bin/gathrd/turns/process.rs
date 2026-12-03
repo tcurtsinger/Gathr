@@ -169,6 +169,7 @@ impl Task {
         let ours = place.place.as_ref();
         let own = ours.and_then(|p| Some((kept(&p.agent)?, kept(&p.shared)?)));
         let designs = ours.and_then(|p| kept(&p.designs));
+        let shared = own.as_ref().map(|(_, shared)| shared.clone());
         let worktree = place.project.map(|project| (cwd.clone(), project));
         let given = Place {
             cwd: cwd.clone(),
@@ -262,6 +263,7 @@ impl Task {
             Ok((engine, lines)) => {
                 self.pass = Some(pass);
                 self.cwd = Some(cwd.clone());
+                self.shared = shared;
                 self.record(
                     Event::point("gathr.engine.start")
                         .trace(trace)

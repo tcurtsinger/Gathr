@@ -17,7 +17,8 @@ the planned read-only pool is not built yet. The CLI's diagnostics open a read-o
 
 Claude Code uses a long-lived stream-json process; Codex uses a long-lived app-server.
 Each agent has at most one engine on one conversation at a time: its latest in the chat. Each turn's opening carries
-the chat's lines the agent hasn't heard and the notes others kept in Memory since its last turn, and `@Name` in an agent's words wakes that member when its turn ends, or in a chat with no project brings that agent in
+the chat's lines the agent hasn't heard and the notes others kept in Memory since its last turn; a new conversation's
+first turn also names the 12 newest Markdown files in Shared, with their dates and titles (`shared.rs`). `@Name` in an agent's words wakes that member when its turn ends, or in a chat with no project brings that agent in
 ([0081](archive/decisions/0081-agents-hear-the-room-and-name-each-other.md)), and quoting a member's line (`> Name: …`)
 wakes that member too. Switching closes the old process gently;
 after compaction, the conversation's next turn hears the chat's last lines, then what the agent had in hand from Gathr's
