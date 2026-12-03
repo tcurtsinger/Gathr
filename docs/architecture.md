@@ -72,7 +72,7 @@ renewal gate as every start does, and past 30 s its answer is let go but it is n
 A chat has one to five agents; team chats have a lead.
 The service persists messages, reactions, the person's likes, chat names, a board,
 questions to the person, pause/Stop, usage holds and archives.
-Agents use Gathr's MCP server at `/mcp`, each engine with a token of its own, to read the chat (`read_chat`), react,
+Agents use Gathr's MCP server at `/mcp`, each engine with a token of its own, to read the chat and find words in its project's other chats (`read_chat`), react,
 set a board line, ask the person, keep a note in Memory (`note`), put a table, a chart, a flow, math steps, a diagram
 (Mermaid or a picture) or an HTML page in the chat (`show`: a message of kind `block`, migration 0078, never searched;
 a picture or page must be a file the chat's folders already show), add a

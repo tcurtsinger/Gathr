@@ -149,6 +149,47 @@ fn messages(
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// SQL for the chats an agent in chat `?1` reads (`read_chat`): that chat and, when it has a project, the
+/// project's other chats, archived ones included.
+pub const REACH: &str = "(SELECT r.id FROM chats r WHERE r.id = ?1 OR r.project_id = (SELECT project_id FROM chats WHERE id = ?1))";
+
+/// A said message with every word, as `read_chat`'s `find` gives it.
+pub struct Said {
+    pub id: String,
+    pub chat: String,
+    pub title: String,
+    pub ts: i64,
+    pub snippet: String,
+}
+
+/// Said messages (`room::SAID`) in the chats `chat` reaches ([`REACH`]) with every word of `q`, newest
+/// first: `q` as [`clean`] keeps it, not empty. Never Gathr's copy of a message or its words to one agent in a
+/// turn (a check, a hand-back), which repeat what was said.
+pub fn said(conn: &Connection, chat: &str, q: &str, limit: usize) -> Result<Vec<Said>, Error> {
+    let sql = format!(
+        "SELECT m.id, m.chat_id, c.title, m.ts, snippet(message_search, 0, '', '', '…', 40)
+         FROM message_search s
+         JOIN messages m ON m.rowid = s.rowid
+         JOIN chats c ON c.id = m.chat_id
+         WHERE message_search MATCH ?2 AND m.chat_id IN {REACH} AND m.copy_of IS NULL
+           AND (m.role != 'gathr' OR m.turn_id IS NULL) AND {}
+         ORDER BY s.rowid DESC LIMIT ?3",
+        crate::room::SAID
+    );
+    let mut stmt = conn.prepare_cached(&sql)?;
+    let fts = words(q).join(" ");
+    let rows = stmt.query_map(rusqlite::params![chat, fts, limit as i64], |r| {
+        Ok(Said {
+            id: r.get(0)?,
+            chat: r.get(1)?,
+            title: r.get(2)?,
+            ts: r.get(3)?,
+            snippet: r.get(4)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

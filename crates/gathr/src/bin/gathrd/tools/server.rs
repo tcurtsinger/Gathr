@@ -1,6 +1,7 @@
 //! The MCP server and its tools (0005), on rmcp's Streamable HTTP service. The API's guard has
 //! already checked the engine's token and put its [`Caller`] on the request.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -54,9 +55,11 @@ pub struct Tools {
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 pub struct ReadChat {
-    /// Only messages older than this message id: to page back.
+    /// Only messages older than this message id, in its chat: to page back.
     before: Option<String>,
-    /// How many messages, the newest last: 20 unless set, at most 100.
+    /// Words to look for: the messages with all of them, in this chat and its project's other chats.
+    find: Option<String>,
+    /// How many messages: 20 unless set, at most 100.
     limit: Option<u32>,
     /// One message, whole, by its id: for one that came back cut.
     message: Option<String>,
@@ -88,7 +91,9 @@ impl Tools {
 impl Tools {
     #[tool(
         description = "Read chat history and other agents' replies, oldest first, with ids and authors. \
-                       Long messages are truncated; request a message id for its full text."
+                       Long messages are truncated; request a message id for its full text. \
+                       find looks for words in this chat and its project's earlier chats, newest first; \
+                       a found id works with message and before."
     )]
     async fn read_chat(
         &self,
@@ -169,41 +174,66 @@ struct Row {
 }
 
 fn read(conn: &Connection, chat: &str, ask: &ReadChat) -> Result<String, String> {
-    let missing = |id: &str| format!("no message {id} in this chat");
+    let limit = ask.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MOST) as usize;
+    if let Some(q) = &ask.find {
+        if ask.message.is_some() || ask.before.is_some() {
+            return Err("find goes alone, without message or before".into());
+        }
+        return find(conn, chat, q, limit);
+    }
+    let reach = gathr::search::REACH;
+    let missing = |id: &str| format!("no message {id} in this chat or its project");
     if let Some(id) = &ask.message {
+        let filter = format!("m.chat_id IN {reach} AND m.id = ?2");
         let one = rows(
             conn,
-            "AND m.id = ?2",
+            &filter,
             vec![chat.to_string().into(), id.clone().into()],
             1,
         )?;
         let row = one.first().ok_or_else(|| missing(id))?;
         return Ok(format!("{} {}: {}", row.id, row.author, row.body));
     }
-    let limit = ask.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MOST) as usize;
-    let mut found = match &ask.before {
+    let (mut found, other) = match &ask.before {
         Some(id) => {
-            let at: Option<i64> = conn
+            let at: Option<(String, String, i64)> = conn
                 .query_row(
-                    "SELECT ts FROM messages WHERE id = ?1 AND chat_id = ?2",
-                    [id, chat],
-                    |r| r.get(0),
+                    &format!(
+                        "SELECT m.chat_id, c.title, m.ts FROM messages m JOIN chats c ON c.id = m.chat_id \
+                         WHERE m.chat_id IN {reach} AND m.id = ?2"
+                    ),
+                    [chat, id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )
                 .optional()
                 .map_err(|e| e.to_string())?;
-            let at = at.ok_or_else(|| missing(id))?;
-            let params = vec![chat.to_string().into(), at.into(), id.clone().into()];
-            rows(conn, "AND (m.ts, m.id) < (?2, ?3)", params, limit + 1)?
+            let (of, title, at) = at.ok_or_else(|| missing(id))?;
+            let other = (of != chat).then_some(title);
+            let params = vec![of.into(), at.into(), id.clone().into()];
+            let filter = "m.chat_id = ?1 AND (m.ts, m.id) < (?2, ?3)";
+            (rows(conn, filter, params, limit + 1)?, other)
         }
-        None => rows(conn, "", vec![chat.to_string().into()], limit + 1)?,
+        None => (
+            rows(
+                conn,
+                "m.chat_id = ?1",
+                vec![chat.to_string().into()],
+                limit + 1,
+            )?,
+            None,
+        ),
     };
     let more = found.len() > limit;
     found.truncate(limit);
     found.reverse();
-    let mut lines = vec![match (found.first(), more) {
+    let first = match (found.first(), more) {
         (None, _) => "No messages.".to_string(),
         (Some(first), true) => format!("Older messages: before {}.", first.id),
         (Some(_), false) => "From the start of the chat.".to_string(),
+    };
+    let mut lines = vec![match other {
+        Some(title) => format!("In \"{title}\". {first}"),
+        None => first,
     }];
     for row in found {
         let body = gathr::text::kept(&row.body, &row.id);
@@ -212,8 +242,61 @@ fn read(conn: &Connection, chat: &str, ask: &ReadChat) -> Result<String, String>
     Ok(lines.join("\n"))
 }
 
-/// The chat's text messages and shown blocks that pass `filter`, newest first, with who wrote each: an
-/// agent's working notes aren't among them, and a block reads as its one line.
+/// What `find` answers: one line a message, with its date, the chat's title when it is another chat
+/// than the caller's, and the words around what was looked for.
+fn find(conn: &Connection, chat: &str, q: &str, limit: usize) -> Result<String, String> {
+    let q = gathr::search::clean(q);
+    if q.is_empty() {
+        return Err("find has no words to look for".into());
+    }
+    let mut hits = gathr::search::said(conn, chat, &q, limit + 1).map_err(|e| e.to_string())?;
+    let more = hits.len() > limit;
+    hits.truncate(limit);
+    if hits.is_empty() {
+        let project: bool = conn
+            .query_row(
+                "SELECT project_id IS NOT NULL FROM chats WHERE id = ?1",
+                [chat],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        let where_ = if project {
+            "this chat or the project's other chats"
+        } else {
+            "this chat"
+        };
+        return Ok(format!("No message with \"{q}\" in {where_}."));
+    }
+    let ids = serde_json::to_string(&hits.iter().map(|h| &h.id).collect::<Vec<_>>())
+        .map_err(|e| e.to_string())?;
+    let filter = "m.id IN (SELECT value FROM json_each(?1))";
+    let authors: HashMap<String, String> = rows(conn, filter, vec![ids.into()], hits.len())?
+        .into_iter()
+        .map(|r| (r.id, r.author))
+        .collect();
+    let mut lines = vec![match (hits.len(), more) {
+        (n, true) => format!(
+            "The newest {n} messages with \"{q}\"; more match (raise limit, up to 100, or add words):"
+        ),
+        (1, false) => format!("1 message with \"{q}\":"),
+        (n, false) => format!("{n} messages with \"{q}\", newest first:"),
+    }];
+    for hit in hits {
+        let author = authors.get(&hit.id).map_or("agent", String::as_str);
+        let date = &gathr::ids::utc(hit.ts)[..10];
+        let snippet = hit.snippet.split_whitespace().collect::<Vec<_>>().join(" ");
+        let place = if hit.chat == chat {
+            String::new()
+        } else {
+            format!(", in \"{}\"", hit.title)
+        };
+        lines.push(format!("{} {author}, {date}{place}: {snippet}", hit.id));
+    }
+    Ok(lines.join("\n"))
+}
+
+/// Text messages and shown blocks that pass `filter`, newest first, with who wrote each: an agent's
+/// working notes and Gathr's copies of a message aren't among them, and a block reads as its one line.
 fn rows(
     conn: &Connection,
     filter: &str,
@@ -225,7 +308,7 @@ fn rows(
         "SELECT m.id, m.role, a.name, m.body, m.kind, f.app, r.message_id IS NOT NULL FROM messages m \
          LEFT JOIN turns t ON t.id = m.turn_id LEFT JOIN agents a ON a.id = t.agent_id \
          LEFT JOIN from_app f ON f.message_id = m.id LEFT JOIN schedule_runs r ON r.message_id = m.id \
-         WHERE m.chat_id = ?1 AND (m.kind = 'block' OR (m.kind = 'text' AND {said})) {filter} \
+         WHERE {filter} AND m.copy_of IS NULL AND (m.kind = 'block' OR (m.kind = 'text' AND {said})) \
          ORDER BY m.ts DESC, m.id DESC LIMIT {limit}"
     );
     let row = |r: &rusqlite::Row| {
