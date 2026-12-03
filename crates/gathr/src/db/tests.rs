@@ -431,3 +431,37 @@ fn an_account_from_before_kinds_has_none() {
     let team = crate::accounts::add(&conn, "codex", "Team", Some("bedrock"));
     assert!(team.unwrap().unwrap().bedrock());
 }
+
+/// 0094 makes `accounts` again without its CHECK on the engine: every row, its kind, the agents on it and the unique
+/// name stay, nothing is sealed yet, and an Antigravity account can be added.
+#[test]
+fn accounts_made_again_keep_every_row_and_take_antigravity() {
+    let path = temp_db("sealed");
+    let conn = Connection::open(&path).unwrap();
+    for sql in &MIGRATIONS[..93] {
+        conn.execute_batch(sql).unwrap();
+    }
+    conn.execute_batch(
+        "PRAGMA user_version = 93;
+         INSERT INTO accounts VALUES ('acc', 'codex', 'Work', 'work', 1, NULL), ('bed', 'codex', 'Team', 'team', 2, 'bedrock');
+         INSERT INTO agents (id, name, name_key, account_id, created_ts) VALUES ('ann', 'Ann', 'ann', 'bed', 3);",
+    )
+    .unwrap();
+    drop(conn);
+    let conn = open(&path).unwrap();
+    let listed = crate::accounts::list(&conn).unwrap();
+    let kept: Vec<_> = listed.iter().map(|a| (a.id.as_str(), a.kind.as_deref())).collect();
+    assert_eq!(kept, [("acc", None), ("bed", Some("bedrock"))]);
+    let sealed: i64 = conn
+        .query_row("SELECT count(*) FROM accounts WHERE sealed IS NOT NULL", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(sealed, 0);
+    let on: String = conn
+        .query_row("SELECT account_id FROM agents WHERE id = 'ann'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(on, "bed");
+    let again = crate::accounts::add(&conn, "codex", "WORK", None).unwrap();
+    assert_eq!(again.unwrap_err(), crate::accounts::Refused::Taken);
+    let studio = crate::accounts::add(&conn, "antigravity", "Studio", Some("gemini"));
+    assert_eq!(studio.unwrap().unwrap().engine, "antigravity");
+}

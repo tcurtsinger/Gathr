@@ -16,16 +16,25 @@ pub struct Account {
     pub id: String,
     pub name: String,
     pub engine: String,
-    /// How it signs in when not by its engine's own sign-in: [`BEDROCK`].
+    /// How it signs in when not by its engine's own sign-in: [`BEDROCK`], [`GEMINI`].
     pub kind: Option<String>,
 }
 
 /// A Codex account on an Amazon Bedrock API key, which Codex keeps in the account's folder.
 pub const BEDROCK: &str = "bedrock";
+/// An Antigravity account on a Gemini API key, which Gathr keeps sealed: Antigravity keeps none on disk.
+pub const GEMINI: &str = "gemini";
+
+/// The engines Gathr runs, as accounts name them.
+pub const ENGINES: [&str; 3] = ["claude", "codex", "antigravity"];
 
 impl Account {
     pub fn bedrock(&self) -> bool {
         self.kind.as_deref() == Some(BEDROCK)
+    }
+
+    pub fn gemini(&self) -> bool {
+        self.kind.as_deref() == Some(GEMINI)
     }
 
     /// The engine's own folder for this account: `CLAUDE_CONFIG_DIR` for Claude Code. Named by
@@ -59,8 +68,8 @@ impl Refused {
             Refused::TooLong => "80 characters at most",
             Refused::Taken => "That name is taken.",
             Refused::Unknown => "no such account",
-            Refused::Engine => "Choose Claude Code or Codex",
-            Refused::Kind => "Amazon Bedrock is a Codex account",
+            Refused::Engine => "Choose Claude Code, Codex or Antigravity",
+            Refused::Kind => "Amazon Bedrock is a Codex account, and Gemini an Antigravity one",
         }
     }
 }
@@ -93,10 +102,16 @@ pub fn get(conn: &Connection, id: &str) -> Result<Option<Account>, Error> {
 }
 
 pub fn add(conn: &Connection, engine: &str, name: &str, kind: Option<&str>) -> Changed {
-    if !matches!(engine, "claude" | "codex") {
+    if !ENGINES.contains(&engine) {
         return Ok(Err(Refused::Engine));
     }
-    if kind.is_some_and(|k| k != BEDROCK || engine != "codex") {
+    // An Antigravity account always has a kind: Gemini is the only one so far.
+    let fits = match (engine, kind) {
+        (_, None) => engine != "antigravity",
+        ("codex", Some(BEDROCK)) | ("antigravity", Some(GEMINI)) => true,
+        _ => false,
+    };
+    if !fits {
         return Ok(Err(Refused::Kind));
     }
     let name = match checked(name) {
@@ -137,6 +152,25 @@ pub fn rename(conn: &Connection, id: &str, name: &str) -> Changed {
         Ok(_) => Ok(get(conn, id)?.ok_or(Refused::Unknown)),
         Err(refused) => Ok(Err(refused)),
     }
+}
+
+/// What Gathr keeps sealed for the account (`seal.rs`), if anything.
+pub fn sealed(conn: &Connection, id: &str) -> Result<Option<Vec<u8>>, Error> {
+    let found = conn
+        .query_row("SELECT sealed FROM accounts WHERE id = ?1", [id], |r| r.get(0))
+        .optional()?;
+    Ok(found.flatten())
+}
+
+/// Keeps `sealed` for the account, or clears it with `None`.
+pub fn set_sealed(conn: &Connection, id: &str, sealed: Option<&[u8]>) -> Result<(), Error> {
+    conn.execute("UPDATE accounts SET sealed = ?2 WHERE id = ?1", params![id, sealed])?;
+    Ok(())
+}
+
+/// The name an account's sealed sign-in is kept under (the Keychain's item on a Mac).
+pub fn sealed_as(id: &str) -> String {
+    format!("{id} account")
 }
 
 /// Whether there was such an account.

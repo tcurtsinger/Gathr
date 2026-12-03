@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
+use gathr::accounts;
 use gathr::claude::copies::Copies;
 use gathr::claude::login::{self, Gate, Login};
 use gathr::data::DataDir;
@@ -190,6 +191,11 @@ fn login_stamp(folder: &Path) -> Option<SystemTime> {
     std::fs::metadata(file).and_then(|m| m.modified()).ok()
 }
 
+/// An Antigravity account's folder, as [`gathr::accounts::folder`] names it.
+pub fn antigravity(folder: &Path) -> bool {
+    folder.file_name().is_some_and(|n| n == "antigravity")
+}
+
 /// An agent (none for a turn sent to no agent) and a chat.
 type AgentInChat = (Option<String>, String);
 
@@ -243,12 +249,19 @@ impl Chats {
         let Some(&(stamp, when)) = refused.get(folder) else {
             return false;
         };
-        let file_based = stamp.is_some() || !cfg!(target_os = "macos");
-        if login_stamp(folder) == stamp && (file_based || when.elapsed() < REFUSED_RETRY) {
+        // An Antigravity key lives in Gathr's database: only a new one ([`Self::forgive`]) lets it go.
+        let kept = stamp.is_some() || !cfg!(target_os = "macos") || antigravity(folder);
+        if login_stamp(folder) == stamp && (kept || when.elapsed() < REFUSED_RETRY) {
             return true;
         }
         refused.remove(folder);
         false
+    }
+
+    /// A new login was given for the folder: whatever was refused before is tried again.
+    pub fn forgive(&self, folder: &Path) {
+        self.refused.lock().expect("never poisoned").remove(folder);
+        self.publish(serde_json::json!({ "type": "accounts" }));
     }
 
     /// Remembers what an Allow covers for `agent` in `chat`.
@@ -633,6 +646,17 @@ impl Chats {
         let folder = folder.to_path_buf();
         if folder.file_name().is_some_and(|n| n == "codex") {
             return (gathr::codex::login::status(&folder), None);
+        }
+        if antigravity(&folder) {
+            // Its key is sealed in the account's row, the folder's parent named by the account's id.
+            let id = folder.parent().and_then(Path::file_name);
+            let id = id.map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let sealed = self.writer.call(move |conn| accounts::sealed(conn, &id)).await;
+            return match sealed {
+                Some(Ok(Some(_))) => (Login::SignedIn, None),
+                Some(Ok(None)) => (Login::SignedOut, None),
+                _ => (Login::Unknown, None),
+            };
         }
         let (copy, now_ms) = (self.copy(), gathr::ids::now_us() / 1000);
         tokio::task::spawn_blocking(move || login::status(&folder, copy, now_ms))

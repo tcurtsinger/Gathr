@@ -49,12 +49,12 @@ pub async fn find(s: &State, t: &Trace, id: &str, error: &'static str) -> Result
     }
 }
 
-/// What Settings shows for an account: its sign-in state, and a sign-in under way. A Bedrock key the engine
-/// refused reads signed out, as the turns waiting on it take it.
+/// What Settings shows for an account: its sign-in state, and a sign-in under way. A Bedrock or Gemini key the
+/// engine refused reads signed out, as the turns waiting on it take it.
 async fn view(s: &State, account: &Account) -> Value {
     let folder = account.folder(&s.data);
     let (mut login, expires) = s.chats.login_status(&folder).await;
-    let refused = account.bedrock() && s.chats.refused(&folder);
+    let refused = (account.bedrock() || account.gemini()) && s.chats.refused(&folder);
     if refused {
         login = login::Login::SignedOut;
     }
@@ -203,7 +203,8 @@ async fn let_go(s: &State, trace: &str, account: &Account) -> Result<(), String>
     let folder = account.folder(&s.data);
     s.chats.leave(&folder).await;
     // Held to the end, so nothing starts on the account between its sign-out and its removal.
-    let _gate = if folder.exists() {
+    // A Gemini key is kept in the row (and the Keychain on a Mac), so it's let go even with no folder.
+    let _gate = if folder.exists() || account.gemini() {
         let started = Instant::now();
         let done = sign_out(s, &folder).await;
         let why = done.as_ref().err().map(String::as_str);
@@ -228,7 +229,9 @@ async fn let_go(s: &State, trace: &str, account: &Account) -> Result<(), String>
 async fn sign_out(s: &State, folder: &std::path::Path) -> Result<login::Hold, String> {
     let gate = pass_gate(s, folder).await?;
     if s.chats.login_status(folder).await.0 != login::Login::SignedOut {
-        if folder.file_name().is_some_and(|n| n == "codex") {
+        if crate::chats::antigravity(folder) {
+            crate::sign_in::log_out(s, folder).await?;
+        } else if folder.file_name().is_some_and(|n| n == "codex") {
             crate::sign_in::codex_log_out(s, folder).await?;
         } else {
             let program = command::find(s.chats.copy())?;
