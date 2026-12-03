@@ -37,7 +37,7 @@ export function linkedFile(url: string): string | undefined {
 
 /** The file an address typed in the browser names: a `file:` address or a full path. None for anything else. */
 export const typedFile = (typed: string) =>
-  /^file:/i.test(typed) || LOCAL.test(typed) ? linkedFile(typed) : undefined;
+  /^file:\S/i.test(typed) || LOCAL.test(typed) ? linkedFile(typed) : undefined;
 
 /** What starts the line naming a file in a message's words (the service's `files::ATTACHED`). */
 export const ATTACHED = 'Attached: ';
