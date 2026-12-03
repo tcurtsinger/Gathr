@@ -262,28 +262,19 @@ pub const ASKED_TOOLS: &[&str] = &[
     "browser_attach",
 ];
 
-/// `ASKED_TOOLS`, and in Ask `code_edit` too: it writes a file in the agent's checkout, which the
-/// engine's own Edit asks about only in Ask.
-pub fn asked(approvals: Approvals) -> impl Iterator<Item = &'static str> {
-    let edit = (approvals == Approvals::Ask).then_some("code_edit");
-    ASKED_TOOLS.iter().copied().chain(edit)
-}
-
 /// Gathr's tools (`tools`, by name) at `url` with the engine's token, allowed without asking but
-/// those `asked` for the agent's `approvals`, and the briefing in `briefing`, a file for the same
-/// reason as the token (0005, 0021). Beside them, each tool on the web (`outside`: its entry's name
-/// and Gathr's relay for it), with the same token, asked about as the agent's permission mode says
-/// and loaded only when needed.
+/// `ASKED_TOOLS`, and the briefing in `briefing`, a file for the same reason as the token (0005,
+/// 0021). Beside them, each tool on the web (`outside`: its entry's name and Gathr's relay for it),
+/// with the same token, asked about as the agent's permission mode says and loaded only when needed.
 pub fn given(
     url: &str,
     briefing: &Path,
     tools: &[String],
     outside: &[(String, String)],
-    approvals: Approvals,
 ) -> Vec<String> {
     let allowed: Vec<String> = tools
         .iter()
-        .filter(|name| !asked(approvals).any(|a| a == name.as_str()))
+        .filter(|name| !ASKED_TOOLS.contains(&name.as_str()))
         .map(|name| format!("mcp__gathr__{name}"))
         .collect();
     let auth = format!("Bearer ${{{TOKEN_VAR}}}");

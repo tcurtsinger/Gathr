@@ -71,9 +71,6 @@ pub enum Kind {
 #[derive(Debug, Serialize)]
 pub struct Change {
     pub branch: String,
-    /// The commit it is counted from, for a worktree's.
-    #[serde(skip)]
-    pub base: String,
     pub files: Vec<File>,
     pub more: bool,
 }
@@ -113,9 +110,8 @@ pub enum LineKind {
     Removed,
 }
 
-/// The commit the worktree's change is counted from: the merge-base of its HEAD with its own
-/// `origin/HEAD` when it has one, else with the project's HEAD; in a checkout of another repository
-/// that has neither, its own HEAD, so what isn't committed still shows.
+/// The commit the worktree's change is counted from: the merge-base of its HEAD with the project's
+/// `origin/HEAD` when it has one, else with the project's own HEAD.
 async fn base(project: &Path, worktree: &Path, env: &Vars) -> Result<String, String> {
     let remote = ["merge-base", "HEAD", "refs/remotes/origin/HEAD"];
     if let Ok(base) = git(env, worktree, &remote, LIMIT).await {
@@ -123,10 +119,7 @@ async fn base(project: &Path, worktree: &Path, env: &Vars) -> Result<String, Str
     }
     let head = ["rev-parse", "--verify", "HEAD^{commit}"];
     let start = git(env, project, &head, LIMIT).await?;
-    match git(env, worktree, &["merge-base", "HEAD", &start], LIMIT).await {
-        Ok(base) => Ok(base),
-        Err(_) => git(env, worktree, &head, LIMIT).await,
-    }
+    git(env, worktree, &["merge-base", "HEAD", &start], LIMIT).await
 }
 
 /// `crate::files::git_env` for `dir`.
@@ -139,26 +132,16 @@ async fn env(dir: &Path) -> Result<Vars, Error> {
 /// The change in `worktree`, a worktree of `project`: at most `room` files. Blocks on the disk for
 /// new files.
 pub async fn list(project: &Path, worktree: &Path, room: usize) -> Result<Change, Error> {
-    list_with(project, worktree, room, &env(worktree).await?).await
-}
-
-/// `list`, with git's environment in `worktree` (`files::git_env`) already worked out.
-pub(crate) async fn list_with(
-    project: &Path,
-    worktree: &Path,
-    room: usize,
-    env: &Vars,
-) -> Result<Change, Error> {
+    let env = env(worktree).await?;
     let branch = ["rev-parse", "--abbrev-ref", "HEAD"];
     let (base, branch) = tokio::join!(
-        base(project, worktree, env),
-        git(env, worktree, &branch, LIMIT)
+        base(project, worktree, &env),
+        git(&env, worktree, &branch, LIMIT)
     );
     let base = base.map_err(Error::Other)?;
-    let (files, more) = listed(worktree, &base, &[], room, env).await?;
+    let (files, more) = listed(worktree, &base, &[], room, &env).await?;
     Ok(Change {
         branch: branch.unwrap_or_default(),
-        base,
         files,
         more,
     })
@@ -170,7 +153,6 @@ pub async fn uncommitted(top: &Path, paths: &[String], room: usize) -> Result<Ch
     let (files, more) = listed(top, "HEAD", paths, room, &env(top).await?).await?;
     Ok(Change {
         branch: String::new(),
-        base: "HEAD".into(),
         files,
         more,
     })

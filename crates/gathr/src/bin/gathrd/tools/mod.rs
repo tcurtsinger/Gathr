@@ -10,7 +10,6 @@ mod add;
 mod board;
 pub mod briefing;
 mod browser;
-mod code;
 mod github;
 mod hook;
 mod note;
@@ -48,12 +47,7 @@ pub struct Caller {
     /// `cwd` is where Gathr put its work in the data folder before the agent folder (0034).
     pub from_before: bool,
     turn: Arc<Mutex<Option<OnTurn>>>,
-    edits: Edits,
 }
-
-/// The files `code_edit` changed, each by the symbol its step names, until its step ends and takes
-/// the change: an engine reports what its own file tools change, and nothing of a Gathr tool's.
-type Edits = Arc<Mutex<Vec<(String, gathr::steps::Changed)>>>;
 
 /// The engine's turn: its trace and its id.
 #[derive(Clone)]
@@ -71,13 +65,6 @@ impl Caller {
     /// The engine's turn, or the last one it ran.
     pub fn on(&self) -> Option<OnTurn> {
         self.turn.lock().expect("never poisoned").clone()
-    }
-
-    /// `code_edit` of `symbol` changed a file, as its step will show.
-    pub fn edited(&self, symbol: &str, changed: gathr::steps::Changed) {
-        let named = gathr::steps::input(symbol, None).map(|s| s.text);
-        let mut edits = self.edits.lock().expect("never poisoned");
-        edits.push((named.unwrap_or_default(), changed));
     }
 }
 
@@ -117,7 +104,6 @@ pub struct Pass {
     pub briefing: PathBuf,
     pub briefing_chars: usize,
     turn: Arc<Mutex<Option<OnTurn>>>,
-    edits: Edits,
     passes: Arc<Passes>,
 }
 
@@ -136,7 +122,6 @@ impl Pass {
         let file = folder.join(format!("{}.md", gathr::ids::uuid()));
         std::fs::write(&file, briefing)?;
         let turn = Arc::new(Mutex::new(None));
-        let edits = Edits::default();
         let caller = Caller {
             agent,
             chat: chat.to_string(),
@@ -145,7 +130,6 @@ impl Pass {
             scratch: place.scratch,
             from_before: place.from_before,
             turn: turn.clone(),
-            edits: edits.clone(),
         };
         let mut all = passes.0.lock().expect("never poisoned");
         all.insert(token.clone(), caller);
@@ -154,7 +138,6 @@ impl Pass {
             briefing: file,
             briefing_chars: briefing.chars().count(),
             turn,
-            edits,
             passes: passes.clone(),
         })
     }
@@ -162,13 +145,6 @@ impl Pass {
     /// The engine's turn from now, so its tool calls are recorded on that turn's trace.
     pub fn on_turn(&self, on: OnTurn) {
         *self.turn.lock().expect("never poisoned") = Some(on);
-    }
-
-    /// The file the `code_edit` step that names `symbol` changed, taken: the first such edit.
-    pub fn edit(&self, symbol: &str) -> Option<gathr::steps::Changed> {
-        let mut edits = self.edits.lock().expect("never poisoned");
-        let at = edits.iter().position(|(named, _)| named == symbol)?;
-        Some(edits.remove(at).1)
     }
 }
 

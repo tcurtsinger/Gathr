@@ -3,12 +3,11 @@
 //! turn goes without it.
 
 use gathr::event::Event;
-use rusqlite::OptionalExtension;
 
 use super::{Ids, Task};
 
-/// About this many characters of what the agent changed against the main line.
-const CHANGED: usize = 1_200;
+/// The most files given as changed against the main line.
+const CHANGED: usize = 20;
 
 impl Task {
     pub(super) async fn in_hand(&self, ids: &Ids) -> Option<String> {
@@ -45,54 +44,34 @@ impl Task {
             .writer
             .call(move |c| {
                 let steps = gathr::in_hand::steps(c, &chat, &agent)?;
-                let sql = "SELECT project_id FROM chats WHERE id = ?1";
-                let id: Option<Option<String>> =
-                    c.query_row(sql, [&chat], |r| r.get(0)).optional()?;
                 let project = gathr::files::tree(c, &data, &chat)?.project.map(|p| p.path);
-                let folder = gathr::folders::place(c, &data, &chat, &agent)?.agent;
-                let store = gathr::code::place(&data, id.flatten().as_ref().unwrap_or(&chat));
-                Ok::<_, gathr::Error>((steps, store, project, folder))
+                Ok::<_, gathr::Error>((steps, project))
             })
             .await;
-        let (steps, store, project, folder) = match read {
+        let (steps, project) = match read {
             Some(Ok(read)) => read,
             failed => return Err(format!("the steps weren't read: {failed:?}")),
         };
         let own = Some(gathr::folders::real(&cwd)).filter(|c| c.join(".git").exists());
-        let (named, looked) = tokio::task::spawn_blocking(move || {
-            let named = gathr::in_hand::checkouts(&steps, gathr::in_hand::top);
+        let looked = tokio::task::spawn_blocking(move || {
             let is_file = |p: &std::path::Path| p.is_file();
-            (
-                named,
-                gathr::in_hand::looked(&steps, &cwd, is_file, gathr::in_hand::top),
-            )
+            gathr::in_hand::looked(&steps, &cwd, is_file, gathr::in_hand::top)
         })
         .await
         .map_err(|e| format!("the files weren't looked at: {e}"))?;
-        // Its Gathr worktree first, then the checkouts in its own folder its steps name, newest
-        // first: one it only looked at in a teammate's folder isn't its change.
-        let folder = gathr::folders::real(&folder);
-        let others = named
-            .into_iter()
-            .filter(|c| Some(c) != own.as_ref() && c.starts_with(&folder));
-        let others: Vec<_> = others
-            .take(gathr::code::CHECKOUTS)
-            .map(|dir| (dir, true))
-            .collect();
-        let trees: Vec<_> = (own.map(|dir| (dir, false)).into_iter().chain(others))
-            .map(|(dir, named)| gathr::code::Tree {
-                name: String::new(),
-                dir,
-                named,
-            })
-            .collect();
-        // The code tools work in a git checkout, from the project's index or the chat's own.
-        let tools = !trees.is_empty();
-        let (changed, files) = match tools {
-            true => gathr::code::yours(&store, project.as_deref(), trees, CHANGED).await?,
-            false => (String::new(), 0),
+        // What its own checkout has that the main line hasn't, as the window's Changes tab reads it.
+        let changed = match &own {
+            Some(own) => {
+                let project = project.as_deref().unwrap_or(own);
+                let change = gathr::changes::list(project, own, CHANGED).await;
+                change
+                    .map_err(|e| format!("its change wasn't read: {e}"))?
+                    .files
+            }
+            None => Vec::new(),
         };
-        let said = gathr::in_hand::told(&changed, &looked, tools);
-        Ok((said, files, looked.len()))
+        let changed: Vec<_> = changed.into_iter().map(|f| f.path).collect();
+        let said = gathr::in_hand::told(&changed.join(", "), &looked);
+        Ok((said, changed.len(), looked.len()))
     }
 }

@@ -1,6 +1,5 @@
-//! Service-side approvals (0029): a git push from an agent's worktree, a command it asks the person
-//! to run themselves, or a `code_edit` outside its folders, asks the person on the engine's active
-//! turn.
+//! Service-side approvals (0029): a git push from an agent's worktree, or a command it asks the
+//! person to run themselves, asks the person on the engine's active turn.
 
 use gathr::agents::Approvals;
 use gathr::event::Event;
@@ -12,8 +11,6 @@ use super::Task;
 /// A command an agent asks the person to run themselves (`ask_to_run`), and its card's tool.
 pub const RUN: &str = "run";
 const RUN_TOOL: &str = "Run this yourself";
-/// A `code_edit` that writes outside the agent's folders, asked as its own file tools' writes are.
-pub const WRITE: &str = "write";
 
 impl Task {
     /// Full never asks. A push that isn't risky never asks, and one that is inherits an allowed
@@ -45,30 +42,6 @@ impl Task {
             .assigned
             .as_ref()
             .is_some_and(|a| a.approvals == Approvals::Full);
-        // Full never asks: Claude Code asks Gathr's hook about no write then.
-        if kind == WRITE {
-            if full {
-                let _ = reply.send(true);
-                return;
-            }
-            // Why, as the hook gives it for the agent's own file tools.
-            let data = self.chats.data.path();
-            let asked = (self.caller()).and_then(|c| {
-                gathr::approvals::ask("Edit", &input, &c.folders, data, c.from_before)
-            });
-            let asked = asked.unwrap_or(gathr::approvals::OUTSIDE);
-            let file = input["file_path"].as_str().unwrap_or_default();
-            let cover = gathr::approvals::cover(std::path::Path::new(file));
-            let said = cover.filter(|_| asked == gathr::approvals::OUTSIDE);
-            let why = format!("{} {asked}", gathr::approvals::GATHR_ASKS);
-            let why = match said.and_then(|c| c.said()) {
-                Some(said) => format!("{why}. {said}"),
-                None => why,
-            };
-            self.put_service(kind, "Edit", chat, input, why, reply)
-                .await;
-            return;
-        }
         let turn = self.turn.as_mut().filter(|t| t.ids.chat == chat);
         let trace = turn.as_ref().map(|t| t.ids.trace.clone());
         let event = Event::point(&format!("gathr.approvals.{kind}"))
