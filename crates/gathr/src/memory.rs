@@ -212,7 +212,7 @@ pub fn replace(path: &Path, was: &str, text: &str, by: &str) -> Result<Option<No
     let end = &lines[at][body(&lines[at]).len()..];
     lines[at] = format!("{made}{end}");
     write(path, lines.concat())?;
-    Ok(note(&made))
+    Ok(Some(note(&made).expect("a line Gathr wrote is a note")))
 }
 
 /// Takes out the note that reads `text`, its line and its line ending.
