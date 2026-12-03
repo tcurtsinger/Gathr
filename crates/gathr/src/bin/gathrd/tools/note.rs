@@ -1,6 +1,7 @@
 //! `note`: an agent keeps a line in Memory (`gathr::memory`), about the person, its chat's project,
-//! its own work or a tool the person added. Its answer is the line the chat shows under the agent's
-//! message: the step keeps it. A tool's answer names its place too, for the line to open it.
+//! its own work or a tool the person added. Its answer's first lines are the line the chat shows under
+//! the agent's message: the step keeps it. A tool's answer names its place too, for the line to open
+//! it. After an empty line come the place's other notes, so the agent sees what is there already.
 
 use std::time::Instant;
 
@@ -14,7 +15,11 @@ use rmcp::{ErrorData, schemars, tool, tool_router};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::json;
 
+use super::briefing::memory::listed;
 use super::server::{Tools, caller_of};
+
+const ALSO: &str = "Also there. If one says the same as yours, or is out of date now, call note again with your \
+                    text and that note as replaces: it is taken out.";
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -23,7 +28,7 @@ pub enum About {
     Person,
     /// A lasting fact about this chat's project: whoever works in it gets it.
     Project,
-    /// A lesson about doing your work: it stays with you in every project.
+    /// A lesson about doing your work: it stays with you in every project, and teammates in a chat get it too.
     Work,
     /// What you learned about using a tool the person added: every agent that can use it gets it.
     Tool,
@@ -36,7 +41,8 @@ pub struct Note {
     tool: Option<String>,
     /// The note: one line, at most 200 characters.
     text: String,
-    /// The exact text of a note there that this one takes the place of.
+    /// The exact text of a note there that this one takes the place of. When your text is a note there
+    /// already, that one is only taken out.
     replaces: Option<String>,
 }
 
@@ -44,8 +50,8 @@ pub struct Note {
 impl Tools {
     #[tool(
         description = "Keep one short line that will still matter in later chats: about the person, this project, \
-                       your own work, or a tool. Agents get these notes when they start. To change a note, give its \
-                       text as replaces."
+                       your own work, or a tool. Agents get these notes when they start and at their next turn. To \
+                       change a note, give its text as replaces."
     )]
     async fn note(
         &self,
@@ -84,18 +90,22 @@ impl Tools {
                 };
                 let path = memory::file(c, &memory::root(c, &data)?, &place)?;
                 let by = gathr::agents::name_of(c, &agent)?;
+                let text = ask.text.trim();
                 let mut said = match &ask.replaces {
-                    Some(was) => {
-                        let note = memory::replace(&path, was, &ask.text, &by)?;
-                        format!("Changed a note {about}:\n{}", note.text)
-                    }
-                    None => {
-                        let note = memory::add(&path, &ask.text, &by)?;
-                        format!("Noted {about}:\n{}", note.text)
-                    }
+                    Some(was) => match memory::replace(&path, was, text, &by)? {
+                        Some(note) => format!("Changed a note {about}:\n{}", note.text),
+                        None => format!("Took out a note {about}:\n{}", was.trim()),
+                    },
+                    None => format!("Noted {about}:\n{}", memory::add(&path, text, &by)?.text),
                 };
                 if let Place::Tool(_) = place {
                     said.push_str(&format!("\nplace {}", place.id()));
+                }
+                // After an empty line, where the window's line under the message stops.
+                let others = memory::notes(&path)?.into_iter().filter(|n| n.text != text);
+                let others: Vec<_> = others.collect();
+                if !others.is_empty() {
+                    said.push_str(&format!("\n\n{ALSO}\n{}", listed(&others, &path).join("\n")));
                 }
                 Ok::<_, Error>(said)
             })

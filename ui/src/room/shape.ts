@@ -216,7 +216,8 @@ function needsOf(line = ''): Needs | undefined {
 export function keptOf(steps: Step[]): Kept[] {
   return steps.flatMap((s): Kept[] => {
     if ('note' in s || s.status !== 'ok' || !s.result) return [];
-    const [first, name, ...rest] = s.result.text.split('\n');
+    // A note's answer goes on, after an empty line, with the place's other notes: not shown.
+    const [first, name, ...rest] = s.result.text.split('\n\n')[0].split('\n');
     if (!first.endsWith(':') || !name) return [];
     const label = first.slice(0, -1);
     if (s.tool === 'mcp__gathr__note') {

@@ -9,7 +9,7 @@ use gathr::claude::command::DENIED_TOOLS;
 use gathr::team::{self, Role};
 use rusqlite::{Connection, OptionalExtension};
 
-mod memory;
+pub(crate) mod memory;
 
 /// What the briefing says about the chat: its title, the agent's name and role, the other agents
 /// (the chat's team, or with none, those who have run turns in it), and the agent's worktree.
@@ -414,7 +414,8 @@ pub fn text(facts: &Facts) -> String {
     if let Some((dir, listed)) = &facts.skills {
         lines.push(skills(dir, listed));
     }
-    lines.extend(memory::known(&facts.known, facts.person.as_deref()));
+    let (me, person) = (facts.name.as_deref(), facts.person.as_deref());
+    lines.extend(memory::known(&facts.known, me, person));
     lines.push(memory::ASK.to_string());
     lines.extend([
         "Follow the project's AGENTS.md and CLAUDE.md when present.".to_string(),

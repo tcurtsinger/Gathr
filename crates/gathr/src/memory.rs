@@ -130,8 +130,8 @@ pub fn file(conn: &Connection, root: &Path, place: &Place) -> Result<PathBuf, Er
 /// A place that has notes: with its name, its file and its notes.
 pub type Known = (Place, String, PathBuf, Vec<Note>);
 
-/// What an agent starting in `chat` knows: about the person, the chat's project, its own work and
-/// each enabled tool, each place that has notes.
+/// What an agent starting in `chat` knows: about the person, the chat's project, its own work, its
+/// teammates' there and each enabled tool, each place that has notes.
 pub fn known(
     conn: &Connection,
     root: &Path,
@@ -149,12 +149,15 @@ pub fn known(
         project.map(Place::Project),
         agent.map(|a| Place::Agent(a.to_string())),
     ];
+    let team = crate::team::members(conn, chat)?.into_iter();
+    let team = team.filter(|m| Some(m.agent.as_str()) != agent);
+    let team = team.map(|m| Place::Agent(m.agent));
     let tools = crate::web_tools::list(conn)?
         .into_iter()
         .filter(|t| t.enabled);
     let tools = tools.map(|t| Place::Tool(t.id));
     let mut known = Vec::new();
-    for place in places.into_iter().flatten().chain(tools) {
+    for place in places.into_iter().flatten().chain(team).chain(tools) {
         let path = file(conn, root, &place)?;
         let notes = notes(&path)?;
         if !notes.is_empty() {
@@ -175,7 +178,9 @@ pub fn add(path: &Path, text: &str, by: &str) -> Result<Note, Error> {
     let text = checked(text)?;
     let file = read(path)?;
     let mut lines: Vec<String> = file.split_inclusive('\n').map(String::from).collect();
-    repeats(&lines, &text, None)?;
+    if repeats(&lines, &text, None) {
+        return Err(Error::Refused("Already noted".into()));
+    }
     let end = ending(&file);
     let made = line(&text, by);
     match lines.iter().position(|l| note(l).is_some()) {
@@ -191,18 +196,23 @@ pub fn add(path: &Path, text: &str, by: &str) -> Result<Note, Error> {
     Ok(note(&made).expect("a line Gathr wrote is a note"))
 }
 
-/// Puts `text`, by `by` now, in place of the note that reads `was`. The note as kept.
-pub fn replace(path: &Path, was: &str, text: &str, by: &str) -> Result<Note, Error> {
+/// Puts `text`, by `by` now, in place of the note that reads `was`: the note as kept. When `text` is
+/// already another note there, `was` is only taken out: `None`.
+pub fn replace(path: &Path, was: &str, text: &str, by: &str) -> Result<Option<Note>, Error> {
     let text = checked(text)?;
     let file = read(path)?;
     let mut lines: Vec<String> = file.split_inclusive('\n').map(String::from).collect();
     let at = find(&lines, was)?;
-    repeats(&lines, &text, Some(at))?;
+    if repeats(&lines, &text, Some(at)) {
+        lines.remove(at);
+        write(path, lines.concat())?;
+        return Ok(None);
+    }
     let made = line(&text, by);
     let end = &lines[at][body(&lines[at]).len()..];
     lines[at] = format!("{made}{end}");
     write(path, lines.concat())?;
-    Ok(note(&made).expect("a line Gathr wrote is a note"))
+    Ok(note(&made))
 }
 
 /// Takes out the note that reads `text`, its line and its line ending.
@@ -231,12 +241,10 @@ fn checked(text: &str) -> Result<String, Error> {
     Ok(text.to_string())
 }
 
-fn repeats(lines: &[String], text: &str, but: Option<usize>) -> Result<(), Error> {
+/// Whether `text` is a note there, on a line but `but`.
+fn repeats(lines: &[String], text: &str, but: Option<usize>) -> bool {
     let same = |(i, l): (usize, &String)| Some(i) != but && note(l).is_some_and(|n| n.text == text);
-    match lines.iter().enumerate().any(same) {
-        true => Err(Error::Refused("Already noted".into())),
-        false => Ok(()),
-    }
+    lines.iter().enumerate().any(same)
 }
 
 fn find(lines: &[String], text: &str) -> Result<usize, Error> {
@@ -349,7 +357,25 @@ mod tests {
 
         let changed = replace(&path, "British spelling", "UK spelling", "You").unwrap();
         let kept = std::fs::read_to_string(&path).unwrap();
-        let by = format!("- UK spelling <!-- You · {} -->", changed.when.unwrap());
+        let by = format!(
+            "- UK spelling <!-- You · {} -->",
+            changed.unwrap().when.unwrap()
+        );
+        assert_eq!(
+            kept,
+            format!("# About me\r\n{line}{by}\r\n\r\nSome words of my own\r\n")
+        );
+
+        // Replaced by a note that is there already: only the old line goes.
+        add(&path, "Spell the UK way", "Ann").unwrap();
+        let gone = replace(
+            &path,
+            "Spell the UK way",
+            "Prefers one pull request per ask",
+            "Ann",
+        );
+        assert_eq!(gone.unwrap(), None);
+        let kept = std::fs::read_to_string(&path).unwrap();
         assert_eq!(
             kept,
             format!("# About me\r\n{line}{by}\r\n\r\nSome words of my own\r\n")
