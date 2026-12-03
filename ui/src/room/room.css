@@ -430,67 +430,6 @@
 .room-card > .room-steps:first-child:last-child {
   padding-block: 5px;
 }
-.room-work {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 0;
-  padding: 2px 6px;
-  color: var(--muted-foreground);
-  font-size: 12.5px;
-}
-.room-work svg {
-  width: 13px;
-  height: 13px;
-  transition: rotate 0.15s;
-}
-.room-work[aria-expanded="true"] svg {
-  rotate: 90deg;
-}
-/* Each step a row: its tool in a column of its own, what it ran lined up after it, and a failed step's output under
-   its command. */
-.room-step-list {
-  display: grid;
-  grid-template-columns: fit-content(40%) minmax(0, 1fr);
-  gap: 3px 10px;
-  align-items: baseline;
-  margin: 2px 0 4px;
-  padding: 0 6px 0 23px;
-  list-style: none;
-  color: var(--muted-foreground);
-  font-size: 12.5px;
-}
-.room-step-list li,
-.room-step-name {
-  display: contents;
-}
-.room-step-name > :only-child {
-  grid-column: 1 / -1;
-}
-.room-step-list li.room-step-note {
-  display: block;
-  grid-column: 1 / -1;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-.room-step-list li[data-status="error"] > .room-step-name {
-  color: var(--danger);
-}
-/* A failed step's first line of output, under its command, whole. */
-.room-step-list .room-step-out {
-  grid-column: 2;
-  overflow: visible;
-  color: var(--muted-foreground);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.room-step-list code {
-  min-width: 0;
-  overflow: hidden;
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
 /* The thin row under a message: its time, Copy, then the thumbs-up with its number last. Text and icons are one
    size. Under an agent's card it starts at the left; under the person's bubble it ends at the right. */

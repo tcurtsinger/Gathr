@@ -1,4 +1,4 @@
-import { BookOpen, Check, ChevronRight, CircleAlert, Copy, Plug, ThumbsUp } from 'lucide-react';
+import { BookOpen, Check, CircleAlert, Copy, Plug, ThumbsUp } from 'lucide-react';
 import {
   type MouseEvent,
   memo,
@@ -37,25 +37,15 @@ import { listen } from '../live';
 import { OpenMemory } from '../memory/Memory';
 import { OpenPlugin, type ToolNext } from '../plugins/Plugins';
 import { OpenScheduled } from '../scheduled/Scheduled';
-import { BrowserStep, isBrowserStep } from './Browser';
 import { FilesCard } from './FilesCard';
 import { type Made, notesOf, readNote } from './note';
 import { type OnAnswer, QuestionCard, waits } from './Question';
 import { Quiet } from './Quiet';
 import { LeftRunning, leftOf, onlyWaits, StillWorking, TimeIsUp, useNow, WaitedFor } from './Running';
 import { Shown } from './Shown';
-import {
-  type Card,
-  type Item,
-  keptOf,
-  type Needs,
-  type Said,
-  type Step,
-  shape,
-  stepsLine,
-  working,
-} from './shape';
-import { isTerminalStep, TerminalStep, WokeBy } from './Terminal';
+import { Steps, work } from './Steps';
+import { type Card, type Item, keptOf, type Needs, type Said, shape, working } from './shape';
+import { WokeBy } from './Terminal';
 import type { RoomState } from './useRoom';
 import './room.css';
 
@@ -435,7 +425,7 @@ function Main({ card, ctx }: { card: Card; ctx: Ctx }) {
   // A turn sent to no agent has none: it is drawn as "An agent".
   const agent = card.turn.agent ?? '';
   const running = working(card);
-  const rest = work(card.steps, running);
+  const rest = work(card.steps, running, card.text);
   // A turn that waits on the person's approval has the blue frame, as a question does, and its clock stops.
   const needs = ctx.approvals.some((a) => a.turn === card.id);
   const behind = ctx.behind.get(card.id);
@@ -570,93 +560,6 @@ function Why({ card, ctx }: { card: Card; ctx: Ctx }) {
         <Button type="button" size="xs" variant="outline" onClick={again}>
           Retry
         </Button>
-      )}
-    </div>
-  );
-}
-
-/**
- * The steps the line counts and lists. Gathr's own calls whose answer the card already shows (a note, a tool, a skill
- * or a schedule kept, a table or a chart shown) and the engine's tool search are left out (the owner's pick,
- * 2026-11-23); once the turn ends, so are the steps that changed a file, which the files card holds.
- */
-function work(steps: Step[], running: boolean) {
-  return steps.filter((s) => {
-    if ('note' in s) return true;
-    if (HIDDEN.has(s.tool) || keptOf([s]).length) return false;
-    return running || !s.changed?.length;
-  });
-}
-const HIDDEN = new Set([
-  'ToolSearch',
-  'mcp__gathr__show',
-  'mcp__gathr__propose_project',
-  'mcp__gathr__propose_agent',
-]);
-
-/** A tool as the steps list names it: an MCP tool's `mcp__espn__get_roster` as "espn · get roster". */
-function toolName(tool: string) {
-  const mcp = /^mcp__(.+?)__(.+)$/.exec(tool);
-  return mcp ? `${mcp[1]} · ${mcp[2].replaceAll('_', ' ')}` : tool;
-}
-
-/** A failed step's first line of what came back. */
-const failedLine = (s: Step) =>
-  'tool' in s && s.status === 'error' ? s.result?.text.split('\n').find((l) => l.trim()) : undefined;
-
-/**
- * All of the turn's tool runs and working notes as one line; a click opens them, in the order they came. A failed
- * step shows its first line of output under it, and in a failed turn the list starts open.
- */
-function Steps(props: {
-  steps: Step[];
-  running: boolean;
-  failed?: boolean;
-  chat: string;
-  agent: string;
-  onTerminal?: (id: string) => void;
-  onPage?: (id: string) => void;
-}) {
-  const { steps, running, failed } = props;
-  const [open, setOpen] = useState(() => !!failed && steps.some((s) => failedLine(s)));
-  return (
-    <div className="room-steps">
-      <button type="button" className="room-work" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <ChevronRight aria-hidden="true" />
-        {stepsLine(steps, running)}
-      </button>
-      {open && (
-        <ol className="room-step-list">
-          {steps.map((s, i) =>
-            'note' in s ? (
-              // biome-ignore lint/suspicious/noArrayIndexKey: a turn's steps only grow, in order
-              <li key={i} className="room-step-note">
-                {s.note}
-              </li>
-            ) : (
-              // biome-ignore lint/suspicious/noArrayIndexKey: a turn's steps only grow, in order
-              <li key={i} data-status={s.status}>
-                {isTerminalStep(s.tool) ? (
-                  <TerminalStep
-                    chat={props.chat}
-                    agent={props.agent}
-                    tool={s.tool}
-                    text={s.input?.text}
-                    onOpen={props.onTerminal}
-                  />
-                ) : isBrowserStep(s.tool) ? (
-                  <BrowserStep tool={s.tool} answer={s.result?.text} onOpen={props.onPage} />
-                ) : (
-                  <span className="room-step-name">
-                    <span>{s.input?.title ?? toolName(s.tool)}</span>
-                    {s.input?.text && <code>{s.input.text}</code>}
-                  </span>
-                )}
-                {failedLine(s) && <code className="room-step-out">{failedLine(s)}</code>}
-              </li>
-            ),
-          )}
-        </ol>
       )}
     </div>
   );
