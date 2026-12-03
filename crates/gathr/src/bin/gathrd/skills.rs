@@ -32,22 +32,24 @@ fn listed(conn: &Connection, dir: &FilePath) -> Result<Value, Error> {
 
 /// Every skill, each with the AI app outside Gathr that added it, if one did.
 fn every(conn: &Connection, dir: &FilePath) -> Result<Vec<Value>, Error> {
-    let found = skills::list(dir, &skills::off(conn)?).into_iter();
-    found
-        .map(|skill| {
-            let mut shown = json!(skill);
-            shown["added_by"] = json!(gathr::added_by::of(conn, "skill", &skill.name)?);
-            Ok(shown)
-        })
-        .collect()
+    let found = skills::list(dir, &skills::off(conn)?);
+    found.iter().map(|skill| with_app(conn, skill)).collect()
 }
 
-/// One skill, with its SKILL.md's text after the front matter.
-fn shown(conn: &Connection, dir: &FilePath, name: &str) -> Result<Value, Error> {
-    let path = skills::path(dir, name)?;
-    let skill = every(conn, dir)?.into_iter().find(|s| s["name"] == name);
+fn with_app(conn: &Connection, skill: &skills::Skill) -> Result<Value, Error> {
     let mut shown = json!(skill);
-    shown["text"] = json!(skills::text(&path));
+    shown["added_by"] = json!(gathr::added_by::of(conn, "skill", &skill.name)?);
+    Ok(shown)
+}
+
+/// One skill, Gathr's own included, with its SKILL.md's text after the front matter.
+fn shown(conn: &Connection, dir: &FilePath, name: &str) -> Result<Value, Error> {
+    let listed = skills::list(dir, &skills::off(conn)?);
+    let Some(skill) = listed.iter().find(|s| s.name == name) else {
+        return Err(Error::Refused(format!("There's no skill {name}")));
+    };
+    let mut shown = with_app(conn, skill)?;
+    shown["text"] = json!(skills::text(&skill.path));
     Ok(shown)
 }
 
@@ -150,7 +152,7 @@ async fn change(
     Json(body): Json<Change>,
 ) -> Answer {
     on_skills(&s, &t, "Save failed", true, move |c, dir| {
-        skills::path(dir, &name)?;
+        shown(c, dir, &name)?;
         skills::set_enabled(c, &name, body.enabled)?;
         shown(c, dir, &name)
     })

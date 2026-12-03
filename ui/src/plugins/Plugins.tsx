@@ -10,6 +10,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { type App, type Apps, api, type DirectApp, type Failure, type Skill, type WebTool } from '../api';
+import { AddedBy } from '../components/AddedBy';
 import { Confirm } from '../components/Confirm';
 import { useCard, useLoads } from '../components/Corner';
 import { IconButton } from '../components/IconButton';
@@ -109,7 +110,8 @@ export function Plugins({ at }: { at?: PluginAt }) {
     kind === 'tools' || kind === 'skills' ? [] : (apps?.apps ?? []).filter((a) => a.picked && found(a.name));
   const shownDirect =
     kind === 'tools' || kind === 'skills' ? [] : (apps?.direct ?? []).filter((d) => d.tool && found(d.name));
-  const nothing = skills?.length === 0 && tools?.length === 0;
+  // Gathr's own skills don't count: with nothing of the person's, the way to add one still shows.
+  const nothing = skills?.every((s) => s.built_in) && tools?.length === 0;
   const openSkill = (name: string) => {
     setFailure(null);
     setView({ page: 'skill', name });
@@ -149,7 +151,14 @@ export function Plugins({ at }: { at?: PluginAt }) {
         </span>
         <span className="screen-words">
           <strong>{s.name}</strong>
-          {s.problem ? <span className="plugin-problem">{s.problem}</span> : <span>{s.description}</span>}
+          {s.problem ? (
+            <span className="plugin-problem">{s.problem}</span>
+          ) : (
+            <span>
+              {s.description}
+              <AddedBy builtIn={s.built_in} />
+            </span>
+          )}
         </span>
       </button>
       <SkillMenu

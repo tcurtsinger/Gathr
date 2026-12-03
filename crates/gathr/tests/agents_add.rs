@@ -155,9 +155,10 @@ fn an_agent_adds_tools_and_skills_and_its_engine_asks_first_as_its_approvals_say
     let refused = call_tool(port, &token, "add_skill", json!({ "folder": outside }));
     assert_eq!(refused["isError"], true, "{refused}");
     let skills = service.call("GET", "/api/skills").json();
+    let mine = skills["skills"].as_array().unwrap().iter();
     assert_eq!(
-        skills["skills"].as_array().map(Vec::len),
-        Some(1),
+        mine.filter(|s| s["built_in"] == false).count(),
+        1,
         "{skills}"
     );
 

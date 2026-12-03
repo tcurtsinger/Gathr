@@ -38,8 +38,8 @@ pub struct Facts {
     standing: Option<Standing>,
     /// In a chat with no project, the person's other agents, each with its description.
     agents: Vec<String>,
-    /// The Skills folder and its enabled skills that can be read, by name and description.
-    skills: Option<(PathBuf, Vec<(String, String)>)>,
+    /// The Skills folder and its enabled skills that have a description.
+    skills: Option<(PathBuf, Vec<gathr::skills::Skill>)>,
     /// What it knows from Memory, each place with notes: its name, its file and its notes.
     known: Vec<gathr::memory::Known>,
 }
@@ -154,9 +154,7 @@ pub fn facts(
     let off = gathr::skills::off(conn)?;
     let skills = skills.map(|dir| {
         let listed = gathr::skills::list(&dir, &off).into_iter();
-        let usable = listed
-            .filter(|s| s.enabled)
-            .filter_map(|s| Some((s.name, s.description?)));
+        let usable = listed.filter(|s| s.enabled && s.description.is_some());
         (dir, usable.collect::<Vec<_>>())
     });
     let known = match memory.as_deref().and_then(std::path::Path::parent) {
@@ -215,19 +213,25 @@ const DESCRIBED: usize = 200;
 const LISTED: usize = 6_000;
 
 /// Where the skills are, how to use one, and each one with its description.
-fn skills(dir: &std::path::Path, listed: &[(String, String)]) -> String {
-    let described: Vec<String> = listed
-        .iter()
-        .map(|(name, what)| match what.char_indices().nth(DESCRIBED) {
-            Some((cut, _)) => format!("- {name}: {}…", &what[..cut]),
-            None => format!("- {name}: {what}"),
+fn skills(dir: &std::path::Path, listed: &[gathr::skills::Skill]) -> String {
+    // Gathr's own sit in a hidden folder: its path is given so the agent finds the file.
+    let named: Vec<String> = (listed.iter())
+        .map(|s| match s.path.strip_prefix(dir) {
+            Ok(inner) if s.built_in => format!("{} ({})", s.name, inner.display()),
+            _ => s.name.clone(),
+        })
+        .collect();
+    let described: Vec<String> = (listed.iter().zip(&named))
+        .map(|(s, name)| {
+            let what = s.description.as_deref().unwrap_or_default();
+            match what.char_indices().nth(DESCRIBED) {
+                Some((cut, _)) => format!("- {name}: {}…", &what[..cut]),
+                None => format!("- {name}: {what}"),
+            }
         })
         .collect();
     let list = match described.iter().map(|l| l.len() + 1).sum::<usize>() > LISTED {
-        true => {
-            let names: Vec<&str> = listed.iter().map(|(name, _)| name.as_str()).collect();
-            format!(" {}.", names.join(", "))
-        }
+        true => format!(" {}.", named.join(", ")),
         false => format!("\n{}", described.join("\n")),
     };
     format!(
@@ -390,14 +394,14 @@ pub fn text(facts: &Facts) -> String {
         ));
     }
     if let Some(designs) = &facts.designs {
+        let listed = facts.skills.as_ref().map_or(&[][..], |(_, listed)| listed);
+        let pointer = match listed.iter().any(|s| s.name == "designs") {
+            true => " Before you make or change one, read the skill designs.",
+            false => "",
+        };
         lines.push(format!(
             "Your project's designs folder is \"{}\": a design for the person to look at goes \
-             there under <name>/, one HTML page per option, and opens in their Designs tab. A page \
-             loads only from https addresses and its design's own folder and below, never a name \
-             starting with a dot: keep its styles, scripts, pictures and fonts there, copying in \
-             what it shares with another design. To have \
-             them pick one, call ask_person with the design's pages as its files and one choice per \
-             page, in the same order.",
+             there and opens in their Designs tab.{pointer}",
             designs.display()
         ));
     }

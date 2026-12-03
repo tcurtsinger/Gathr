@@ -54,7 +54,9 @@ skills, tools, agents and projects as the window and agents do, with no approval
 on in a chat, through the same route as the person's own send, marked with the app's name (`tools/work.rs`,
 `from_app.rs`, migration 0083), waits up to 25 s for the turn to end, and reads how the chat stands and what its agents
 said since; nothing is pushed to it.
-A skill is a folder with a `SKILL.md` in the agent folder's Skills (`skills.rs`). An engine gets its tools and
+A skill is a folder with a `SKILL.md` in the agent folder's Skills (`skills.rs`). Gathr's own skills are compiled
+in from `crates/gathr/skills` and written into the hidden `Skills/.gathr` each time the skills are listed, so they
+follow its updates; a person's skill of the same name replaces one. An engine gets its tools and
 skills as it starts, so an agent's next turn after a change starts its engine again (`gathrd/turns/mod.rs`).
 
 The background model (`gathrd/naming.rs`, `src/titles.rs`) is a small, quick model on one of the person's signed-in
