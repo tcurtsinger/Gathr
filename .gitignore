@@ -8,12 +8,6 @@ dist/
 *.tsbuildinfo
 npm-debug.log*
 
-# Tauri
-/src-tauri/target/
-/src-tauri/gen/
-**/src-tauri/target/
-**/src-tauri/gen/
-
 # Secrets and logins: never commit these
 .env
 .env.*
@@ -23,10 +17,11 @@ npm-debug.log*
 .credentials.json
 credentials.json
 auth.json
-.claude/*
-!.claude/skills/
-!.claude/agents/
 .codex/
+
+# Agent tools a person installs for themselves: their settings, skills and sub-agents
+.claude/
+.agents/
 
 # Local data
 /dev-data/
@@ -51,7 +46,7 @@ crates/gathr-app/gen/
 # gathrd beside the window for `tauri build` (scripts/release.mjs sidecar)
 crates/gathr-app/binaries/
 
-# Impeccable (design skill): its shared files stay tracked, its runtime output doesn't
+# Impeccable (design skill): the design system's text in .impeccable stays tracked, its runtime output doesn't
 # impeccable-ignore-start
 # Ephemeral output, runtime state, and per-dev overrides.
 # The **/ prefix covers .impeccable at the repo root or in a nested workspace.
