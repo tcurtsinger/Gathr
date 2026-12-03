@@ -159,12 +159,8 @@ pub fn classify<'t>(n: Node<'t>, src: &[u8]) -> Vec<Def<'t>> {
 }
 
 const USES: &str = r#"
-(call_expression function: (identifier) @name)
-(call_expression function: (member_expression property: (property_identifier) @name))
-(new_expression constructor: (identifier) @name)
+(identifier) @name
 (member_expression property: (property_identifier) @name)
-(import_specifier name: (identifier) @name)
-(jsx_opening_element name: (identifier) @name (#match? @name "^[A-Z]"))
-(jsx_self_closing_element name: (identifier) @name (#match? @name "^[A-Z]"))
-(class_heritage (identifier) @name)
+(shorthand_property_identifier) @name
+(shorthand_property_identifier_pattern) @name
 "#;

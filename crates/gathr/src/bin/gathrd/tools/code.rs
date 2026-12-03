@@ -134,8 +134,8 @@ impl Tools {
     }
 
     #[tool(
-        description = "Where code in your latest checkout, or the one a full path in in is in, names something \
-                       (calls, types, fields), by name, grouped by file and the symbol each use is in."
+        description = "Where code in your latest checkout, or the one a full path in in is in, names something, \
+                       by name, grouped by file and the symbol each use is in."
     )]
     async fn code_uses(
         &self,

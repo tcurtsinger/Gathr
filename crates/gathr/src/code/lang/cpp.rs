@@ -65,11 +65,7 @@ fn classify<'t>(n: Node<'t>, src: &[u8]) -> Vec<Def<'t>> {
 }
 
 const USES: &str = r#"
-(call_expression function: (identifier) @name)
-(call_expression function: (field_expression field: (field_identifier) @name))
-(call_expression function: (qualified_identifier name: (identifier) @name))
-(call_expression function: (template_function name: (identifier) @name))
-(call_expression function: (qualified_identifier name: (template_function name: (identifier) @name)))
+(identifier) @name
 (field_expression field: (field_identifier) @name)
 (qualified_identifier scope: (namespace_identifier) @name)
 (type_identifier) @name

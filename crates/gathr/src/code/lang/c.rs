@@ -139,8 +139,7 @@ pub fn classify<'t>(n: Node<'t>, src: &[u8]) -> Vec<Def<'t>> {
 }
 
 const USES: &str = r#"
-(call_expression function: (identifier) @name)
-(call_expression function: (field_expression field: (field_identifier) @name))
+(identifier) @name
 (field_expression field: (field_identifier) @name)
 (type_identifier) @name
 "#;

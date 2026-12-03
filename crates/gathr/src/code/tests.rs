@@ -153,6 +153,17 @@ async fn worktrees_share_one_store_and_a_crlf_checkout_keeps_its_own_ranges() {
     )
     .await;
     assert!(said.ends_with("src/timer.rs\n  Timer/fire: 30"), "{said}");
+
+    // A static named bare, and inside a macro call, is a use; its own definition isn't.
+    let count = "static DROPPED: u64 = 0;\n\nfn dropped() -> u64 {\n    DROPPED.min(1)\n}\n\n\
+                 fn t() {\n    assert!(DROPPED >= 2);\n}\n";
+    std::fs::write(a.join("src").join("count.rs"), count).unwrap();
+    let uses = Ask::Uses {
+        name: "DROPPED".into(),
+        within: None,
+    };
+    let said = ask(&store, &a, uses).await;
+    assert!(said.ends_with("count.rs\n  dropped: 4\n  t: 8"), "{said}");
     let _ = std::fs::remove_dir_all(&base);
 }
 
