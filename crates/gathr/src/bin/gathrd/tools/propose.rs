@@ -21,8 +21,8 @@ use super::server::{Tools, caller_of};
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 pub struct ProposeProject {
     name: String,
-    /// The project's folder, a full path to a folder that exists. One not in a git repository is made one when the
-    /// person makes the project.
+    /// The project's folder, a full path. One that isn't there yet is made, and one not in a git repository is made
+    /// one, when the person makes the project.
     folder: String,
     /// 1 to 5 agents by name: the person's, or ones in new_agents.
     team: Vec<String>,
@@ -63,8 +63,8 @@ pub struct ProposeAgent {
 impl Tools {
     #[tool(
         description = "In your own chat as the person's assistant: propose a project, its team and the brief its lead \
-                       starts from. Its folder must exist; one that isn't a git repository is made one when the \
-                       person makes the project. A team member the person doesn't have yet goes in new_agents, and \
+                       starts from. Its folder is a full path; one that isn't there yet is made, and one that isn't a \
+                       git repository is made one, when the person makes the project. A team member the person doesn't have yet goes in new_agents, and \
                        is added with the project. The person makes it from the card shown; nothing is made or added \
                        before."
     )]
@@ -161,8 +161,9 @@ impl Tools {
             .map_err(|e| e.to_string())
     }
 
-    /// The new agents proposed with a project, each checked as `propose_agent` checks one, the first refused naming it.
-    async fn new_agents(
+    /// The new agents proposed with a project or a change to one, each checked as `propose_agent` checks one, the first
+    /// refused naming it.
+    pub(super) async fn new_agents(
         &self,
         caller: &super::Caller,
         on: &super::OnTurn,
@@ -194,22 +195,35 @@ impl Tools {
             .await
             .unwrap_or_else(|| Err(Error::Other("the database didn't answer".into())));
         let (mut proposal, account) = drafted.map_err(|e| e.to_string())?;
-        if asked.0.is_some() || asked.1.is_some() {
-            let listed = crate::models::list(&self.state, &on.trace, &account)
-                .await
-                .map_err(|why| format!("The models of {} weren't listed: {why}", account.name))?;
-            if let Some(model) = &asked.0 {
-                proposal.model = Some(listed_model(&listed, model, &account)?);
-            }
-            if let Some(effort) = &asked.1 {
-                let effort = effort.trim();
-                listed_effort(&listed, proposal.model.as_deref(), effort)
-                    .map_err(|why| format!("{why} Leave effort out for the engine's default."))?;
-                proposal.effort = Some(effort.to_string());
-            }
-        }
+        engine_set(&self.state, &on.trace, (&mut proposal, &account), asked).await?;
         Ok(proposal)
     }
+}
+
+/// Sets on `agent` the model and the effort asked for, as `account`'s engine lists them; or says which it lists. The
+/// models are listed only when one of them is asked for.
+pub(super) async fn engine_set(
+    state: &crate::api::State,
+    trace: &str,
+    (agent, account): (&mut NewAgent, &Account),
+    (model, effort): (Option<String>, Option<String>),
+) -> Result<(), String> {
+    if model.is_none() && effort.is_none() {
+        return Ok(());
+    }
+    let listed = crate::models::list(state, trace, account)
+        .await
+        .map_err(|why| format!("The models of {} weren't listed: {why}", account.name))?;
+    if let Some(model) = &model {
+        agent.model = Some(listed_model(&listed, model, account)?);
+    }
+    if let Some(effort) = &effort {
+        let effort = effort.trim();
+        listed_effort(&listed, agent.model.as_deref(), effort)
+            .map_err(|why| format!("{why} Leave effort out for the engine's default."))?;
+        agent.effort = Some(effort.to_string());
+    }
+    Ok(())
 }
 
 /// Refused unless the caller is the person's assistant in its own chat.
@@ -295,15 +309,16 @@ pub(super) fn listed_effort(
     })
 }
 
-/// The project's folder: the top folder of the git repository it is in, or the folder itself when it is in none, to
-/// be made one when the person makes the project; or why it can't be, said so the assistant can fix it.
+/// The project's folder: the top folder of the git repository it is in, or the folder itself when it is in none or
+/// isn't there yet, to be made one or made when the person makes the project; or why it can't be, said so the
+/// assistant can fix it. Nothing is made here.
 async fn folder(path: &std::path::Path) -> Result<String, String> {
     match crate::team::top_level(path).await {
         Ok(top) => Ok(top),
-        Err(_) if crate::team::checked_folder(path).await.0 => Ok(path.display().to_string()),
-        Err(why) => Err(format!(
-            "{why}: give the full path of a folder that exists."
-        )),
+        Err(_) if crate::team::new_folder(path) || crate::team::checked_folder(path).await.0 => {
+            Ok(path.display().to_string())
+        }
+        Err(why) => Err(format!("{why}: give the full path of a folder.")),
     }
 }
 

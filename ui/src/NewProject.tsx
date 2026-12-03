@@ -10,6 +10,13 @@ import { Lead, Team } from './settings/ProjectTeam';
 import { Row } from './settings/Row';
 import './new-project.css';
 
+/** What making a project in a folder does first: make the folder and set git up, set git up, or nothing. */
+export type SetUp = 'folder' | 'git' | null;
+
+/** The set-up a folder's check calls for. */
+export const setUpOf = (c: { folder: boolean; repo: boolean; new: boolean }): SetUp =>
+  c.new ? 'folder' : c.folder && !c.repo ? 'git' : null;
+
 interface Props {
   open: boolean;
   agents: Agent[];
@@ -42,16 +49,17 @@ export function NewProject({ open, agents, projects, proposal, onClose, onCreate
     );
     setFailure(null);
   }
-  // A folder that's there but not in a git repository: Create sets git up first (0028 needs one for worktrees).
-  const [bare, setBare] = useState<string | null>(null);
+  // A folder that isn't there yet, or is but not in a git repository: Create makes it and sets git up first (0028 needs
+  // one for worktrees).
+  const [checked, setChecked] = useState<{ path: string; setUp: SetUp } | null>(null);
   useEffect(() => {
     const path = folder.trim();
     if (!open || !path) return;
     let live = true;
     const timer = setTimeout(() => {
       api.checkFolder(path).then(
-        (c) => live && setBare(c.folder && !c.repo ? path : null),
-        () => live && setBare(null),
+        (c) => live && setChecked({ path, setUp: setUpOf(c) }),
+        () => live && setChecked(null),
       );
     }, 300);
     return () => {
@@ -59,7 +67,8 @@ export function NewProject({ open, agents, projects, proposal, onClose, onCreate
       clearTimeout(timer);
     };
   }, [open, folder]);
-  const init = bare !== null && bare === folder.trim();
+  const setUp = checked?.path === folder.trim() ? checked.setUp : null;
+  const init = setUp !== null;
   // A proposal's new agents, on its team by name until Create adds those still on it.
   const proposed = filled?.project.made ? [] : (filled?.project.new_agents ?? []);
   const all: Agent[] = [
@@ -114,7 +123,7 @@ export function NewProject({ open, agents, projects, proposal, onClose, onCreate
           </Row>
           <Row
             name={<label htmlFor="new-project-folder">Folder</label>}
-            line={init ? 'Not a git repo' : undefined}
+            line={setUp === 'folder' ? 'New folder' : setUp === 'git' ? 'Not a git repo' : undefined}
           >
             <FolderField id="new-project-folder" title="Project folder" value={folder} onChange={setFolder} />
           </Row>
@@ -126,7 +135,11 @@ export function NewProject({ open, agents, projects, proposal, onClose, onCreate
             Cancel
           </Button>
           <Button type="submit" disabled={!ready}>
-            {init ? 'Set up git and create' : 'Create'}
+            {setUp === 'folder'
+              ? 'Create folder and project'
+              : setUp === 'git'
+                ? 'Set up git and create'
+                : 'Create'}
           </Button>
         </footer>
       </form>

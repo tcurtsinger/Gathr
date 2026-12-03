@@ -5,9 +5,9 @@
 //! agent (`propose_agent`), its body `{kind: "agent", agent: {name, description, account, model, effort, approvals,
 //! shape, eyes, colour, added?}}`: the person adds it. The block then records what was made or added. A change to an
 //! agent or a project the person has (`propose_agent_change`, `propose_project_change`) is kept the same way, with what
-//! it was and what it becomes, and saved from its card. A delete of one (`propose_agent_delete`,
-//! `propose_project_delete`) keeps only what it names: its card calls the agent's or project's own delete, and shows it
-//! deleted once it is gone.
+//! it was and what it becomes (a project's with any new agents it adds), and saved from its card, as is another agent
+//! as the assistant (`propose_assistant`). A delete of one (`propose_agent_delete`, `propose_project_delete`) keeps only
+//! what it names: its card calls the agent's or project's own delete, and shows it deleted once it is gone.
 
 use std::collections::HashSet;
 
@@ -130,29 +130,8 @@ pub fn make(
     if p.made.is_some() {
         return Err(Error::Refused("This project was made already.".into()));
     }
-    let (mut team, mut added, mut kept) = (team.to_vec(), Vec::new(), Vec::new());
-    for (seat, _) in &mut team {
-        let Some(new) = p.new_agents.iter().find(|a| a.name == *seat) else {
-            continue;
-        };
-        let agent = match agents::add(&tx, &new.agent(), removing)? {
-            Ok(agent) => agent,
-            Err(Refused::Taken) => {
-                let why = format!(
-                    "An agent is called {} already, so nothing was made.",
-                    new.name
-                );
-                return Err(Error::Refused(why));
-            }
-            Err(why) => {
-                let why = format!("{} can't be added: {}", new.name, why.why());
-                return Err(Error::Refused(why));
-            }
-        };
-        seat.clone_from(&agent.id);
-        kept.push(new.as_added(&agent));
-        added.push(agent);
-    }
+    let mut team = team.to_vec();
+    let (added, kept) = add_new(&tx, &p.new_agents, &mut team, (removing, "made"))?;
     let team = &team[..];
     let project = crate::projects::add(&tx, name, folder, team)?;
     let chat = store::create_chat(&tx, &p.chat, (Some(&project), Some(folder)))?;
@@ -169,14 +148,7 @@ pub fn make(
     let brief = saved["id"].as_str().unwrap_or_default().to_string();
     p.name = name.to_string();
     p.folder = folder.to_string();
-    p.team = team
-        .iter()
-        .map(|(agent, role)| Seat {
-            agent: agent.clone(),
-            lead: *role == Role::Supervisor,
-            new: false,
-        })
-        .collect();
+    p.team = seats_of(team);
     p.new_agents = kept;
     p.made = Some(Made {
         project: project.clone(),
@@ -204,6 +176,51 @@ pub fn make(
         proposed_in,
         start,
     })
+}
+
+/// Adds each of `new` whose name seats in `team`, as `agents::add` adds one, the seat then naming the agent's id: the
+/// agents added, and what each proposed one records once added. Refused, naming the agent, when one can't be: `done`
+/// is the word for what then didn't happen, made or saved.
+fn add_new(
+    tx: &Connection,
+    new: &[NewAgent],
+    team: &mut [(String, Role)],
+    (removing, done): (&HashSet<String>, &str),
+) -> Result<(Vec<Agent>, Vec<NewAgent>), Error> {
+    let (mut added, mut kept) = (Vec::new(), Vec::new());
+    for (seat, _) in team {
+        let Some(new) = new.iter().find(|a| a.name == *seat) else {
+            continue;
+        };
+        let agent = match agents::add(tx, &new.agent(), removing)? {
+            Ok(agent) => agent,
+            Err(Refused::Taken) => {
+                let why = format!(
+                    "An agent is called {} already, so nothing was {done}.",
+                    new.name
+                );
+                return Err(Error::Refused(why));
+            }
+            Err(why) => {
+                let why = format!("{} can't be added: {}", new.name, why.why());
+                return Err(Error::Refused(why));
+            }
+        };
+        seat.clone_from(&agent.id);
+        kept.push(new.as_added(&agent));
+        added.push(agent);
+    }
+    Ok((added, kept))
+}
+
+/// A team as its seats, each agent by id.
+fn seats_of(team: &[(String, Role)]) -> Vec<Seat> {
+    let seat = |(agent, role): &(String, Role)| Seat {
+        agent: agent.clone(),
+        lead: *role == Role::Supervisor,
+        new: false,
+    };
+    team.iter().map(seat).collect()
 }
 
 /// Where a brief's message is: the proposal's block whose made message it is. Only a block that holds the id is read
@@ -424,13 +441,18 @@ impl AgentChange {
 pub type Team = Vec<(String, Role)>;
 
 /// A change to one of the person's projects the assistant proposed (`propose_project_change`), its body
-/// `{kind: "project_change", project_change: {project, was, to, saved?}}`: the person saves it from its card, once.
+/// `{kind: "project_change", project_change: {project, was, to, new_agents?, saved?}}`: the person saves it from its
+/// card, once.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectChange {
     /// The project's id.
     pub project: String,
     pub was: ProjectSet,
     pub to: ProjectSet,
+    /// Agents proposed with it, each in a seat of `to`'s team; added when it is saved, and then only those added. A
+    /// change kept before new agents were proposed has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub new_agents: Vec<NewAgent>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub saved: bool,
 }
@@ -494,6 +516,92 @@ pub fn find_project_change(
     message: &str,
 ) -> Result<Option<ProjectChange>, Error> {
     proposed(conn, message, "project_change")
+}
+
+/// What saving a project change did: the agents added, the proposal's block as it is now, and the chat it is in.
+pub struct Saving {
+    pub agents: Vec<Agent>,
+    pub block: Value,
+    pub proposed_in: String,
+}
+
+/// Saves the project change proposed in `message` as `change` says (checked already, a new agent's seat named by its
+/// name), in one transaction: the new agents still on its team added as `make` adds them, the project changed as
+/// `projects::update` changes it, and the proposal marked saved. Refused for a proposal that isn't there or was saved
+/// already, a project that is gone, or a new agent that can't be added, and then nothing is.
+pub fn save_project_change(
+    conn: &mut Connection,
+    message: &str,
+    mut change: crate::projects::Change,
+    removing: &HashSet<String>,
+) -> Result<Saving, Error> {
+    let tx = conn.transaction()?;
+    let mut p = find_project_change(&tx, message)?
+        .ok_or_else(|| Error::Refused("There's no such proposal.".into()))?;
+    if p.saved {
+        return Err(Error::Refused("This change was saved already.".into()));
+    }
+    let mut added = Vec::new();
+    if let Some(team) = &mut change.team {
+        let kept;
+        (added, kept) = add_new(&tx, &p.new_agents, team, (removing, "saved"))?;
+        p.to.team = seats_of(team);
+        p.new_agents = kept;
+    }
+    if !crate::projects::apply(&tx, &p.project, &change)? {
+        return Err(Error::Refused("The project is gone.".into()));
+    }
+    p.saved = true;
+    store::set_message_body(&tx, message, &p.body())?;
+    let block = store::message(&tx, message)?;
+    let proposed_in = proposed_in(&tx, message)?;
+    tx.commit()?;
+    Ok(Saving {
+        agents: added,
+        block,
+        proposed_in,
+    })
+}
+
+/// Another of the person's agents as their assistant, proposed by the assistant (`propose_assistant`), its body
+/// `{kind: "assistant", assistant: {agent, name, shape, eyes, colour, made?}}`: the person makes it the assistant from
+/// its card, once, as the Agents screen's Make assistant does. Its name and face are kept so the card draws it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AssistantPick {
+    /// The agent's id.
+    pub agent: String,
+    pub name: String,
+    #[serde(default)]
+    pub shape: Option<String>,
+    #[serde(default)]
+    pub eyes: Option<String>,
+    #[serde(default)]
+    pub colour: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub made: bool,
+}
+
+impl AssistantPick {
+    pub fn of(agent: &Agent) -> AssistantPick {
+        AssistantPick {
+            agent: agent.id.clone(),
+            name: agent.name.clone(),
+            shape: agent.shape.clone(),
+            eyes: agent.eyes.clone(),
+            colour: agent.colour.clone(),
+            made: false,
+        }
+    }
+
+    /// The block's body as kept.
+    pub fn body(&self) -> String {
+        json!({ "kind": "assistant", "assistant": self }).to_string()
+    }
+}
+
+/// The assistant proposed in `message`, if it is one.
+pub fn find_assistant(conn: &Connection, message: &str) -> Result<Option<AssistantPick>, Error> {
+    proposed(conn, message, "assistant")
 }
 
 /// A delete of one of the person's agents the assistant proposed (`propose_agent_delete`), its body
