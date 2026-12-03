@@ -1,0 +1,48 @@
+/* A quote of an agent's words: the name small and muted, the words muted with the rule a quoted line has. */
+.quote-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.quote-name {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 550;
+}
+.quote-words {
+  padding-left: 10px;
+  border-left: 2px solid color-mix(in oklab, currentColor 25%, transparent);
+  color: color-mix(in oklab, currentColor 70%, transparent);
+  white-space: pre-wrap;
+}
+/* In the message box: above the words, each cut after three lines, a cross at its right. */
+.composer-quotes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 8px 0 12px;
+}
+.composer-quote {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+.composer-quote-block {
+  flex: 1;
+  font-size: 14px;
+}
+.composer-quote-block .quote-words {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.composer-quote-remove {
+  flex: none;
+  color: var(--muted-foreground);
+}
+/* In the sent message: above the person's words. */
+.room-quote {
+  margin-bottom: 8px;
+}

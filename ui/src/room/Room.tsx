@@ -29,6 +29,8 @@ import { IconButton } from '../components/IconButton';
 import { Markdown } from '../components/Markdown';
 import { MemoryMark } from '../components/MemoryMark';
 import { clock, since } from '../components/marks';
+import { QuoteBlock } from '../components/Quotes';
+import { leading } from '../components/quote';
 import { ScheduledMark } from '../components/ScheduledMark';
 import { StateMark } from '../components/StateMark';
 import { listen } from '../live';
@@ -304,13 +306,19 @@ function You({ said, ctx }: { said: Said; ctx: Ctx }) {
   const { words: all, files } = split(said.message.body as string);
   const made = ctx.notes.find((n) => n.id === said.message.id);
   const words = made ? (readNote(all)?.words ?? '') : all;
+  // Agents' words it quotes, drawn as quotes above the person's own; Copy still takes the whole text.
+  const { quotes, rest } = leading(words);
   const tiles = files.length > 0 && <PathTiles chat={ctx.chat} paths={files} />;
   return (
     <div className="room-item">
       {words || made ? (
         <div className="room-you" data-found={holds(said, ctx.found)}>
           {made && <NoteHead made={made} />}
-          <Picked message={said.message} words={words} />
+          {quotes.map((q, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: a message's quotes keep their order
+            <QuoteBlock key={i} quote={q} className="room-quote" />
+          ))}
+          <Picked message={said.message} words={rest} from={words.length - rest.length} />
           {tiles}
         </div>
       ) : (
@@ -401,8 +409,9 @@ function NoteHead({ made: { n, note } }: { made: Made }) {
 }
 
 /** The person's words, each name they picked from the "@" list in blue. */
-function Picked({ message, words: text }: { message: Message; words: string }) {
-  const picks = [...(message.picks ?? [])].sort((a, b) => a.at - b.at);
+function Picked({ message, words: text, from: cut }: { message: Message; words: string; from: number }) {
+  const picks = (message.picks ?? []).flatMap((p) => (p.at < cut ? [] : [{ ...p, at: p.at - cut }]));
+  picks.sort((a, b) => a.at - b.at);
   const out: ReactNode[] = [];
   let from = 0;
   for (const p of picks) {
@@ -441,6 +450,7 @@ function Main({ card, ctx }: { card: Card; ctx: Ctx }) {
         data-live={running || undefined}
         data-needs={needs || undefined}
         data-found={holds(card, ctx.found)}
+        data-agent={agent}
         aria-label={needs ? `${ctx.people.name(agent)}, needs you` : ctx.people.name(agent)}
       >
         {card.woke && <WokeBy chat={ctx.chat} woke={card.woke} onOpen={ctx.acts.terminal} />}
