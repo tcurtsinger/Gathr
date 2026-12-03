@@ -47,12 +47,16 @@ type Fields = {
   colour: string | null;
 };
 
-const modes: [Approvals, string, string][] = [
+/** Each Approvals choice: its word, its name here and on the assistant's cards, and its line. */
+export const modes: [Approvals, string, string][] = [
   ['ask', 'Ask', 'Ask before actions that need permission.'],
   ['edits', 'Edits', 'Allow file edits in the worktree. Ask before other actions.'],
   ['auto', 'Auto', 'The engine checks actions. Pushes and writes outside the worktree need approval.'],
   ['full', 'Full', 'Allow actions without asking.'],
 ];
+
+/** No effort set: the engine picks. */
+export const engineDefault = 'Engine default';
 
 /**
  * An agent's page, or Add's: its picture behind its box, then Name (Add's only), Description, Account (it implies
@@ -279,7 +283,7 @@ export function AgentPage(props: Props) {
             value={effort ?? ''}
             onChange={(v) => edit({ effort: v || null })}
             choices={[
-              { value: '', label: 'Engine default' },
+              { value: '', label: engineDefault },
               ...offered.map((level) => ({ value: level, label: level })),
               ...(effort && !offered.includes(effort)
                 ? [{ value: effort, label: `${effort} / Unavailable` }]

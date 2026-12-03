@@ -23,7 +23,7 @@ pub fn routes() -> Router<Arc<State>> {
 }
 
 enum Proposed {
-    Agent(AgentChange),
+    Agent(Box<AgentChange>),
     Project(ProjectChange),
 }
 
@@ -37,7 +37,7 @@ async fn save(
         .writer
         .call(move |c| {
             if let Some(change) = proposals::find_agent_change(c, &id)? {
-                return Ok(Some(Proposed::Agent(change)));
+                return Ok(Some(Proposed::Agent(Box::new(change))));
             }
             Ok(proposals::find_project_change(c, &id)?.map(Proposed::Project))
         })
