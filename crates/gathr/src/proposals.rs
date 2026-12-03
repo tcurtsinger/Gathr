@@ -131,7 +131,7 @@ pub fn make(
         return Err(Error::Refused("This project was made already.".into()));
     }
     let mut team = team.to_vec();
-    let (added, kept) = add_new(&tx, &p.new_agents, &mut team, removing)?;
+    let (added, kept) = add_new(&tx, &p.new_agents, &mut team, (removing, "made"))?;
     let team = &team[..];
     let project = crate::projects::add(&tx, name, folder, team)?;
     let chat = store::create_chat(&tx, &p.chat, (Some(&project), Some(folder)))?;
@@ -179,12 +179,13 @@ pub fn make(
 }
 
 /// Adds each of `new` whose name seats in `team`, as `agents::add` adds one, the seat then naming the agent's id: the
-/// agents added, and what each proposed one records once added. Refused, naming the agent, when one can't be.
+/// agents added, and what each proposed one records once added. Refused, naming the agent, when one can't be: `done`
+/// is the word for what then didn't happen, made or saved.
 fn add_new(
     tx: &Connection,
     new: &[NewAgent],
     team: &mut [(String, Role)],
-    removing: &HashSet<String>,
+    (removing, done): (&HashSet<String>, &str),
 ) -> Result<(Vec<Agent>, Vec<NewAgent>), Error> {
     let (mut added, mut kept) = (Vec::new(), Vec::new());
     for (seat, _) in team {
@@ -195,7 +196,7 @@ fn add_new(
             Ok(agent) => agent,
             Err(Refused::Taken) => {
                 let why = format!(
-                    "An agent is called {} already, so nothing was made.",
+                    "An agent is called {} already, so nothing was {done}.",
                     new.name
                 );
                 return Err(Error::Refused(why));
@@ -543,7 +544,7 @@ pub fn save_project_change(
     let mut added = Vec::new();
     if let Some(team) = &mut change.team {
         let kept;
-        (added, kept) = add_new(&tx, &p.new_agents, team, removing)?;
+        (added, kept) = add_new(&tx, &p.new_agents, team, (removing, "saved"))?;
         p.to.team = seats_of(team);
         p.new_agents = kept;
     }
