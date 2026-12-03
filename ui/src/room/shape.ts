@@ -69,6 +69,21 @@ export type Item = Card | Said;
 const time = (iso?: string | null) => (iso ? Date.parse(iso) : Number.NaN);
 const open = (t: Turn) => t.status === 'running' || t.status === 'queued';
 
+/** A turn's (or part's) messages of words, its newest of them, and the blocks it showed. */
+function faceOf(mine: Message[]) {
+  const said = mine.filter((m) => m.kind === 'text' && typeof m.body === 'string');
+  const blocks = mine.flatMap((m) =>
+    m.kind === 'block' && typeof m.body === 'object' ? [{ ...(m.body as Block), message: m.id }] : [],
+  );
+  return { said, newest: said.at(-1), blocks };
+}
+
+/** A message as a step: a tool run, or words that aren't the ones the card shows as its text. */
+const stepOf = (m: Message, shown?: Message): Step[] => {
+  if (m.kind === 'tool') return [m.body as ToolBody];
+  return m.kind === 'text' && m !== shown && m.body ? [{ note: m.body as string }] : [];
+};
+
 /** The room as the screen shows it: what was said, in order, and the turns at work with nothing to show yet. */
 export interface Shaped {
   items: (Item | Asked | Line)[];
@@ -82,18 +97,20 @@ export interface Shaped {
  * question's turn isn't: the question's card shows the answer); the words waking an agent whose terminal command ended,
  * a wait's end or a time limit's end show on that turn's card. A running turn has a card once it has words or steps to show, a check of the lead's answer only once it
  * has words, since most end in a thumbs-up: until then it is in `working`. A turn that said nothing and ended shows
- * nothing (while something it started still runs, a card with only that), nor does a compaction's turn. An agent's
- * question to the person sits in the chat when it was asked.
+ * nothing (while something it started still runs, a card with only that), nor does a compaction's turn. A message the
+ * person sent into a running turn splits its card: what came before it is a finished card above it, and those rules
+ * apply to what came after. An agent's question to the person sits in the chat when it was asked.
  */
 export function shape(s: RoomState): Shaped {
   const byTurn = new Map<string, Message[]>();
-  // The person's message that opened a turn: the service makes the turn just before it, and its card goes after it.
-  const opener = new Map<string, number>();
+  // The times of the person's messages saved with a turn: the one that opened it (the service makes the turn just
+  // before it) and each sent into it while it ran. The turn's card splits at each.
+  const cuts = new Map<string, number[]>();
   const woke = new Map<string, Woke>();
   const waited = new Map<string, Message['wait']>();
   const up = new Set<string>();
   for (const m of s.messages) {
-    if (m.role === 'user' && m.turn) opener.set(m.turn, time(m.time));
+    if (m.role === 'user' && m.turn) cuts.set(m.turn, [...(cuts.get(m.turn) ?? []), time(m.time)]);
     if (m.terminal && m.turn) woke.set(m.turn, m.terminal);
     if (m.wait && m.turn) waited.set(m.turn, m.wait);
     if (m.time_up && m.turn) up.add(m.turn);
@@ -104,7 +121,7 @@ export function shape(s: RoomState): Shaped {
   const cards: Card[] = [];
   const working: Turn[] = [];
   for (const id of new Set([...Object.keys(s.turns), ...byTurn.keys()])) {
-    const mine = byTurn.get(id) ?? [];
+    const all = byTurn.get(id) ?? [];
     // Words whose turn the history doesn't have, as some old chats' are, still show.
     const turn = s.turns[id] ?? {
       id,
@@ -112,30 +129,45 @@ export function shape(s: RoomState): Shaped {
       status: 'done',
       why: null,
       ref: '',
-      created: mine[0]?.time,
+      created: all[0]?.time,
     };
     const streaming = s.partial[turn.id];
     if ((turn.status === 'queued' && !streaming) || turn.opened === 'compaction') continue;
-    const said = mine.filter((m) => m.kind === 'text' && typeof m.body === 'string');
+    // The turn in parts, split at each of the person's messages saved with it (the owner's pick, 2026-12-03): what
+    // it said and did before one stays above it, the rest is under it. Each part sits at the message that begins it.
+    const cut = (cuts.get(id) ?? []).sort((a, b) => a - b);
+    const parts: Message[][] = [[], ...cut.map(() => [])];
+    for (const m of all) parts[cut.filter((c) => c <= time(m.time)).length].push(m);
+    const place = (k: number) => (k ? cut[k - 1] : time(turn.created ?? all[0]?.time));
+    // What woke the turn goes on its first card only.
+    const first = cards.length;
+    const head = () =>
+      cards.length > first ? {} : { woke: woke.get(id), waited: waited.get(id), timeUp: up.has(id) };
+    // An earlier part is drawn as a finished turn, under its own id: no working state, no reason it ended short,
+    // nothing it asks or left running. Before anything was said or done there is no part.
+    const done = { ...turn, status: 'done' as const, why: null };
+    for (const [k, mine] of parts.slice(0, -1).entries()) {
+      const { said, newest, blocks } = faceOf(mine);
+      const steps = mine.flatMap((m) => stepOf(m, newest));
+      if (!newest && !blocks.length && !steps.length) continue;
+      const text = (newest?.body as string | undefined) ?? '';
+      const part = { id: `${id}/${k}`, turn: done, text, said, last: newest, steps, blocks, at: place(k) };
+      cards.push({ kind: 'card', ...part, ...head() });
+    }
+    const k = parts.length - 1;
+    const mine = parts[k];
+    const { said, newest, blocks } = faceOf(mine);
     // Only the last words are the message. While the turn runs, words it went on from to a tool are a note already.
-    const newest = said.at(-1);
     const moved = mine.findLast((m) => m.kind === 'tool' || m.kind === 'text') !== newest;
     const last = !streaming && newest && !(open(turn) && moved) ? newest : undefined;
     // While the turn runs, its newest words stay in the card until the next words replace them (the owner's pick,
     // 2026-11-23); the words before them are notes in the steps.
     const shown = streaming ? undefined : (last ?? (open(turn) ? newest : undefined));
     const text = streaming || ((shown?.body as string | undefined) ?? '');
-    const blocks = mine.flatMap((m) =>
-      m.kind === 'block' && typeof m.body === 'object' ? [{ ...(m.body as Block), message: m.id }] : [],
-    );
     // A turn that said nothing shows only while something it started still runs, then only that.
     const silent = !text && !blocks.length && turn.status === 'done';
     if (silent && !left.has(id)) continue;
-    const steps = mine.flatMap((m): Step[] => {
-      if (silent) return [];
-      if (m.kind === 'tool') return [m.body as ToolBody];
-      return m.kind === 'text' && m !== shown && m.body ? [{ note: m.body as string }] : [];
-    });
+    const steps = silent ? [] : mine.flatMap((m) => stepOf(m, shown));
     // One stopped before it said or did anything shows nothing either: an empty card is shorter than its face.
     const bare = !text && !blocks.length && !steps.length && !turn.why && !left.has(id);
     if (turn.status === 'stopped' && bare) continue;
@@ -145,21 +177,7 @@ export function shape(s: RoomState): Shaped {
       working.push(turn);
       continue;
     }
-    const at = Math.max(time(turn.created ?? mine[0]?.time), opener.get(turn.id) ?? 0);
-    cards.push({
-      kind: 'card',
-      id,
-      turn,
-      text,
-      said,
-      last,
-      steps,
-      blocks,
-      at,
-      woke: woke.get(id),
-      waited: waited.get(id),
-      timeUp: up.has(id),
-    });
+    cards.push({ kind: 'card', id, turn, text, said, last, steps, blocks, at: place(k), ...head() });
   }
   const said = s.messages.flatMap((m): Said[] =>
     m.role === 'user' && m.kind === 'text' ? [{ kind: 'said', id: m.id, message: m, at: time(m.time) }] : [],

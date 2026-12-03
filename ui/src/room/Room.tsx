@@ -283,7 +283,9 @@ interface Ctx {
 /** The person's message that started each turn, by the turn. */
 function openersOf(messages: Message[]) {
   const by = new Map<string, Message>();
-  for (const m of messages) if (m.role === 'user' && m.turn && typeof m.body === 'string') by.set(m.turn, m);
+  // The first: a later one was sent into the turn while it ran.
+  for (const m of messages)
+    if (m.role === 'user' && m.turn && typeof m.body === 'string' && !by.has(m.turn)) by.set(m.turn, m);
   return by;
 }
 
