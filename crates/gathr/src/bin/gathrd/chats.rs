@@ -6,6 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
 
 use gathr::claude::copies::Copies;
 use gathr::claude::login::{self, Gate, Login};
@@ -172,6 +173,21 @@ pub struct Chats {
     /// forgets it. A Deny remembers nothing; another agent, or the same one in another chat, is
     /// asked again.
     covered: Mutex<HashMap<AgentInChat, Vec<gathr::approvals::Cover>>>,
+    /// Each account folder whose login an engine refused, its login file then, and when: held as signed out until
+    /// the file changes, so a refused login doesn't start an engine every poll.
+    refused: Mutex<HashMap<PathBuf, (Option<SystemTime>, Instant)>>,
+}
+
+/// Where the login isn't in a file (macOS), a refused login is tried again after this long.
+const REFUSED_RETRY: Duration = Duration::from_secs(60);
+
+/// When the folder's login file last changed; `None` when there's none.
+fn login_stamp(folder: &Path) -> Option<SystemTime> {
+    let file = match folder.file_name().is_some_and(|n| n == "codex") {
+        true => gathr::codex::login::credentials(folder),
+        false => login::credentials(folder),
+    };
+    std::fs::metadata(file).and_then(|m| m.modified()).ok()
 }
 
 /// An agent (none for a turn sent to no agent) and a chat.
@@ -209,7 +225,30 @@ impl Chats {
             pauses: Mutex::default(),
             updating: Mutex::default(),
             covered: Mutex::default(),
+            refused: Mutex::default(),
         })
+    }
+
+    /// An engine refused the folder's login.
+    pub fn refuse(&self, folder: &Path) {
+        let held = (login_stamp(folder), Instant::now());
+        let mut refused = self.refused.lock().expect("never poisoned");
+        refused.insert(folder.to_path_buf(), held);
+        self.publish(serde_json::json!({ "type": "accounts" }));
+    }
+
+    /// Whether the folder's login was refused and its file hasn't changed since.
+    pub fn refused(&self, folder: &Path) -> bool {
+        let mut refused = self.refused.lock().expect("never poisoned");
+        let Some(&(stamp, when)) = refused.get(folder) else {
+            return false;
+        };
+        let file_based = stamp.is_some() || !cfg!(target_os = "macos");
+        if login_stamp(folder) == stamp && (file_based || when.elapsed() < REFUSED_RETRY) {
+            return true;
+        }
+        refused.remove(folder);
+        false
     }
 
     /// Remembers what an Allow covers for `agent` in `chat`.

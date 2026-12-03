@@ -11,7 +11,7 @@ use gathr::steps::{Changed, StepInput, StepResult};
 use gathr::store;
 use serde_json::{Value, json};
 
-use super::{OpenTool, Queued, Task, login_stamp};
+use super::{OpenTool, Queued, Task};
 
 /// A tool message's body: `input` only when the step kept what it ran (0041).
 fn tool_body(
@@ -716,9 +716,8 @@ impl Task {
                 held: None,
             });
             self.close("the login was refused").await;
-            if let Some(folder) = self.assigned.as_ref().map(|a| a.folder.clone()) {
-                let stamp = login_stamp(&Self::credentials(&folder));
-                self.refused = Some((folder, stamp, std::time::Instant::now()));
+            if let Some(assigned) = &self.assigned {
+                self.chats.refuse(&assigned.folder);
             }
         }
         self.compaction_ended(&turn.ids.turn);

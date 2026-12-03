@@ -24,7 +24,7 @@ pub async fn start(s: Arc<State>, t: Trace, account: Account, device: bool) -> A
         json!({"state":"waiting", "paste":false, "device":device}),
     );
     let started = Instant::now();
-    let connected = Client::start(&program, &folder).await;
+    let connected = Client::start(&program, &folder, false).await;
     let mut client = match connected {
         Ok(client) => client,
         Err(why) => {
@@ -82,6 +82,56 @@ pub async fn start(s: Arc<State>, t: Trace, account: Account, device: bool) -> A
         device,
     ));
     Ok(Json(shown))
+}
+
+/// A Bedrock account signs in with its API key and Region through Codex's own `amazonBedrock` login, which keeps
+/// them in the account's `auth.json` and checks nothing with AWS: a wrong key shows at the first turn, as a 401.
+/// The key goes only to Codex: no event, answer or error carries it.
+pub async fn key(s: Arc<State>, t: Trace, account: Account, key: String, region: String) -> Answer {
+    let sign_in = s.sign_ins.get(&account.id);
+    let _one = sign_in.starting.lock().await;
+    let started = Instant::now();
+    let folder = account.folder(&s.data);
+    let done = async {
+        let program = codex::find(gathr::codex::copies::storage(&s.data).program())?;
+        let mut client = Client::start(&program, &folder, false).await?;
+        let asked = json!({"type":"amazonBedrock", "apiKey":key, "region":region});
+        let done = match client.request("account/login/start", asked).await {
+            Ok(_) => completed(&mut client).await,
+            Err(why) => Err(why),
+        };
+        close(&s, client).await;
+        done
+    }
+    .await;
+    let why = done.as_ref().err().map(|why| why.replace(&key, "…"));
+    record_as(&s, "sign_in", &account.id, &t.0, why.as_deref(), started).await;
+    s.chats.publish(json!({ "type": "accounts" }));
+    match why {
+        None => Ok(Json(json!({"signed_in":true}))),
+        Some(why) => Err(failed(StatusCode::INTERNAL_SERVER_ERROR, &why, &t.0)),
+    }
+}
+
+/// Codex's word that the login is saved.
+async fn completed(client: &mut Client) -> Result<(), String> {
+    let wait = async {
+        loop {
+            let v = client.next().await?;
+            if v["method"] == "account/login/completed" {
+                return match v["params"]["success"] == true {
+                    true => Ok(()),
+                    false => Err(v["params"]["error"]
+                        .as_str()
+                        .unwrap_or("Codex refused sign-in")
+                        .into()),
+                };
+            }
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(30), wait)
+        .await
+        .unwrap_or_else(|_| Err("Codex didn't finish sign-in in 30 s".into()))
 }
 
 async fn watch_codex(
@@ -142,7 +192,7 @@ async fn close(s: &State, client: Client) {
 
 pub async fn log_out(s: &State, folder: &std::path::Path) -> Result<(), String> {
     let program = codex::find(gathr::codex::copies::storage(&s.data).program())?;
-    let mut client = Client::start(&program, folder).await?;
+    let mut client = Client::start(&program, folder, false).await?;
     let result = tokio::select! {
         r = client.request("account/logout", json!({})) => r.map(|_| ()),
         () = s.stopped() => Err(STOPPING.into()),

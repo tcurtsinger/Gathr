@@ -49,13 +49,21 @@ pub async fn find(s: &State, t: &Trace, id: &str, error: &'static str) -> Result
     }
 }
 
-/// What Settings shows for an account: its sign-in state, and a sign-in under way.
+/// What Settings shows for an account: its sign-in state, and a sign-in under way. A Bedrock key the engine
+/// refused reads signed out, as the turns waiting on it take it.
 async fn view(s: &State, account: &Account) -> Value {
-    let (login, expires) = s.chats.login_status(&account.folder(&s.data)).await;
+    let folder = account.folder(&s.data);
+    let (mut login, expires) = s.chats.login_status(&folder).await;
+    let refused = account.bedrock() && s.chats.refused(&folder);
+    if refused {
+        login = login::Login::SignedOut;
+    }
     json!({
         "id": account.id,
         "name": account.name,
         "engine": account.engine,
+        "kind": account.kind,
+        "refused": refused,
         "login": login,
         "expires": expires.map(|ms| gathr::ids::utc(ms * 1000)),
         "sign_in": s.sign_ins.get(&account.id).shown(),
@@ -102,6 +110,7 @@ async fn one(
 struct NewAccount {
     engine: String,
     name: String,
+    kind: Option<String>,
 }
 
 async fn add(
@@ -111,7 +120,7 @@ async fn add(
 ) -> Answer {
     let added = s
         .writer
-        .call(move |conn| accounts::add(conn, &body.engine, &body.name))
+        .call(move |conn| accounts::add(conn, &body.engine, &body.name, body.kind.as_deref()))
         .await;
     changed(&s, &t, ("add", "Add failed"), added).await
 }

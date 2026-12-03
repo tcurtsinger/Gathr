@@ -17,8 +17,9 @@ const account = (id: string, name: string, sign_in: Account['sign_in'] = null): 
   id,
   name,
   engine: 'claude',
+  kind: null,
+  refused: false,
   login: 'signed_out',
-  expires: null,
   sign_in,
 });
 

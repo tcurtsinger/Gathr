@@ -16,7 +16,7 @@
   margin: 0 0 10px;
   color: var(--danger);
 }
-/* Each account's and each engine's logo before its words; in the Engine dropdown, before its name. */
+/* Each account's and each engine's logo before its words. */
 .engine-logo {
   flex: none;
   width: 20px;
@@ -46,10 +46,6 @@
 /* Add or Rename: the account's own row, its name typed in place (the owner's pick 5A, 2026-11-24). */
 .account-form input {
   width: 220px;
-}
-.account-form .account-engine {
-  width: 128px;
-  min-width: 0;
 }
 .pathfield a {
   display: inline-block;
@@ -97,4 +93,18 @@
   .engine-fetching svg {
     animation: none;
   }
+}
+/* An Amazon Bedrock account's key and Region, under its row: the fields line up with its name. */
+.key-panel {
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  padding-left: 32px;
+}
+.key-panel .pathfield > :not(label) {
+  width: 100%;
+}
+/* Add's menu: each kind's logo before its name. */
+[role="menuitem"] .engine-logo {
+  width: 16px;
+  height: 16px;
 }

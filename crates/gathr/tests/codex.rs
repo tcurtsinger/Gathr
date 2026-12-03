@@ -264,3 +264,67 @@ fn the_browser_opened_for_sign_in_outlives_its_launcher() {
         std::thread::yield_now();
     }
 }
+
+#[test]
+fn a_bedrock_key_signs_in_through_codex_and_is_kept_nowhere_else() {
+    let data = TempDir::new();
+    let replay = common::replay_engine();
+    let service = TestService::with_engine(&data.0, &[("GATHR_CODEX_PATH", &replay)]);
+    let on_claude = json!({"engine":"claude", "name":"Team", "kind":"bedrock"});
+    assert_eq!(service.send("POST", "/api/accounts", on_claude).status, 400);
+    let added = service.send(
+        "POST",
+        "/api/accounts",
+        json!({"engine":"codex", "name":"Team", "kind":"bedrock"}),
+    );
+    assert_eq!(added.status, 200, "{}", added.body);
+    assert_eq!(added.json()["kind"], "bedrock");
+    let id = added.json()["id"].as_str().unwrap().to_string();
+    let route = format!("/api/accounts/{id}/sign-in");
+    let keyless = service.send("POST", &route, json!({"region":"us-east-1"}));
+    assert_eq!(keyless.status, 400, "{}", keyless.body);
+    const KEY: &str = "made-up-bedrock-key-000";
+    let mut answers = vec![service.send("POST", &route, json!({"key":KEY, "region":"us-east-1"}))];
+    assert_eq!(answers[0].status, 200, "{}", answers[0].body);
+    let auth = data
+        .0
+        .join("accounts")
+        .join(&id)
+        .join("codex")
+        .join("auth.json");
+    assert!(std::fs::read_to_string(auth).unwrap().contains(KEY));
+    answers.push(service.call("GET", &format!("/api/accounts/{id}")));
+    assert_eq!(
+        answers[1].json()["login"],
+        "signed_in",
+        "{}",
+        answers[1].body
+    );
+
+    answers.push(service.call("GET", &format!("/api/accounts/{id}/models")));
+    let listed = answers[2].json();
+    let ids: Vec<&str> = (listed["models"].as_array().unwrap().iter())
+        .filter_map(|m| m["id"].as_str())
+        .collect();
+    assert_eq!(
+        ids[..3],
+        ["global.amazon.ergo-1.0", "us.amazon.ergo-1.0", "default"]
+    );
+    assert!(!ids.iter().any(|m| m.starts_with("latest:")), "{listed}");
+    let ergo = json!({"name":"Ergo agent", "account":id, "model":"global.amazon.ergo-1.0", "effort":"max"});
+    answers.push(service.send("POST", "/api/agents", ergo));
+    assert_eq!(answers[3].status, 200, "{}", answers[3].body);
+
+    let kept = [
+        common::rows(&data.0, "SELECT * FROM events"),
+        common::rows(&data.0, "SELECT * FROM engine_raw"),
+    ];
+    assert!(
+        !json!(kept).to_string().contains(KEY),
+        "the key was recorded"
+    );
+    assert!(
+        !answers.iter().any(|a| a.body.contains(KEY)),
+        "the key was answered"
+    );
+}

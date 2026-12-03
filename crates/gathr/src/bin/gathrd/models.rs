@@ -99,7 +99,9 @@ pub async fn list(s: &State, trace: &str, account: &Account) -> Result<Value, St
     }
     let started = Instant::now();
     let asked = match program.clone() {
-        Ok(program) if account.engine == "codex" => ask_codex(s, &program, &folder).await,
+        Ok(program) if account.engine == "codex" => {
+            ask_codex(s, &program, &folder, account.bedrock()).await
+        }
         Ok(program) => ask(s, &program, &folder).await,
         Err(why) => Err(why),
     };
@@ -308,11 +310,12 @@ async fn ask_codex(
     s: &State,
     program: &std::path::Path,
     folder: &std::path::Path,
+    bedrock: bool,
 ) -> Result<Value, String> {
     let mut gate = crate::sign_in::pass_gate(s, folder).await?;
-    let mut client = gathr::codex::client::Client::start(program, folder).await?;
+    let mut client = gathr::codex::client::Client::start(program, folder, bedrock).await?;
     let answer = tokio::select! {
-        list = codex_list(&mut client) => list,
+        list = codex_list(&mut client, bedrock) => list,
         () = s.stopped() => Err("the service is stopping".into()),
     };
     gate.release();
@@ -320,7 +323,10 @@ async fn ask_codex(
     answer
 }
 
-async fn codex_list(client: &mut gathr::codex::client::Client) -> Result<Value, String> {
+async fn codex_list(
+    client: &mut gathr::codex::client::Client,
+    bedrock: bool,
+) -> Result<Value, String> {
     let mut all = Vec::new();
     let mut cursor = Value::Null;
     let mut seen = std::collections::HashSet::new();
@@ -343,7 +349,7 @@ async fn codex_list(client: &mut gathr::codex::client::Client) -> Result<Value, 
             return Err("Codex repeated a model-list cursor".into());
         }
     }
-    let models = gathr::codex::models::listed(&all)?;
+    let models = gathr::codex::models::listed(&all, bedrock)?;
     Ok(json!({"version":client.version, "models":models}))
 }
 

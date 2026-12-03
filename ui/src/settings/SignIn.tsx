@@ -37,7 +37,7 @@ export function SignInWaiting({
           <Button
             type="button"
             variant="outline"
-            onClick={() => api.signIn(account.id, true).catch(onFailure)}
+            onClick={() => api.signIn(account.id, { device: true }).catch(onFailure)}
           >
             Use device code
           </Button>
@@ -68,7 +68,9 @@ export function SignInFailed({
   const { why, ref, device } = failed;
   useCard(
     useMemo(() => new Failure('Sign-in failed', why, ref), [why, ref]),
-    device ? { label: 'Retry', run: () => api.signIn(account, true).catch(onFailure) } : undefined,
+    device
+      ? { label: 'Retry', run: () => api.signIn(account, { device: true }).catch(onFailure) }
+      : undefined,
   );
   if (!device) return null;
   return (

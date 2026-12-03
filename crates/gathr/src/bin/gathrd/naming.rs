@@ -209,7 +209,7 @@ async fn run(s: &State, choice: &Choice, words: &str) -> Result<String, String> 
     let vars = gathr::run::fresh().await.into_iter();
     let (args, env) = match codex {
         true => (
-            gathr::codex::command::exec(choice.given(), titles::ASK),
+            gathr::codex::command::exec(choice.given(), titles::ASK, choice.account.bedrock()),
             gathr::codex::command::env(vars, &folder),
         ),
         false => (

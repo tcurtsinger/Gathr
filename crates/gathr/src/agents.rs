@@ -400,7 +400,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("gathr-agents-{}", ids::span_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let conn = crate::db::open(&dir.join("gathr.db")).unwrap();
-        let account = accounts::add(&conn, "claude", "Work").unwrap().unwrap();
+        let account = accounts::add(&conn, "claude", "Work", None)
+            .unwrap()
+            .unwrap();
         (conn, account.id)
     }
 

@@ -4,6 +4,12 @@ use std::collections::BTreeMap;
 
 pub const LATEST: &str = "latest:";
 
+/// Amazon's Ergo 1.0 by its inference profiles, which Codex's list for Bedrock doesn't name (0.166.0).
+pub const ERGO: [(&str, &str); 2] = [
+    ("global.amazon.ergo-1.0", "Ergo 1.0"),
+    ("us.amazon.ergo-1.0", "Ergo 1.0 (US)"),
+];
+
 /// Only gpt-<numeric version>-<lowercase family> is grouped. Unknown shapes stay exact.
 fn family(id: &str) -> Option<(&str, Vec<u64>)> {
     let (version, family) = id.strip_prefix("gpt-")?.rsplit_once('-')?;
@@ -58,8 +64,9 @@ pub fn with_latest(exact: Vec<Value>) -> Vec<Value> {
     models
 }
 
-/// The same mapping feeds Settings and resolves aliases before a chat thread opens.
-pub fn listed(raw: &[Value]) -> Result<Vec<Value>, String> {
+/// The same mapping feeds Settings and resolves aliases before a chat thread opens. A Bedrock account's list has
+/// Ergo first and no Latest rows.
+pub fn listed(raw: &[Value], bedrock: bool) -> Result<Vec<Value>, String> {
     let row = |m: &Value| {
         json!({
             "id":m["model"], "resolved":m["model"], "latest":false,
@@ -76,8 +83,21 @@ pub fn listed(raw: &[Value]) -> Result<Vec<Value>, String> {
     let mut first = row(default);
     first["id"] = "default".into();
     first["name"] = "Engine default".into();
-    let mut models = vec![first];
-    models.extend(with_latest(all.into_iter().map(row).collect()));
+    let exact: Vec<Value> = all.into_iter().map(row).collect();
+    if !bedrock {
+        let mut models = vec![first];
+        models.extend(with_latest(exact));
+        return Ok(models);
+    }
+    let efforts = ["low", "medium", "high", "xhigh", "max"];
+    let ergo = ERGO
+        .iter()
+        .filter(|(id, _)| !exact.iter().any(|m| m["id"] == *id));
+    let mut models: Vec<Value> = ergo
+        .map(|(id, name)| json!({"id":id, "resolved":id, "latest":false, "name":name, "description":null, "efforts":efforts}))
+        .collect();
+    models.push(first);
+    models.extend(exact);
     Ok(models)
 }
 

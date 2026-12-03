@@ -12,7 +12,7 @@ import { ConfirmRemove } from '../components/ConfirmRemove';
 import { useCard } from '../components/Corner';
 import { DialogMenuContent } from '../components/DialogMenu';
 import { Dropdown } from '../components/Dropdown';
-import { EngineLogo } from '../components/EngineLogo';
+import { BedrockLogo, EngineLogo } from '../components/EngineLogo';
 import { IconButton } from '../components/IconButton';
 import { listen } from '../live';
 import { Group, Row } from './Row';
@@ -24,8 +24,39 @@ export const engines: [string, string][] = [
   ['codex', 'Codex'],
 ];
 export const engineName = (engine: string) => engines.find(([id]) => id === engine)?.[1] ?? engine;
-/** An account with its engine: "Claude Code · Personal". */
-export const accountName = (a: { engine: string; name: string }) => `${engineName(a.engine)} · ${a.name}`;
+
+/** What an account can be added as, in Add's menu: an engine with its own sign-in, or a kind of Codex account. */
+export interface Kind {
+  engine: string;
+  kind?: string;
+  label: string;
+}
+export const kinds: Kind[] = [
+  ...engines.map(([engine, label]) => ({ engine, label })),
+  { engine: 'codex', kind: 'bedrock', label: 'Amazon Bedrock' },
+];
+type Kinded = { engine: string; kind?: string | null };
+const kindName = (a: Kinded) =>
+  kinds.find((k) => k.engine === a.engine && k.kind === (a.kind ?? undefined))?.label;
+/** An account with its engine, or its kind: "Claude Code · Personal", "Amazon Bedrock · Team". */
+export const accountName = (a: Kinded & { name: string }) =>
+  `${kindName(a) ?? engineName(a.engine)} · ${a.name}`;
+
+/** The logo of an account's engine, or of its kind. */
+export function KindLogo({ of }: { of: Kinded }) {
+  if (of.kind === 'bedrock') return <BedrockLogo className="engine-logo" />;
+  return <EngineLogo engine={of.engine} className="engine-logo" />;
+}
+
+/** The Regions of Ergo's Global inference profile. */
+const regions = (
+  'us-east-1 us-east-2 us-west-1 us-west-2 ca-central-1 ca-west-1 eu-central-1 eu-central-2 eu-north-1 eu-south-1 ' +
+  'eu-south-2 eu-west-1 eu-west-2 eu-west-3 ap-east-2 ap-northeast-1 ap-northeast-2 ap-northeast-3 ap-south-1 ' +
+  'ap-south-2 ap-southeast-1 ap-southeast-2 ap-southeast-3 ap-southeast-4 ap-southeast-5 ap-southeast-6 ' +
+  'ap-southeast-7 il-central-1 af-south-1 mx-central-1 sa-east-1'
+)
+  .split(' ')
+  .map((r) => ({ value: r, label: r }));
 
 /** The engines whose program is still downloading: none can sign in or list models until it is there. Looked at
  * again every few seconds while one is, as a download sends no live event. */
@@ -61,14 +92,14 @@ const said: Record<string, string> = {
   unknown: 'Checking',
 };
 
-/** Settings > Engines' accounts: each named, on one engine, signed in on its own. `adding`: the
- * page's Add was pressed, and a row to name the new account shows under the list. */
-export function Accounts({ adding, onAdded }: { adding: boolean; onAdded: () => void }) {
+/** Settings > Engines' accounts: each named, on one engine, signed in on its own. `adding`: what was picked from the
+ * page's Add, and a row to name the new account shows under the list. */
+export function Accounts({ adding, onAdded }: { adding: Kind | null; onAdded: () => void }) {
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
   useCard(failure);
-  /** The account being renamed, in its own row. */
-  const [renaming, setRenaming] = useState<string | null>(null);
+  /** The account being renamed, or given a new key, in its own row. */
+  const [open, setOpen] = useState<{ id: string; key?: boolean } | null>(null);
   const fetching = useDownloading();
 
   const load = useCallback(() => api.accounts().then(setAccounts, setFailure), []);
@@ -86,11 +117,12 @@ export function Accounts({ adding, onAdded }: { adding: boolean; onAdded: () => 
       {((accounts && accounts.length > 0) || adding) && (
         <ul className="settings-rows settings-top">
           {(accounts ?? []).map((account) =>
-            renaming === account.id ? (
+            open?.id === account.id ? (
               <AccountForm
                 key={account.id}
                 account={account}
-                onClose={() => setRenaming(null)}
+                keying={open.key}
+                onClose={() => setOpen(null)}
                 onFailure={setFailure}
               />
             ) : (
@@ -98,12 +130,13 @@ export function Accounts({ adding, onAdded }: { adding: boolean; onAdded: () => 
                 key={account.id}
                 account={account}
                 engineWaits={fetching.includes(account.engine)}
-                onRename={() => setRenaming(account.id)}
+                onRename={() => setOpen({ id: account.id })}
+                onKey={() => setOpen({ id: account.id, key: true })}
                 onFailure={setFailure}
               />
             ),
           )}
-          {adding && <AccountForm onClose={onAdded} onFailure={setFailure} />}
+          {adding && <AccountForm kind={adding} onClose={onAdded} onFailure={setFailure} />}
         </ul>
       )}
     </>
@@ -112,16 +145,26 @@ export function Accounts({ adding, onAdded }: { adding: boolean; onAdded: () => 
 
 interface FormProps {
   account?: Account;
+  /** What Add picked, for a new account. */
+  kind?: Kind;
+  /** A new key for the account, rather than its name. */
+  keying?: boolean;
   onClose: () => void;
   onFailure: (f: Failure) => void;
 }
 
-/** One row to name an account (the owner's pick 5A, 2026-11-24): Add asks for the engine too, then signs in; Rename
- * keeps the engine. */
-function AccountForm({ account, onClose, onFailure }: FormProps) {
-  const [engine, setEngine] = useState(account?.engine ?? engines[0][0]);
+/** One row to name an account (the owner's pick 5A, 2026-11-24), its logo for what Add picked; Add then signs in. Rename
+ * keeps the engine. An Amazon Bedrock account takes its key and Region under the row, on Add and on Sign in. */
+function AccountForm({ account, kind, keying, onClose, onFailure }: FormProps) {
+  const of = account ?? kind ?? kinds[0];
+  const withKey = of.kind === 'bedrock' && (!account || keying);
+  /** A refused key's account keeps its Region: only the key is asked for again. */
+  const withRegion = withKey && !account?.refused;
   const [name, setName] = useState(account?.name ?? '');
+  const [key, setKey] = useState('');
+  const [region, setRegion] = useState('us-east-1');
   const [busy, setBusy] = useState(false);
+  const ids = useId();
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -130,13 +173,19 @@ function AccountForm({ account, onClose, onFailure }: FormProps) {
       setBusy(false);
       onFailure(f);
     };
+    const given = { key: key.trim(), region: withRegion ? region : undefined };
+    const signIn = (id: string) => api.signIn(id, withKey ? given : undefined);
+    if (account && keying) {
+      signIn(account.id).then(onClose, failed);
+      return;
+    }
     if (account) {
       api.renameAccount(account.id, name.trim()).then(onClose, failed);
       return;
     }
-    api.addAccount(engine, name.trim()).then((added) => {
+    api.addAccount(of.engine, name.trim(), of.kind ?? undefined).then((added) => {
       onClose();
-      api.signIn(added.id).catch(onFailure);
+      signIn(added.id).catch(onFailure);
     }, failed);
   };
 
@@ -144,7 +193,7 @@ function AccountForm({ account, onClose, onFailure }: FormProps) {
     <li className="account-row">
       <form
         className="setting account-form"
-        aria-label={account ? `Rename ${account.name}` : 'Add account'}
+        aria-label={keying ? `Sign in ${account?.name}` : account ? `Rename ${account.name}` : 'Add account'}
         onSubmit={submit}
         onKeyDown={(e) => {
           if (e.key !== 'Escape') return;
@@ -154,36 +203,57 @@ function AccountForm({ account, onClose, onFailure }: FormProps) {
         }}
       >
         <div className="setting-words">
-          <EngineLogo engine={engine} className="engine-logo" />
-          <input
-            aria-label="Name"
-            placeholder="Account name"
-            value={name}
-            maxLength={80}
-            autoComplete="off"
-            spellCheck={false}
-            // biome-ignore lint/a11y/noAutofocus: the row opens from Add or Rename, to type the name
-            autoFocus
-            onChange={(e) => setName(e.target.value)}
-          />
-        </div>
-        <div className="setting-control">
-          {!account && (
-            <Dropdown
-              aria-label="Engine"
-              className="account-engine"
-              value={engine}
-              onChange={setEngine}
-              choices={engines.map(([id, label]) => ({ value: id, label }))}
+          <KindLogo of={of} />
+          {keying ? (
+            <div>
+              <div className="setting-name">{account?.name}</div>
+              <div className="setting-line">{kindName(of)}</div>
+            </div>
+          ) : (
+            <input
+              aria-label="Name"
+              placeholder="Account name"
+              value={name}
+              maxLength={80}
+              autoComplete="off"
+              spellCheck={false}
+              // biome-ignore lint/a11y/noAutofocus: the row opens from Add or Rename, to type the name
+              autoFocus
+              onChange={(e) => setName(e.target.value)}
             />
           )}
-          <Button type="submit" disabled={busy || !name.trim()}>
-            {account ? 'Save' : 'Add'}
+        </div>
+        <div className="setting-control">
+          <Button type="submit" disabled={busy || !name.trim() || (withKey && !key.trim())}>
+            {keying ? 'Sign in' : account ? 'Save' : 'Add'}
           </Button>
           <IconButton type="button" aria-label="Cancel" className="settings-more" onClick={onClose}>
             <X />
           </IconButton>
         </div>
+        {withKey && (
+          <div className="signin-panel key-panel">
+            <div className="pathfield">
+              <label htmlFor={`${ids}key`}>API key</label>
+              <input
+                id={`${ids}key`}
+                type="password"
+                value={key}
+                autoComplete="off"
+                spellCheck={false}
+                // biome-ignore lint/a11y/noAutofocus: Sign in opens the row for its key
+                autoFocus={keying}
+                onChange={(e) => setKey(e.target.value)}
+              />
+            </div>
+            {withRegion && (
+              <div className="pathfield">
+                <label htmlFor={`${ids}region`}>Region</label>
+                <Dropdown id={`${ids}region`} value={region} onChange={setRegion} choices={regions} />
+              </div>
+            )}
+          </div>
+        )}
       </form>
     </li>
   );
@@ -194,10 +264,12 @@ interface RowProps {
   /** Its engine's program is still downloading: a signed-out account waits for it to sign in. */
   engineWaits: boolean;
   onRename: () => void;
+  /** Sign in for an account that signs in with a key: its row opens for one. */
+  onKey: () => void;
   onFailure: (f: Failure) => void;
 }
 
-function AccountRow({ account, engineWaits, onRename, onFailure }: RowProps) {
+function AccountRow({ account, engineWaits, onRename, onKey, onFailure }: RowProps) {
   const [busy, setBusy] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   /** Focus goes back to the menu's button when Remove's question is cancelled. */
@@ -207,7 +279,8 @@ function AccountRow({ account, engineWaits, onRename, onFailure }: RowProps) {
   const waiting = account.sign_in?.state === 'waiting' ? account.sign_in : null;
   const failed = account.sign_in?.state === 'failed' ? account.sign_in : null;
   const held = engineWaits && account.login === 'signed_out' && !waiting;
-  const state = busy ?? (waiting ? 'Signing in' : held ? 'Waiting' : (said[account.login] ?? account.login));
+  const known = account.refused ? 'Key refused' : (said[account.login] ?? account.login);
+  const state = busy ?? (waiting ? 'Signing in' : held ? 'Waiting' : known);
 
   const act = (doing: string, call: Promise<unknown>) => {
     setBusy(doing);
@@ -228,7 +301,7 @@ function AccountRow({ account, engineWaits, onRename, onFailure }: RowProps) {
       variant="outline"
       aria-describedby={name}
       disabled={held}
-      onClick={() => act('Signing in', api.signIn(id))}
+      onClick={() => (account.kind === 'bedrock' ? onKey() : act('Signing in', api.signIn(id)))}
     >
       Sign in
     </Button>
@@ -249,8 +322,8 @@ function AccountRow({ account, engineWaits, onRename, onFailure }: RowProps) {
     <li className="account-row" data-confirming={confirming || undefined}>
       <Row
         name={<span id={name}>{account.name}</span>}
-        line={engineName(account.engine)}
-        lead={<EngineLogo engine={account.engine} className="engine-logo" />}
+        line={kindName(account) ?? engineName(account.engine)}
+        lead={<KindLogo of={account} />}
         after={
           <>
             {failed && <SignInFailed account={id} failed={failed} onFailure={onFailure} />}
