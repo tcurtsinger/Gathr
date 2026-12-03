@@ -1,4 +1,4 @@
-//! A project's store: one SQLite file apart from `gathr.db`, holding nothing that can't be made
+//! A project's or a chat's store: one SQLite file apart from `gathr.db`, holding nothing that can't be made
 //! again from the code. Rows are keyed by file content, git's blob hash and the size on disk (with
 //! line endings converted, one blob can be two forms on disk), so every checkout holding the same
 //! content shares them. A store of another version, or one that won't open, is made again.

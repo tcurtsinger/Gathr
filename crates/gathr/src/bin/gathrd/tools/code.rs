@@ -1,10 +1,11 @@
 //! `code_outline`, `code_find` and `code_uses` (`gathr::code`): answers from an index of a git
-//! checkout, kept in `<data>/code/<project id>.db`. Where an agent works is its Gathr worktree and
-//! each checkout its steps name, newest first (`gathr::in_hand::checkouts`): a full path picks the
-//! checkout it is in, wherever that is; else the answer is from the caller's latest, or with `of` a
-//! teammate's. They only read, as `code_changes` does, which tells what the chat's agents changed in
-//! those checkouts against each one's main line by symbol. `code_edit` changes one symbol, and its
-//! step lists the file as a file tool's does.
+//! checkout, kept in `<data>/code/<project id>.db`, or `<chat id>.db` in a chat with no project.
+//! Where an agent works is its Gathr worktree and each checkout its steps name, newest first
+//! (`gathr::in_hand::checkouts`): a full path picks the checkout it is in, wherever that is; else
+//! the answer is from the caller's latest, or with `of` a teammate's. They only read, as
+//! `code_changes` does, which tells what the chat's agents changed in those checkouts against each
+//! one's main line by symbol (with no project, a checkout without `origin/HEAD` from its own HEAD).
+//! `code_edit` changes one symbol, and its step lists the file as a file tool's does.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -339,16 +340,20 @@ impl Tools {
                 dir,
             }));
         }
-        let (Some(project), false) = (team.project, trees.is_empty()) else {
-            return Ok("No agent in this chat has a git worktree.".into());
-        };
+        if trees.is_empty() {
+            return Ok(match team.alone {
+                true => GIVE_A_PATH.into(),
+                false => "No agent in this chat has a git worktree.".into(),
+            });
+        }
         let within = match &whole {
             Some(path) => Some(real(path).display().to_string()),
             None => ask.within,
         };
         let home = only.unwrap_or_else(|| caller.cwd.clone());
-        let store = gathr::code::place(self.chats.data.path(), &team.id);
-        let said = gathr::code::changes(&store, &project, trees, within.as_deref(), &home).await?;
+        let project = team.project.as_deref();
+        let said =
+            gathr::code::changes(&team.store, project, trees, within.as_deref(), &home).await?;
         Ok(match left.is_empty() {
             true => said,
             false => format!(
@@ -358,8 +363,8 @@ impl Tools {
         })
     }
 
-    /// The caller's project and the agents in its chat, each with where it works when `all`, or
-    /// when it is the caller or the one `of` names.
+    /// The caller's project and its chat's code index, and the agents in its chat, each with where
+    /// it works when `all`, or when it is the caller or the one `of` names.
     async fn team(&self, caller: &Caller, of: Option<&str>, all: bool) -> Result<Team, String> {
         let (chat, data) = (caller.chat.clone(), self.chats.data.path().to_path_buf());
         let me = caller.agent.clone();
@@ -394,7 +399,6 @@ impl Tools {
             .await
             .ok_or("the database didn't answer")?
             .map_err(|e| e.to_string())?;
-        let id = id.ok_or("this chat has no project, so there is no code index")?;
         let agents = tokio::task::spawn_blocking(move || {
             let agents = agents
                 .into_iter()
@@ -410,7 +414,8 @@ impl Tools {
         .await
         .map_err(|e| format!("the steps weren't read: {e}"))?;
         Ok(Team {
-            id,
+            store: gathr::code::place(self.chats.data.path(), id.as_ref().unwrap_or(&caller.chat)),
+            alone: id.is_none(),
             project,
             agents,
         })
@@ -447,12 +452,16 @@ impl Tools {
                 .unwrap_or_else(|| caller.cwd.clone()),
         };
         let Some(files) = gathr::code::view(&dir, gathr::code::indexed).await? else {
-            return Ok(Err(not_git(&dir)));
+            // With no project, the agent's own folder is a plain one: a path says where to look.
+            return Ok(Err(match (team.alone, &whole, of) {
+                (true, None, None) => GIVE_A_PATH.into(),
+                _ => not_git(&dir),
+            }));
         };
         let own = real(&dir) == real(&caller.cwd);
         let many = mine.is_some_and(|m| m.named.len() > 1);
         Ok(Ok(Picked {
-            store: gathr::code::place(self.chats.data.path(), &team.id),
+            store: team.store,
             first: (!own || many).then(|| format!("In {}:", dir.display())),
             path: whole.map(|p| real(&p).display().to_string()),
             dir,
@@ -462,9 +471,11 @@ impl Tools {
     }
 }
 
-/// A chat's project id and folder, and its agents.
+/// A chat's code index (its project's, or its own when it has none, `alone`), its project's
+/// folder, and its agents.
 struct Team {
-    id: String,
+    store: PathBuf,
+    alone: bool,
     project: Option<PathBuf>,
     agents: Vec<Agent>,
 }
@@ -506,7 +517,7 @@ fn owned(agents: &[&Agent]) -> Vec<Vec<PathBuf>> {
     lists
 }
 
-/// The checkout an answer is from: the project's store, its folder and files, the full path asked
+/// The checkout an answer is from: the chat's store, its folder and files, the full path asked
 /// with as the disk names it, whether it is the caller's Gathr worktree, and the answer's first line
 /// naming it when it isn't or the caller works in several.
 struct Picked {
@@ -532,6 +543,9 @@ fn first(first: Option<String>, said: String) -> String {
         None => said,
     }
 }
+
+const GIVE_A_PATH: &str =
+    "Give a file or folder by its full path: the code tools answer from the git checkout it is in.";
 
 fn not_git(path: &Path) -> String {
     format!(

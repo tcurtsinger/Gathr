@@ -38,6 +38,8 @@ pub struct Facts {
     standing: Option<Standing>,
     /// In a chat with no project, the person's other agents, each with its description.
     agents: Vec<String>,
+    /// Whether the chat has no project.
+    plain: bool,
     /// The Skills folder and its enabled skills that can be read, by name and description.
     skills: Option<(PathBuf, Vec<(String, String)>)>,
     /// What it knows from Memory, each place with notes: its name, its file and its notes.
@@ -178,6 +180,7 @@ pub fn facts(
         assistant: plain && agent.is_some() && assistant.as_deref() == agent,
         standing,
         agents,
+        plain,
         skills: skills.filter(|(_, listed)| !listed.is_empty()),
         known,
     })
@@ -380,6 +383,13 @@ pub fn text(facts: &Facts) -> String {
              code_outline of a folder.",
             folder.display()
         ));
+    } else if facts.plain {
+        lines.push(
+            "code_outline, code_find, code_uses, code_edit and code_changes answer from an index of \
+             the git checkout a full path is in: outlining a file or finding a symbol costs less than \
+             reading the file."
+                .to_string(),
+        );
     }
     if let Some((own, shared)) = &facts.own {
         lines.push(format!(
