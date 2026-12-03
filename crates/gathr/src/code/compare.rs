@@ -48,10 +48,11 @@ struct Read {
 /// What the checkouts `trees` changed, in their order, with the symbols new, changed or gone in
 /// each file, from the store at `store`; only files `within` (a file or folder, from `home` or a
 /// full path in it). A checkout whose repository has no main line of its own is counted from the
-/// project at `project` (`changes::list`). With one tree, a file's signatures too.
+/// project at `project` (`changes::list`), or with none from its own HEAD. With one tree, a file's
+/// signatures too.
 pub async fn changes(
     store: &Path,
-    project: &Path,
+    project: Option<&Path>,
     trees: Vec<Tree>,
     within: Option<&str>,
     home: &Path,
@@ -71,7 +72,7 @@ pub async fn changes(
 /// out; the Gathr worktree's fails the call.
 pub async fn yours(
     store: &Path,
-    project: &Path,
+    project: Option<&Path>,
     trees: Vec<Tree>,
     room: usize,
 ) -> Result<(String, usize), String> {
@@ -109,15 +110,15 @@ pub async fn yours(
 /// Each checkout's part, `sigs`: with a file's signatures when it is the only one changed.
 async fn compared(
     store: &Path,
-    project: &Path,
+    project: Option<&Path>,
     trees: Vec<Tree>,
     within: Option<String>,
     sigs: bool,
 ) -> Result<Vec<Told>, String> {
     let mut set = tokio::task::JoinSet::new();
     for (i, tree) in trees.into_iter().enumerate() {
-        let (project, within) = (project.to_path_buf(), within.clone());
-        set.spawn(async move { (i, read(&project, tree, within.as_deref()).await) });
+        let (project, within) = (project.map(Path::to_path_buf), within.clone());
+        set.spawn(async move { (i, read(project.as_deref(), tree, within.as_deref()).await) });
     }
     let mut reads = Vec::new();
     while let Some(done) = set.join_next().await {
@@ -155,7 +156,7 @@ async fn compared(
 
 /// A checkout's change, of files `within` only, and the blobs that tell it by symbol: none when it
 /// changed nothing there. git's environment is worked out once for all its calls.
-async fn read(project: &Path, tree: Tree, within: Option<&str>) -> Read {
+async fn read(project: Option<&Path>, tree: Tree, within: Option<&str>) -> Read {
     let mut read = Read {
         name: tree.name,
         dir: tree.dir,
@@ -168,6 +169,8 @@ async fn read(project: &Path, tree: Tree, within: Option<&str>) -> Read {
     let listed = match crate::files::git_env(&read.dir, std::env::vars_os().collect()).await {
         Ok(env) => {
             read.env = env;
+            // With no project, the checkout is its own: from its origin/HEAD, else its HEAD.
+            let project = project.unwrap_or(&read.dir);
             let listed = crate::changes::list_with(project, &read.dir, MOST_FILES, &read.env);
             listed.await.map_err(|e| e.to_string())
         }

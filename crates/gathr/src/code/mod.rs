@@ -1,8 +1,8 @@
-//! The code index: each project's symbols and uses, read from its files with tree-sitter, for the
-//! agents' `code_outline`, `code_find`, `code_uses`, `code_edit` and `code_changes`. The store is
-//! keyed by file content and holds no worktree: at each call git says what the caller's checkout
-//! holds, content not seen before is parsed then, and the answer is for that checkout as it is on
-//! disk.
+//! The code index: each project's symbols and uses (a chat with no project has its own), read from
+//! its files with tree-sitter, for the agents' `code_outline`, `code_find`, `code_uses`,
+//! `code_edit` and `code_changes`. The store is keyed by file content and holds no worktree: at
+//! each call git says what the caller's checkout holds, content not seen before is parsed then, and
+//! the answer is for that checkout as it is on disk.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -32,14 +32,14 @@ pub fn indexed(path: &str) -> bool {
     lang::for_path(path).is_some()
 }
 
-/// Where a project's store is kept in the data folder.
-pub fn place(data: &Path, project: &str) -> PathBuf {
-    data.join("code").join(format!("{project}.db"))
+/// Where a store is kept in the data folder: a project's, or the chat's own when it has none.
+pub fn place(data: &Path, id: &str) -> PathBuf {
+    data.join("code").join(format!("{id}.db"))
 }
 
-/// A deleted project's store goes with it: it holds nothing but what its code said.
-pub fn forget(data: &Path, project: &str) {
-    store::remove(&place(data, project));
+/// A deleted project's or chat's store goes with it: it holds nothing but what its code said.
+pub fn forget(data: &Path, id: &str) {
+    store::remove(&place(data, id));
 }
 
 /// Files over this many bytes aren't read.

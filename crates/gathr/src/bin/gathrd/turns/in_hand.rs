@@ -50,10 +50,11 @@ impl Task {
                     c.query_row(sql, [&chat], |r| r.get(0)).optional()?;
                 let project = gathr::files::tree(c, &data, &chat)?.project.map(|p| p.path);
                 let folder = gathr::folders::place(c, &data, &chat, &agent)?.agent;
-                Ok::<_, gathr::Error>((steps, id.flatten().zip(project), folder))
+                let store = gathr::code::place(&data, id.flatten().as_ref().unwrap_or(&chat));
+                Ok::<_, gathr::Error>((steps, store, project, folder))
             })
             .await;
-        let (steps, project, folder) = match read {
+        let (steps, store, project, folder) = match read {
             Some(Ok(read)) => read,
             failed => return Err(format!("the steps weren't read: {failed:?}")),
         };
@@ -85,14 +86,11 @@ impl Task {
                 named,
             })
             .collect();
-        // The code tools work only in a git checkout of a chat with a project.
-        let tools = project.is_some() && !trees.is_empty();
-        let (changed, files) = match project.filter(|_| tools) {
-            Some((id, project)) => {
-                let store = gathr::code::place(self.chats.data.path(), &id);
-                gathr::code::yours(&store, &project, trees, CHANGED).await?
-            }
-            None => (String::new(), 0),
+        // The code tools work in a git checkout, from the project's index or the chat's own.
+        let tools = !trees.is_empty();
+        let (changed, files) = match tools {
+            true => gathr::code::yours(&store, project.as_deref(), trees, CHANGED).await?,
+            false => (String::new(), 0),
         };
         let said = gathr::in_hand::told(&changed, &looked, tools);
         Ok((said, files, looked.len()))
