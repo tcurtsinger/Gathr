@@ -1,7 +1,7 @@
-//! `propose_agent_change` and `propose_project_change`: the person's assistant, in its own chat, proposes a change to
-//! one of the person's agents or projects, covering what `propose_agent` and `propose_project` set. Nothing changes:
-//! the proposal is a block of its turn (`gathr::proposals`), drawn as a card with what changes, which the person saves.
-//! What would stop that is refused here.
+//! `propose_agent_change`, `propose_project_change` and `propose_assistant`: the person's assistant, in its own chat,
+//! proposes a change to one of the person's agents or projects, covering what `propose_agent` and `propose_project`
+//! set, or another agent as the assistant. Nothing changes: the proposal is a block of its turn (`gathr::proposals`),
+//! drawn as a card with what changes, which the person saves. What would stop that is refused here.
 
 use std::time::Instant;
 
@@ -9,7 +9,7 @@ use axum::http::request::Parts;
 use gathr::Error;
 use gathr::agents::{Agent, Refused};
 use gathr::projects::Project;
-use gathr::proposals::{AgentChange, AgentSet, ProjectChange, ProjectSet};
+use gathr::proposals::{AgentChange, AgentSet, AssistantPick, NewAgent, ProjectChange, ProjectSet};
 use rmcp::handler::server::tool::Extension;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::CallToolResult;
@@ -17,7 +17,7 @@ use rmcp::{ErrorData, schemars, tool, tool_router};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
-use super::propose::{approvals, assistants_own, listed_effort, listed_model, team};
+use super::propose::{ProposeAgent, approvals, assistants_own, listed_effort, listed_model, team};
 use super::server::{Tools, caller_of};
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -52,10 +52,19 @@ pub struct ProposeProjectChange {
     name: Option<String>,
     /// A new folder, a full path in a git repository.
     folder: Option<String>,
-    /// The whole new team: 1 to 5 of the person's agents, by name.
+    /// The whole new team: 1 to 5 agents by name: the person's, or ones in new_agents.
     team: Option<Vec<String>>,
     /// Who leads: one of the team.
     lead: Option<String>,
+    /// Agents to add with the change, each as propose_agent takes one, and each in the team.
+    #[serde(default)]
+    new_agents: Vec<ProposeAgent>,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+pub struct ProposeAssistant {
+    /// The agent to make the person's assistant, by name.
+    agent: String,
 }
 
 #[tool_router(router = propose_change_router, vis = "pub(super)")]
@@ -110,12 +119,13 @@ impl Tools {
 
     #[tool(
         description = "In your own chat as the person's assistant: propose a change to one of the person's projects: \
-                       its name, its folder, its team or who leads. Give only what changes. The person saves it from \
-                       the card shown; nothing changes before. Chats already made keep their team."
+                       its name, its folder, its team or who leads. Give only what changes. A team member the person \
+                       doesn't have yet goes in new_agents, and is added when the change is saved. The person saves \
+                       it from the card shown; nothing changes or is added before. Chats already made keep their team."
     )]
     async fn propose_project_change(
         &self,
-        Parameters(ask): Parameters<ProposeProjectChange>,
+        Parameters(mut ask): Parameters<ProposeProjectChange>,
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let caller = caller_of(&parts)?;
@@ -127,15 +137,20 @@ impl Tools {
                 .map(Some)
                 .map_err(|why| format!("{why}: give the full path of a git folder.")),
         };
-        let said = match (folder, caller.on()) {
-            (Err(why), _) => Err(why),
-            (_, None) => Err("you have no turn running in this chat".into()),
-            (Ok(folder), Some(on)) => {
+        let asked = std::mem::take(&mut ask.new_agents);
+        let new = match (&folder, caller.on()) {
+            (Ok(_), Some(on)) => self.new_agents(&caller, &on, asked).await,
+            _ => Ok(Vec::new()),
+        };
+        let said = match (folder, caller.on(), new) {
+            (Err(why), _, _) | (_, _, Err(why)) => Err(why),
+            (_, None, _) => Err("you have no turn running in this chat".into()),
+            (Ok(folder), Some(on), Ok(new)) => {
                 let (chat, agent) = (caller.chat.clone(), caller.agent.clone());
                 let drafted = self
                     .chats
                     .writer
-                    .call(move |c| project_change(c, (&chat, agent.as_deref()), ask, folder))
+                    .call(move |c| project_change(c, (&chat, agent.as_deref()), ask, (folder, new)))
                     .await
                     .unwrap_or_else(|| Err(Error::Other("the database didn't answer".into())))
                     .map_err(|e| e.to_string());
@@ -154,6 +169,63 @@ impl Tools {
             .respond(&caller, "propose_project_change", started, said)
             .await)
     }
+
+    #[tool(
+        description = "In your own chat as the person's assistant: propose another of the person's agents as their \
+                       assistant, who then takes this chat over. The person makes it the assistant from the card \
+                       shown; nothing changes before."
+    )]
+    async fn propose_assistant(
+        &self,
+        Parameters(ask): Parameters<ProposeAssistant>,
+        Extension(parts): Extension<Parts>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let caller = caller_of(&parts)?;
+        let started = Instant::now();
+        let said = match caller.on() {
+            None => Err("you have no turn running in this chat".into()),
+            Some(on) => {
+                let (chat, agent) = (caller.chat.clone(), caller.agent.clone());
+                let drafted = self
+                    .chats
+                    .writer
+                    .call(move |c| assistant_pick(c, (&chat, agent.as_deref()), &ask.agent))
+                    .await
+                    .unwrap_or_else(|| Err(Error::Other("the database didn't answer".into())))
+                    .map_err(|e| e.to_string());
+                match drafted {
+                    Err(why) => Err(why),
+                    Ok(pick) => self.keep(&caller.chat, &on.turn, pick.body()).await,
+                }
+            }
+        };
+        let said = said.map(|message| {
+            let live = json!({ "type": "message", "chat": caller.chat, "message": message });
+            self.chats.publish(live);
+            "The card is shown: the person makes it the assistant with a click.".to_string()
+        });
+        Ok(self
+            .respond(&caller, "propose_assistant", started, said)
+            .await)
+    }
+}
+
+/// The agent proposed as the assistant, or what would stop it, said so the assistant can fix it.
+fn assistant_pick(
+    c: &Connection,
+    caller: (&str, Option<&str>),
+    name: &str,
+) -> Result<AssistantPick, Error> {
+    assistants_own(c, caller, "another assistant")?;
+    let agents = gathr::agents::list(c)?;
+    let agent = named_agent(&agents, name)?;
+    if gathr::assistant::assistant(c)?.as_deref() == Some(agent.id.as_str()) {
+        return Err(Error::Refused(format!(
+            "{} is the person's assistant already: name another of their agents.",
+            agent.name
+        )));
+    }
+    Ok(AssistantPick::of(agent))
 }
 
 impl Tools {
@@ -346,7 +418,7 @@ fn project_change(
     c: &Connection,
     caller: (&str, Option<&str>),
     ask: ProposeProjectChange,
-    folder: Option<String>,
+    (folder, new_agents): (Option<String>, Vec<NewAgent>),
 ) -> Result<ProjectChange, Error> {
     let refuse = |why: String| Err(Error::Refused(why));
     assistants_own(c, caller, "a change to a project")?;
@@ -367,7 +439,8 @@ fn project_change(
     if let Some(folder) = folder {
         to.folder = folder;
     }
-    if ask.team.is_some() || ask.lead.is_some() {
+    // New agents are on the team, so it is checked with them even when only they were given.
+    if ask.team.is_some() || ask.lead.is_some() || !new_agents.is_empty() {
         let name_of = |agent: &str| {
             let found = project.members.iter().find(|m| m.agent == agent);
             found.map(|m| m.name.clone()).unwrap_or_default()
@@ -380,7 +453,7 @@ fn project_change(
             (None, None) if names.len() == 1 => names[0].clone(),
             (None, None) => return refuse("Say who leads, one of the team.".into()),
         };
-        to.team = team(c, &names, &lead, &[])?;
+        to.team = team(c, &names, &lead, &new_agents)?;
     }
     if to == was {
         return refuse(nothing());
@@ -389,6 +462,7 @@ fn project_change(
         project: project.id.clone(),
         was,
         to,
+        new_agents,
         saved: false,
     })
 }

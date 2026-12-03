@@ -613,7 +613,8 @@ fn check_math(math: &Math) -> Result<(), String> {
 /// (`propose_project`) "[project: Garden app, proposed]" or "[project: Garden app, made]", a proposed agent
 /// (`propose_agent`) "[agent: Kit, proposed]" or "[agent: Kit, added]", a proposed change (`propose_agent_change`,
 /// `propose_project_change`) "[agent change: Kit, proposed]" or "[project change: Garden app, saved]", a proposed
-/// delete (`propose_agent_delete`, `propose_project_delete`) "[agent delete: Kit]".
+/// assistant (`propose_assistant`) "[assistant: Kit, proposed]" or "[assistant: Kit, made]", a proposed delete
+/// (`propose_agent_delete`, `propose_project_delete`) "[agent delete: Kit]".
 pub(super) fn line(body: &str) -> String {
     let block: Value = serde_json::from_str(body).unwrap_or_default();
     let kind = block["kind"].as_str().unwrap_or("block");
@@ -631,9 +632,9 @@ pub(super) fn line(body: &str) -> String {
         let name = change["was"]["name"].as_str().unwrap_or_default();
         return format!("[{}: {name}, {state}]", kind.replace('_', " "));
     }
-    if kind == "project" || kind == "agent" {
+    if kind == "project" || kind == "agent" || kind == "assistant" {
         let proposed = &block[kind];
-        let done = if kind == "project" { "made" } else { "added" };
+        let done = if kind == "agent" { "added" } else { "made" };
         let state = if proposed[done].is_null() {
             "proposed"
         } else {

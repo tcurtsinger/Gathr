@@ -1,5 +1,5 @@
 import type { ProposedAgent, ProposedProject } from './room/Proposal';
-import type { ProposedAgentChange, ProposedProjectChange } from './room/ProposedChange';
+import type { ProposedAgentChange, ProposedAssistant, ProposedProjectChange } from './room/ProposedChange';
 import type { ProposedAgentDelete, ProposedProjectDelete } from './room/ProposedDelete';
 
 /** A cell of a shown table: what the agent gave, as its column's `as` wants. */
@@ -52,6 +52,8 @@ export interface Block {
   agent_change?: ProposedAgentChange;
   /** A change the assistant proposed to a project (`propose_project_change`). */
   project_change?: ProposedProjectChange;
+  /** Another agent as the assistant (`propose_assistant`); made once the person makes it. */
+  assistant?: ProposedAssistant;
   /** A delete the assistant proposed of an agent or a project (`propose_agent_delete`, `propose_project_delete`). */
   agent_delete?: ProposedAgentDelete;
   project_delete?: ProposedProjectDelete;

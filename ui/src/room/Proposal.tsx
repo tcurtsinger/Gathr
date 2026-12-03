@@ -15,6 +15,7 @@ import {
 } from '../api';
 import { useCard } from '../components/Corner';
 import { Face } from '../components/Face';
+import { type SetUp, setUpOf } from '../NewProject';
 import { AgentsMark } from '../Rail';
 import { accountName } from '../settings/Accounts';
 import './proposal.css';
@@ -98,13 +99,14 @@ export function Proposal({ message, project }: Proposing) {
   const [failure, setFailure] = useState<Failure | null>(null);
   useCard(failure);
   const made = project.made;
-  // A folder that's there but not in a git repository: Make sets git up first, as New project's Create does.
-  const [init, setInit] = useState(false);
+  // A folder that isn't there yet, or is but not in a git repository: Make makes it and sets git up first, as New
+  // project's Create does.
+  const [setUp, setSetUp] = useState<SetUp>(null);
   useEffect(() => {
     if (made) return;
     let live = true;
     api.checkFolder(project.folder).then(
-      (c) => live && setInit(c.folder && !c.repo),
+      (c) => live && setSetUp(setUpOf(c)),
       () => {},
     );
     return () => {
@@ -114,7 +116,7 @@ export function Proposal({ message, project }: Proposing) {
   const make = () => {
     setMaking(true);
     setFailure(null);
-    api.makeProject(message, init ? { init } : undefined).then(
+    api.makeProject(message, setUp ? { init: true } : undefined).then(
       () => setMaking(false),
       (f: Failure) => {
         setMaking(false);
@@ -152,7 +154,11 @@ export function Proposal({ message, project }: Proposing) {
         ) : (
           <>
             <Button type="button" disabled={making} onClick={make}>
-              {init ? 'Set up git and make' : 'Make project'}
+              {setUp === 'folder'
+                ? 'Create folder and make'
+                : setUp === 'git'
+                  ? 'Set up git and make'
+                  : 'Make project'}
             </Button>
             <Button
               type="button"
@@ -169,8 +175,11 @@ export function Proposal({ message, project }: Proposing) {
   );
 }
 
-/** A new agent on a proposed project's team: its face, name, New and what it is for, then what it would run on. */
-function NewSeat({ agent, lead }: { agent: ProposedAgent; lead?: boolean }) {
+/**
+ * A new agent on a proposed project's team, or a proposed change's: its face, name, New and what it is for, then what
+ * it would run on.
+ */
+export function NewSeat({ agent, lead }: { agent: ProposedAgent; lead?: boolean }) {
   const { account, model } = useRunsOn(agent);
   const runsOn = [account, model, effortName(agent.effort), approvalsName(agent.approvals)];
   return (

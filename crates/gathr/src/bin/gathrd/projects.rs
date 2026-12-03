@@ -43,11 +43,12 @@ struct Folder {
     folder: PathBuf,
 }
 
-/// New project's Folder row: whether the folder is there and in a git repository. One that isn't in one is
-/// made one when the project is (`"init": true`).
+/// New project's Folder row: whether the folder is there and in a git repository, or a full path with nothing there
+/// yet. With `"init": true` one that isn't there is made, and one that isn't in a repository is made one.
 async fn check(Json(body): Json<Folder>) -> Answer {
     let (folder, repo) = crate::team::checked_folder(&body.folder).await;
-    Ok(Json(json!({ "folder": folder, "repo": repo })))
+    let new = crate::team::new_folder(&body.folder);
+    Ok(Json(json!({ "folder": folder, "repo": repo, "new": new })))
 }
 
 /// Make project, from the card of a project the assistant proposed (`propose_project`): as proposed, or with what
@@ -187,36 +188,8 @@ async fn change(
 pub async fn change_to(s: &Arc<State>, t: &Trace, id: String, body: Settings) -> Answer {
     const ERROR: &str = "Save failed";
     find(s, t, &id, ERROR).await?;
-    let name = match &body.name {
-        Some(name) => Some(
-            projects::name(name)
-                .map_err(|why| bad(t, ERROR, why))?
-                .to_string(),
-        ),
-        None => None,
-    };
-    let team = match body.members {
-        Some(seats) => Some(checked(s, t, (seats, &[]), ERROR).await?),
-        None => None,
-    };
-    let folder = match &body.folder {
-        Some(folder) => Some(crate::team::project(t, folder, ERROR).await?),
-        None => None,
-    };
-    let changed: Vec<&str> = [
-        ("name", name.is_some()),
-        ("folder", folder.is_some()),
-        ("members", team.is_some()),
-    ]
-    .into_iter()
-    .filter_map(|(field, set)| set.then_some(field))
-    .collect();
-    let event = Event::point("gathr.project.change")
-        .trace(&t.0)
-        .ok()
-        .attr("gathr.project.id", id.clone())
-        .attr("changed", changed);
-    let change = Change { name, folder, team };
+    let change = checked_change(s, t, body, &[], ERROR).await?;
+    let event = change_event(t, &id, &change);
     let key = id.clone();
     let saved = db(s, t, ERROR, move |conn| {
         Ok(json!(projects::update(conn, &key, change)?))
@@ -225,10 +198,59 @@ pub async fn change_to(s: &Arc<State>, t: &Trace, id: String, body: Settings) ->
     if saved.is_null() {
         return Err(fail(StatusCode::NOT_FOUND, ERROR, "no such project", &t.0));
     }
+    changed(s, &id, event);
+    Ok(saved)
+}
+
+/// What `body` changes, each checked; a seat named in `new` is an agent still to be added.
+pub async fn checked_change(
+    s: &State,
+    t: &Trace,
+    body: Settings,
+    new: &[String],
+    error: &'static str,
+) -> Result<Change, Fail> {
+    let name = match &body.name {
+        Some(name) => Some(
+            projects::name(name)
+                .map_err(|why| bad(t, error, why))?
+                .to_string(),
+        ),
+        None => None,
+    };
+    let team = match body.members {
+        Some(seats) => Some(checked(s, t, (seats, new), error).await?),
+        None => None,
+    };
+    let folder = match &body.folder {
+        Some(folder) => Some(crate::team::project(t, folder, error).await?),
+        None => None,
+    };
+    Ok(Change { name, folder, team })
+}
+
+/// The event that records `change` to the project `id`, once it is saved.
+pub fn change_event(t: &Trace, id: &str, change: &Change) -> Event {
+    let changed: Vec<&str> = [
+        ("name", change.name.is_some()),
+        ("folder", change.folder.is_some()),
+        ("members", change.team.is_some()),
+    ]
+    .into_iter()
+    .filter_map(|(field, set)| set.then_some(field))
+    .collect();
+    Event::point("gathr.project.change")
+        .trace(&t.0)
+        .ok()
+        .attr("gathr.project.id", id.to_string())
+        .attr("changed", changed)
+}
+
+/// A project's change saved: recorded, and every window told.
+pub fn changed(s: &State, id: &str, event: Event) {
     s.writer.record(event);
     s.chats
         .publish(json!({ "type": "project", "project": id, "change": "changed" }));
-    Ok(saved)
 }
 
 /// The project, or a 404 that says so.

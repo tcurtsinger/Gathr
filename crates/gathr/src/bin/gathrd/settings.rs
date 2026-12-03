@@ -93,6 +93,19 @@ async fn change_settings(
     Extension(t): Extension<Trace>,
     Json(body): Json<Change>,
 ) -> Answer {
+    change(&s, &t, body).await
+}
+
+/// `agent` made the assistant, as the Agents screen's Make assistant makes one: from a proposal's card.
+pub async fn make_assistant(s: &Arc<State>, t: &Trace, agent: String) -> Answer {
+    let body = Change {
+        assistant: Some(agent),
+        ..Change::default()
+    };
+    change(s, t, body).await
+}
+
+async fn change(s: &Arc<State>, t: &Trace, body: Change) -> Answer {
     let trace = t.0.clone();
     let folder = body
         .agent_folder
@@ -110,7 +123,7 @@ async fn change_settings(
     }
     let data = s.data.path().to_path_buf();
     let picked = body.assistant.is_some();
-    let answer = db(&s, &t, "Save failed", move |c| {
+    let answer = db(s, t, "Save failed", move |c| {
         let mut saved = Ok(());
         if let Some(limit) = body.handoff_limit {
             saved = gathr::handoffs::set_limit(c, limit);
@@ -158,11 +171,12 @@ async fn change_settings(
     if let Some(on) = answer.0["keep_awake"].as_bool() {
         s.chats.states.awake.set_on(on);
     }
-    // The new assistant takes its chat over now.
+    // The new assistant takes its chat over now, and every window shows it.
     if picked {
-        crate::team::take_over(&s, &t).await;
+        crate::team::take_over(s, t).await;
+        s.chats.publish(json!({ "type": "agents" }));
     }
-    Ok(with_connect(&s, answer))
+    Ok(with_connect(s, answer))
 }
 
 fn shown(

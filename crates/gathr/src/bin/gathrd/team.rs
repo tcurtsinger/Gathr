@@ -289,7 +289,8 @@ pub async fn project(
     top_level(dir).await.map_err(|why| bad(t, error, &why))
 }
 
-/// As `project`, but a folder that isn't in a git repository is made one first when `init` (0028).
+/// As `project`, but when `init` a folder that isn't there is made, with any missing above it, and one that isn't in a
+/// git repository is made one (0028).
 pub async fn project_made(
     t: &Trace,
     dir: &std::path::Path,
@@ -297,6 +298,10 @@ pub async fn project_made(
     error: &'static str,
 ) -> Result<String, Fail> {
     if init && dir.is_absolute() {
+        if new_folder(dir) {
+            std::fs::create_dir_all(dir)
+                .map_err(|why| bad(t, error, &format!("the folder wasn't made: {why}")))?;
+        }
         let vars = vars().await;
         worktree::init(dir, &vars)
             .await
@@ -311,6 +316,11 @@ pub async fn checked_folder(dir: &std::path::Path) -> (bool, bool) {
         return (false, false);
     }
     (true, worktree::in_repo(dir, &vars().await).await)
+}
+
+/// Whether `dir` is a full path with nothing there yet: a folder `project_made` makes.
+pub fn new_folder(dir: &std::path::Path) -> bool {
+    dir.is_absolute() && !dir.exists()
 }
 
 /// The person's variables as a new shell has them, for git.

@@ -72,31 +72,39 @@ pub fn taken(conn: &Connection, name: &str) -> Result<bool, Error> {
 /// Saves what `change` sets, in one step: `None` when there's no such project.
 pub fn update(conn: &mut Connection, id: &str, change: Change) -> Result<Option<Project>, Error> {
     let tx = conn.transaction()?;
-    let found: Option<String> = tx
+    if !apply(&tx, id, &change)? {
+        return Ok(None);
+    }
+    tx.commit()?;
+    get(conn, id)
+}
+
+/// `update` within the caller's transaction: false when there's no such project.
+pub fn apply(conn: &Connection, id: &str, change: &Change) -> Result<bool, Error> {
+    let found: Option<String> = conn
         .query_row("SELECT id FROM projects WHERE id = ?1", [id], |r| r.get(0))
         .optional()?;
     if found.is_none() {
-        return Ok(None);
+        return Ok(false);
     }
     if let Some(name) = &change.name {
-        let renamed = tx.execute(
+        let renamed = conn.execute(
             "UPDATE projects SET name = ?2, name_key = ?3 WHERE id = ?1",
             params![id, name, crate::accounts::key(name)],
         );
         name_taken(renamed)?;
     }
     if let Some(folder) = &change.folder {
-        tx.execute(
+        conn.execute(
             "UPDATE projects SET folder = ?2 WHERE id = ?1",
             params![id, folder],
         )?;
     }
     if let Some(team) = &change.team {
-        tx.execute("DELETE FROM project_members WHERE project_id = ?1", [id])?;
-        seat(&tx, id, team)?;
+        conn.execute("DELETE FROM project_members WHERE project_id = ?1", [id])?;
+        seat(conn, id, team)?;
     }
-    tx.commit()?;
-    get(conn, id)
+    Ok(true)
 }
 
 /// The write, or refused when it hit the name's own constraint (a trigger's abort is a constraint

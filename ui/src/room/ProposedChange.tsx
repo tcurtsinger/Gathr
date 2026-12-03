@@ -5,7 +5,7 @@ import { type Approvals, api, type Failure } from '../api';
 import { useCard } from '../components/Corner';
 import { Face } from '../components/Face';
 import { AgentsMark } from '../Rail';
-import { approvalsName, effortName, ProposalActs, useRunsOn } from './Proposal';
+import { approvalsName, effortName, NewSeat, ProposalActs, type ProposedAgent, useRunsOn } from './Proposal';
 
 /** What `propose_agent` sets, as a change's block keeps it before and after. */
 export interface AgentSet {
@@ -32,11 +32,11 @@ export interface ProposedAgentChange {
   saved?: boolean;
 }
 
-/** A project's name, folder and team, the lead first. */
+/** A project's name, folder and team, the lead first. A new agent's seat names it by its name until it is saved. */
 export interface ProjectSet {
   name: string;
   folder: string;
-  team: { agent: string; lead?: boolean }[];
+  team: { agent: string; lead?: boolean; new?: boolean }[];
 }
 
 /** A change the assistant proposed to a project with `propose_project_change`. */
@@ -44,7 +44,19 @@ export interface ProposedProjectChange {
   project: string;
   was: ProjectSet;
   to: ProjectSet;
+  /** Agents proposed with it, added when it is saved. */
+  new_agents?: ProposedAgent[];
   saved?: boolean;
+}
+
+/** Another agent as the assistant, proposed with `propose_assistant`, with the name and face it had. */
+export interface ProposedAssistant {
+  agent: string;
+  name: string;
+  shape?: string | null;
+  eyes?: string | null;
+  colour?: string | null;
+  made?: boolean;
 }
 
 /** Save, from the card: what it is doing and what went wrong, for a card in the corner. */
@@ -190,6 +202,8 @@ export function ProjectChangeCard({ message, change }: { message: string; change
   const had = (agent: string) => was.team.some((s) => s.agent === agent);
   const leaving = was.team.filter((s) => !to.team.some((t) => t.agent === s.agent));
   const seat = (s: ProjectSet['team'][number], tag?: string) => {
+    const fresh = !change.saved && s.new && change.new_agents?.find((a) => a.name === s.agent);
+    if (fresh) return <NewSeat key={s.agent} agent={fresh} lead={s.lead} />;
     const agent = acts?.agents.find((a) => a.id === s.agent);
     return (
       <div key={s.agent} className={tag === 'Leaves' ? 'proposal-row proposal-leaves' : 'proposal-row'}>
@@ -246,6 +260,45 @@ export function ProjectChangeCard({ message, change }: { message: string; change
               Change
             </Button>
           </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Another agent as the assistant, proposed by the assistant: its face, name and what it is for, then Make assistant,
+ * which does what the Agents screen's does. Once made, a quiet line in its place opens its page.
+ */
+export function AssistantCard({ message, proposal }: { message: string; proposal: ProposedAssistant }) {
+  const acts = useContext(ProposalActs);
+  const { saving, save } = useSave(message);
+  const about = acts?.agents.find((a) => a.id === proposal.agent)?.description;
+  return (
+    <div className="proposal">
+      <div className="proposal-who">
+        <Face agent={{ id: proposal.agent, ...proposal }} size={28} />
+        <span>
+          <b>{proposal.name}</b>
+          {about && <span className="proposal-about">{about}</span>}
+        </span>
+      </div>
+      <div className="proposal-foot">
+        {proposal.made ? (
+          <span className="room-kept">
+            <button
+              type="button"
+              className="room-kept-line"
+              onClick={() => acts?.toAgents({ agent: proposal.agent })}
+            >
+              <AgentsMark />
+              <span>Made assistant</span> <b>{proposal.name}</b>
+            </button>
+          </span>
+        ) : (
+          <Button type="button" disabled={saving} onClick={save}>
+            Make assistant
+          </Button>
         )}
       </div>
     </div>
