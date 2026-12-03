@@ -54,13 +54,22 @@ pub fn kept(text: &str, mut picks: Vec<Pick>) -> Result<Option<String>, &'static
 
 /// The picks with each `@Name` typed in `text` that names one of `offered` (the chat's `@` list) added
 /// where no pick stands, by the rule an agent's words follow (`team::mentions`): a typed name counts as
-/// one picked. In the order they stand.
+/// one picked, but not on a line quoted with `>`: the words quoted are another's, and a name in them
+/// picks nobody. In the order they stand.
 pub fn typed(text: &str, mut picks: Vec<Pick>, offered: &[crate::team::Member]) -> Vec<Pick> {
     let mut units = vec![0];
     for c in text.chars() {
         units.push(units[units.len() - 1] + c.len_utf16());
     }
+    let mut quoted = Vec::new();
+    for line in text.split_inclusive('\n') {
+        let q = line.trim_start().starts_with('>');
+        quoted.extend(std::iter::repeat_n(q, line.chars().count()));
+    }
     for (at, len, member) in crate::team::mentions(offered, text) {
+        if quoted[at] {
+            continue;
+        }
         let (at, end) = (units[at], units[at + len]);
         if !picks
             .iter()
@@ -91,4 +100,29 @@ pub fn agents(kept: Option<&str>) -> Vec<String> {
         }
     }
     agents
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::team::{Member, Role};
+
+    #[test]
+    fn a_name_in_a_quoted_line_picks_nobody() {
+        let member = |name: &str| Member {
+            agent: name.to_lowercase(),
+            name: name.to_string(),
+            role: Role::Member,
+        };
+        let team = [member("Bo"), member("Ann")];
+        let agents = |text: &str| -> Vec<(usize, String)> {
+            typed(text, Vec::new(), &team)
+                .into_iter()
+                .map(|p| (p.at, p.agent))
+                .collect()
+        };
+        let text = "> Bo: ask @Ann\n>\n  > and @Bo\n\nYes @Bo";
+        assert_eq!(agents(text), [(34, "bo".to_string())]);
+        assert!(agents("> Bo: ask @Ann\r\n> more @Bo").is_empty());
+    }
 }

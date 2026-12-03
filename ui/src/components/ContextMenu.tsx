@@ -1,4 +1,4 @@
-import { ClipboardPaste, Copy, ExternalLink, Link, Scissors, TextSelect } from 'lucide-react';
+import { ClipboardPaste, Copy, ExternalLink, Link, Quote, Scissors, TextSelect } from 'lucide-react';
 import { DropdownMenu } from 'radix-ui';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
@@ -7,6 +7,7 @@ import { DialogMenuContent } from './DialogMenu';
 import { FILE } from './files';
 
 const ICONS = {
+  Quote,
   Cut: Scissors,
   Copy,
   Paste: ClipboardPaste,
@@ -40,6 +41,22 @@ export function ownMenu(el: Element, items: () => Items) {
   return () => places.delete(el);
 }
 
+const adds = new Set<(selection: Selection) => Item | undefined>();
+/** A part that adds an item for selected words, before Copy, as the chat's Quote: asked on each right-click on them. */
+export function selectionItem(add: (selection: Selection) => Item | undefined) {
+  adds.add(add);
+  return () => {
+    adds.delete(add);
+  };
+}
+
+/** What selected words offer: each part's own item, then Copy. */
+function wordItems(words: string): Item[] {
+  const selection = getSelection();
+  if (!words || !selection) return [];
+  return [...[...adds].flatMap((add) => add(selection) ?? []), copy(words)];
+}
+
 /**
  * What a right-click on `target` offers, the first that applies: a part's own items, a text box's, a link's, the
  * More menu of the row it is in (that menu's button, which then opens it), or Copy for words selected under it.
@@ -54,10 +71,10 @@ function at(target: Element, point: [number, number] | null): Items | HTMLElemen
   if (field) return field;
   const words = selected(target, point);
   const link = target.closest<HTMLAnchorElement>('a[href]');
-  if (link) return [words ? [copy(words)] : [], linkItems(link)];
+  if (link) return [wordItems(words), linkItems(link)];
   const more = target.closest('[data-more]')?.querySelector<HTMLElement>('[aria-haspopup="menu"]');
   if (more) return more;
-  return words ? [[copy(words)]] : null;
+  return words ? [wordItems(words)] : null;
 }
 
 /** Open link clicks the link, so it opens as a left click opens it; a file link copies its path. */
@@ -218,7 +235,10 @@ export function ContextMenu() {
           if (open.current) return;
           const to = back.current;
           back.current = undefined;
-          if (to instanceof HTMLElement) to.focus({ preventScroll: true });
+          // An item that put focus somewhere, as Quote puts it in the message box, keeps it there.
+          const now = document.activeElement;
+          const moved = now && now !== document.body && !content.current?.contains(now);
+          if (to instanceof HTMLElement && !moved) to.focus({ preventScroll: true });
         }}
       >
         {shown.items.map((group, i) => (

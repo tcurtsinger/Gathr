@@ -17,6 +17,7 @@ import { ContextMenu } from './components/ContextMenu';
 import { Corner, useCard } from './components/Corner';
 import { KnownFaces } from './components/Face';
 import type { Picked } from './components/mention';
+import type { Quote } from './components/quote';
 import { RenameChat } from './components/RenameChat';
 import { DeleteConfirm } from './DeleteConfirm';
 import { Designs } from './designs/Designs';
@@ -116,7 +117,9 @@ export function App() {
     if (opened !== 'agents') setAgentsAt(undefined);
   }, [opened]);
   // Each chat's draft and the names picked in it, kept while another chat is open.
-  const drafts = useRef(new Map<string, { text: string; picks: Picked[]; files?: File[] }>());
+  const drafts = useRef(
+    new Map<string, { text: string; picks: Picked[]; files?: File[]; quotes?: Quote[] }>(),
+  );
   const [unsent, setUnsent] = useState<Record<string, Unsent[]>>({});
   const [, redraw] = useState(0);
   const pauses = usePauses();
@@ -424,6 +427,11 @@ export function App() {
     files: drafts.current.get(chat.id)?.files,
     onFiles: (files: File[]) => {
       drafts.current.set(chat.id, { text: '', picks: [], ...drafts.current.get(chat.id), files });
+      redraw((n) => n + 1);
+    },
+    quotes: drafts.current.get(chat.id)?.quotes,
+    onQuotes: (quotes: Quote[]) => {
+      drafts.current.set(chat.id, { text: '', picks: [], ...drafts.current.get(chat.id), quotes });
       redraw((n) => n + 1);
     },
     unsent: unsent[chat.id] ?? [],

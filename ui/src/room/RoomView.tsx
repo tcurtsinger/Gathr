@@ -1,5 +1,5 @@
 import { Plus } from 'lucide-react';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   type Agent,
@@ -18,12 +18,14 @@ import {
 import { AgentPick } from '../components/AgentPick';
 import { ChatMenu } from '../components/ChatMenu';
 import { Composer, type Person } from '../components/Composer';
+import { selectionItem } from '../components/ContextMenu';
 import { useCard } from '../components/Corner';
 import { Face } from '../components/Face';
 import { FileTiles, LocalTile } from '../components/FileTile';
 import { OpenFile, OpenLink } from '../components/files';
 import { kept, type Picked } from '../components/mention';
 import { ProjectPick } from '../components/ProjectPick';
+import { type Quote, withQuotes } from '../components/quote';
 import { StateMark } from '../components/StateMark';
 import { WorkspaceToggle } from '../components/workspace';
 import { linksInGathr } from '../links';
@@ -32,6 +34,7 @@ import { TopLine } from '../TopLine';
 import { AgentsPanel } from './AgentsPanel';
 import { browserMissing } from './pages';
 import { NeedsYou } from './Question';
+import { quotedIn } from './quoting';
 import { type Found, people as peopleOf, Room } from './Room';
 import { useBackground } from './Running';
 import {
@@ -70,6 +73,9 @@ interface Props {
   /** The files added to the draft, kept until Send. */
   files?: File[];
   onFiles: (files: File[]) => void;
+  /** Agents' words quoted in the draft, kept until Send. */
+  quotes?: Quote[];
+  onQuotes: (quotes: Quote[]) => void;
   unsent: Unsent[];
   onUnsent: (update: (list: Unsent[]) => Unsent[]) => void;
   onNamed: () => void;
@@ -177,10 +183,30 @@ export function RoomView(props: Props) {
   const onNote = useCallback((text: string, agent?: string) => latest.current.note(text, agent), []);
   const [id, archived] = [chat.id, !!chat.archived];
   const sendDraft = () => {
+    const sent = withQuotes(props.quotes ?? [], draft, kept(picks));
     onDraft('', []);
     props.onFiles([]);
-    send(draft, to[0]?.id, kept(picks), props.files);
+    props.onQuotes([]);
+    send(sent.text, to[0]?.id, sent.picks, props.files);
   };
+  // Quote puts the words in the box, under their agent's name as the chat shows it, and sends the message to that
+  // agent when the chip offers it; the keys go to the box.
+  const box = useRef<HTMLTextAreaElement>(null);
+  const quote = (agent: string, words: string) => {
+    props.onQuotes([...(props.quotes ?? []), { name: team.name(agent), words }]);
+    if (choices.length > 1 && choices.some((c) => c.id === agent)) setChosen(agent);
+    box.current?.focus();
+  };
+  const quoting = useRef(quote);
+  quoting.current = quote;
+  const canQuote = !archived && !none;
+  useEffect(() => {
+    if (!canQuote) return;
+    return selectionItem((selection) => {
+      const found = quotedIn(selection);
+      return found && { name: 'Quote', run: () => quoting.current(found.agent, found.words) };
+    });
+  }, [canQuote]);
   const column = useRef<HTMLElement>(null);
   const attempt = useCallback(
     (action: () => Promise<unknown>) =>
@@ -370,6 +396,9 @@ export function RoomView(props: Props) {
                   </p>
                 )}
                 <Composer
+                  inputRef={box}
+                  quotes={props.quotes}
+                  onQuotes={props.onQuotes}
                   draft={draft}
                   picks={picks}
                   onDraft={onDraft}

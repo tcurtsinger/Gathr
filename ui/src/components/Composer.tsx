@@ -27,6 +27,8 @@ import { IconButton } from './IconButton';
 import { MentionList, type Person } from './MentionList';
 import { follow, insert, type Picked, typing } from './mention';
 import { NameLayer } from './NameLayer';
+import { Quotes } from './Quotes';
+import type { Quote } from './quote';
 import './composer.css';
 
 export type { Person } from './MentionList';
@@ -63,6 +65,9 @@ interface Props {
   dropOn?: RefObject<HTMLElement | null>;
   /** Takes nothing: there is nobody to send to. */
   off?: boolean;
+  /** Agents' words quoted above the typed ones, kept until Send. */
+  quotes?: readonly Quote[];
+  onQuotes?: (quotes: Quote[]) => void;
 }
 
 const NOBODY: readonly Person[] = [];
@@ -76,9 +81,10 @@ const NONE: readonly Picked[] = [];
 export function Composer(props: Props) {
   const { draft, picks = NONE, onDraft, onSend, onStop, inputRef, hint, people = NOBODY, to } = props;
   const { label: name = 'Message', onClose, files = NO_FILES, onFiles, off, choices, onPick } = props;
+  const { quotes = NO_QUOTES, onQuotes } = props;
   // The chip stands while the message names nobody: names picked with "@" are said as "To Ann and Bo" once typed.
   const chip = !!onPick && !!choices && choices.length > 1 && to?.length === 1 && picks.length === 0 && to[0];
-  const canSend = draft.trim().length > 0 || files.length > 0;
+  const canSend = draft.trim().length > 0 || files.length > 0 || quotes.length > 0;
   // Why the last files added weren't all taken, until the next are.
   const [note, setNote] = useState('');
   const add = (more: File[]) => {
@@ -178,6 +184,7 @@ export function Composer(props: Props) {
     <Frame className="composer" data-thread={onClose ? '' : undefined}>
       {open && <MentionList people={matches} lit={at} onPick={choose} apart={people.some((p) => !p.out)} />}
       <ComposerBar>
+        {quotes.length > 0 && onQuotes && <Quotes quotes={quotes} onQuotes={onQuotes} />}
         {files.length > 0 && (
           <FileTiles>
             {files.map((f, i) => (
@@ -318,6 +325,7 @@ export function Composer(props: Props) {
 }
 
 const NO_FILES: readonly File[] = [];
+const NO_QUOTES: readonly Quote[] = [];
 
 /** A pasted picture with no name gets a plain one. */
 function named(file: File) {
