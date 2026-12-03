@@ -341,7 +341,10 @@ impl Tools {
             }));
         }
         if trees.is_empty() {
-            return Ok("No agent in this chat has a git worktree.".into());
+            return Ok(match team.alone {
+                true => GIVE_A_PATH.into(),
+                false => "No agent in this chat has a git worktree.".into(),
+            });
         }
         let within = match &whole {
             Some(path) => Some(real(path).display().to_string()),
