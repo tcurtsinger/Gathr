@@ -163,14 +163,16 @@ pub struct Said {
 }
 
 /// Said messages (`room::SAID`) in the chats `chat` reaches ([`REACH`]) with every word of `q`, newest
-/// first, Gathr's copies of a message left out: `q` as [`clean`] keeps it, not empty.
+/// first: `q` as [`clean`] keeps it, not empty. Never Gathr's copy of a message or its words to one agent in a
+/// turn (a check, a hand-back), which repeat what was said.
 pub fn said(conn: &Connection, chat: &str, q: &str, limit: usize) -> Result<Vec<Said>, Error> {
     let sql = format!(
         "SELECT m.id, m.chat_id, c.title, m.ts, snippet(message_search, 0, '', '', '…', 40)
          FROM message_search s
          JOIN messages m ON m.rowid = s.rowid
          JOIN chats c ON c.id = m.chat_id
-         WHERE message_search MATCH ?2 AND m.chat_id IN {REACH} AND m.copy_of IS NULL AND {}
+         WHERE message_search MATCH ?2 AND m.chat_id IN {REACH} AND m.copy_of IS NULL
+           AND (m.role != 'gathr' OR m.turn_id IS NULL) AND {}
          ORDER BY s.rowid DESC LIMIT ?3",
         crate::room::SAID
     );
