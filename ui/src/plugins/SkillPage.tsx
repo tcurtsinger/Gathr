@@ -43,8 +43,8 @@ export function SkillPage({ skill, onBack, onFailure, onEnable, onRemove }: Prop
             <p className="plugin-problem">{skill.problem}</p>
           ) : (
             <p className="muted">
-              {skill.description}
-              <AddedBy app={skill.added_by} builtIn={skill.built_in} />
+              {skill.built_in ? `Built in · ${skill.description}` : skill.description}
+              <AddedBy app={skill.added_by} />
             </p>
           )}
         </div>
