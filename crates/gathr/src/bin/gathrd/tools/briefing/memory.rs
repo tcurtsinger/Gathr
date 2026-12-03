@@ -72,6 +72,7 @@ pub(crate) fn told(
         for note in new {
             let by = note.by.as_deref().unwrap_or_default();
             let about = match place {
+                Place::You if by == PERSON => "about themself".to_string(),
                 Place::You => format!("about {}", person.unwrap_or("the person")),
                 Place::Project(_) => "about this project".to_string(),
                 Place::Agent(_) if by == name => "for own work".to_string(),
@@ -142,7 +143,7 @@ mod tests {
             "Kept in Memory since your last turn:\n\
              - Ivo, about this project: Builds need the seed catalogue\n\
              - Ivo, for own work: Run the slow tests last\n\
-             - The person, about the person: Short answers"
+             - The person, about themself: Short answers"
         );
         assert_eq!(
             told(&known, "2026-11-23T00:00:00Z", ("wren", "Wren"), None),
