@@ -1,10 +1,10 @@
 import { ChevronRight, CircleCheck, CircleDashed } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { api, type BoardLine } from '../api';
+import { useCallback, useEffect, useState } from 'react';
+import { api, type Background, type BoardLine } from '../api';
 import { Face } from '../components/Face';
 import { StateMark } from '../components/StateMark';
 import { listen } from '../live';
-import { newestWins } from '../newest';
+import { useNewestWins } from '../newest';
 import './board.css';
 
 const STATES: Record<BoardLine['state'], string> = {
@@ -16,29 +16,46 @@ const STATES: Record<BoardLine['state'], string> = {
 
 /**
  * The chat's board, on the panel's Home: one checklist of the open lines in the order added, then Done folded. Read
- * only. `working` holds the agents with a turn running in this chat: their doing lines' rings turn. A read that fails
- * says nothing: the live socket reloads it.
+ * only. A doing line's ring turns while its owner has a turn running in this chat (`working`) or the line is `busy`.
+ * `background` is the chat's Background list. A read that fails says nothing: the live socket reloads it.
  */
-export function Board({ chat, working }: { chat: string; working: ReadonlySet<string> }) {
+export function Board(props: {
+  chat: string;
+  working: ReadonlySet<string>;
+  background: readonly Background[];
+}) {
+  const { chat, working } = props;
   const [lines, setLines] = useState<BoardLine[] | null>(null);
   const [done, setDone] = useState(false);
   const [open, setOpen] = useState<ReadonlySet<number>>(new Set());
-  useEffect(() => {
-    setDone(false);
-    setOpen(new Set());
-    // A read that started before a live board came can't put older lines back.
-    const newest = newestWins();
-    const load = () =>
+  // A read that started before a live board came can't put older lines back.
+  const newest = useNewestWins();
+  const load = useCallback(
+    () =>
       newest(api.board(chat)).then(
         (b) => setLines(b.lines),
         () => {},
-      );
-    load();
+      ),
+    [chat, newest],
+  );
+  useEffect(() => {
+    setDone(false);
+    setOpen(new Set());
     return listen((event) => {
       if (event.type === 'board' && event.chat === chat) newest(Promise.resolve(event.lines)).then(setLines);
       if (event.type === 'lagged') load();
     });
-  }, [chat]);
+  }, [chat, newest, load]);
+  // `busy` changes with no board event: read the board again when a turn starts or ends, and when a wait or a
+  // background command starts or ends.
+  const atWork = [
+    [...working].sort().join(),
+    props.background.flatMap((b) => (b.ended ? [] : [b.id])).join(),
+  ].join('|');
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each change of what is at work reads the board again
+  useEffect(() => {
+    load();
+  }, [load, atWork]);
   if (!lines) return null;
   const toggle = (id: number) => {
     const next = new Set(open);
@@ -49,7 +66,7 @@ export function Board({ chat, working }: { chat: string; working: ReadonlySet<st
     <Line
       key={line.id}
       line={line}
-      spin={working.has(line.owner)}
+      spin={working.has(line.owner) || line.busy}
       open={open.has(line.id)}
       onToggle={toggle}
     />

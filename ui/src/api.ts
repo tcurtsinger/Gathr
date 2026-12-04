@@ -235,10 +235,9 @@ export interface Stay {
   change: 'joined' | 'left';
   time: string;
 }
-
 export type ChatMark = 'needs_you' | 'cant_run' | 'working';
 
-/** A piece of work on a chat's board, set by its agents. `owner` is an agent's id, `name` its name; `note` is where it stands. */
+/** A piece of work on a chat's board, set by its agents. `owner` is an agent's id, `name` its name; `note` is where it stands. `busy`: its owner's wait or background command runs. */
 export interface BoardLine {
   id: number;
   owner: string;
@@ -246,6 +245,7 @@ export interface BoardLine {
   text: string;
   state: 'to_do' | 'doing' | 'in_review' | 'done';
   note: string | null;
+  busy: boolean;
 }
 
 /** A folder at the top of a chat's tree: the project's own, Shared, or an agent's for this chat. */

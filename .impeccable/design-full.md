@@ -318,7 +318,7 @@ other file opens as a tab. An @Name of the chat's agents in an agent's words is 
 The chat's sidebar (`ui/src/room/Sidebar.tsx`) is tabs, each view opened from its shortcut in the top line: Task board
 (the board: one checklist of the open lines in the order added, each on one line: a mark for its state, its name cut
 with an ellipsis, its owner's face; no colour says a state, the mark's shape does: to do a dashed circle, doing the
-Working ring that turns only while its owner has a turn running, in review a tick in an open circle, both in the text's
+Working ring that turns only while its owner has a turn running, a wait open or a background command running, in review a tick in an open circle, both in the text's
 colour, done a tick in a filled muted disc under Done (N), folded; a line with a note opens to show the whole name and the note; No work yet), Files (Find file at its top,
 then the tree), Designs, Changes, Browser (lucide's Globe, shown only while no page is open), Computer (lucide's
 Monitor) and Background, then a tab per open browser page (the globe and its title), per terminal and per open file

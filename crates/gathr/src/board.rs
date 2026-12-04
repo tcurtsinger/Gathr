@@ -88,16 +88,23 @@ pub fn set(conn: &Connection, chat: &str, by: &str, change: Change) -> Result<Va
     lines(conn, chat)
 }
 
-/// `chat`'s board, in the order its lines were added, each with its owner's name.
+/// Whether the owner of board line `b` has something of its own at work between its turns: its engine runs a
+/// background command, or it has a wait open in the line's chat. The window's ring and the nudge (`nudge`) read it.
+pub(crate) const AT_WORK: &str =
+    "(EXISTS (SELECT 1 FROM background g JOIN turns t ON t.id = g.turn_id WHERE t.agent_id = b.owner)
+      OR EXISTS (SELECT 1 FROM checked_waits w WHERE w.chat_id = b.chat_id AND w.agent_id = b.owner AND w.ended_ts IS NULL))";
+
+/// `chat`'s board, in the order its lines were added, each with its owner's name and whether it is `busy` (`AT_WORK`).
 pub fn lines(conn: &Connection, chat: &str) -> Result<Value, Error> {
-    let mut statement = conn.prepare_cached(
-        "SELECT b.id, b.owner, COALESCE(a.name, 'An agent'), b.text, b.state, b.note FROM board_lines b
-         LEFT JOIN agents a ON a.id = b.owner WHERE b.chat_id = ?1 ORDER BY b.id",
-    )?;
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT b.id, b.owner, COALESCE(a.name, 'An agent'), b.text, b.state, b.note, {AT_WORK} FROM board_lines b
+         LEFT JOIN agents a ON a.id = b.owner WHERE b.chat_id = ?1 ORDER BY b.id"
+    ))?;
     let rows = statement.query_map([chat], |r| {
         let (id, owner, name): (i64, String, String) = (r.get(0)?, r.get(1)?, r.get(2)?);
         let (text, state, note): (String, String, Option<String>) = (r.get(3)?, r.get(4)?, r.get(5)?);
-        Ok(json!({ "id": id, "owner": owner, "name": name, "text": text, "state": state, "note": note }))
+        let busy: bool = r.get(6)?;
+        Ok(json!({ "id": id, "owner": owner, "name": name, "text": text, "state": state, "note": note, "busy": busy }))
     })?;
     Ok(Value::Array(rows.collect::<rusqlite::Result<_>>()?))
 }
@@ -200,9 +207,20 @@ mod tests {
         assert_eq!(
             board,
             json!([
-                { "id": 1, "owner": "ann", "name": "Ann", "text": "Export", "state": "in_review", "note": "PR 12, csv only" },
-                { "id": 2, "owner": "bo", "name": "Bo", "text": "Help line", "state": "doing", "note": null },
+                { "id": 1, "owner": "ann", "name": "Ann", "text": "Export", "state": "in_review", "note": "PR 12, csv only",
+                  "busy": false },
+                { "id": 2, "owner": "bo", "name": "Bo", "text": "Help line", "state": "doing", "note": null, "busy": false },
             ])
+        );
+        conn.execute_batch(
+            "INSERT INTO checked_waits (id, chat_id, agent_id, what, check_cmd, folder, minutes, then_do, started_ts, until_ts)
+             VALUES ('w', 'c', 'bo', 'CI', 'exit 1', '.', 5, 'Merge', 0, 1);",
+        )
+        .unwrap();
+        let board = lines(&conn, "c").unwrap();
+        assert_eq!(
+            (&board[0]["busy"], &board[1]["busy"]),
+            (&json!(false), &json!(true))
         );
         set(&conn, "c", "bo", noted("")).unwrap();
         assert_eq!(lines(&conn, "c").unwrap()[0]["note"], Value::Null);

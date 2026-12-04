@@ -277,6 +277,7 @@ const board: BoardLine[] = [
     text: 'Export from the service',
     state: 'done',
     note: 'Merged in PR 12.',
+    busy: false,
   },
   {
     id: 2,
@@ -285,9 +286,18 @@ const board: BoardLine[] = [
     text: 'Export button',
     state: 'doing',
     note: 'In ExportBar.tsx; csv works, xlsx next.',
+    busy: false,
   },
-  { id: 3, owner: 'ann', name: 'Ann', text: 'Column picker', state: 'to_do', note: null },
-  { id: 4, owner: 'mira', name: 'Mira', text: 'Help line for the export', state: 'to_do', note: null },
+  { id: 3, owner: 'ann', name: 'Ann', text: 'Column picker', state: 'to_do', note: null, busy: false },
+  {
+    id: 4,
+    owner: 'mira',
+    name: 'Mira',
+    text: 'Help line for the export',
+    state: 'to_do',
+    note: null,
+    busy: false,
+  },
 ];
 // Ann works Calculator on the computer (#off: computer use is off). Pause flips here.
 const step = (min: number, tool: string, target: string | null, text: string | null = null) => ({
