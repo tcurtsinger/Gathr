@@ -36,6 +36,8 @@ export function NewProject({ open, agents, projects, proposal, onClose, onCreate
   const [folder, setFolder] = useState('');
   const [seats, setSeats] = useState<Seat[]>([]);
   const [failure, setFailure] = useState<Failure | null>(null);
+  // Setting git up on a big folder takes a while: one Create at a time.
+  const [busy, setBusy] = useState(false);
   // What a proposal filled in, and cleared again once its form closes.
   const [filled, setFilled] = useState<Proposing | null>(null);
   if ((proposal ?? null) !== filled) {
@@ -86,19 +88,24 @@ export function NewProject({ open, agents, projects, proposal, onClose, onCreate
 
   const create = (e: FormEvent) => {
     e.preventDefault();
-    if (!ready) return;
+    if (!ready || busy) return;
+    setBusy(true);
     const asked = { name: name.trim(), folder: folder.trim(), members: seats, ...(init && { init: true }) };
+    const done = () => setBusy(false);
     if (proposal) {
-      api.makeProject(proposal.message, asked).then(onClose, setFailure);
+      api.makeProject(proposal.message, asked).then(onClose, setFailure).finally(done);
       return;
     }
-    api.addProject(asked).then((project) => {
-      setName('');
-      setFolder('');
-      setSeats([]);
-      setFailure(null);
-      onCreated(project);
-    }, setFailure);
+    api
+      .addProject(asked)
+      .then((project) => {
+        setName('');
+        setFolder('');
+        setSeats([]);
+        setFailure(null);
+        onCreated(project);
+      }, setFailure)
+      .finally(done);
   };
 
   return (
@@ -134,7 +141,7 @@ export function NewProject({ open, agents, projects, proposal, onClose, onCreate
           <Button type="button" variant="outline" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" disabled={!ready}>
+          <Button type="submit" disabled={!ready || busy}>
             {setUp === 'folder'
               ? 'Create folder and project'
               : setUp === 'git'
