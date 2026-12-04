@@ -58,10 +58,12 @@ pub fn routes() -> Router<Arc<State>> {
         .route("/api/remote/{id}", delete(remove))
         .route("/api/remote/shared", get(shared))
         .route("/api/chats/{chat}/remote", post(share))
+        .merge(crate::remote_view::routes())
 }
 
 pub struct Remote {
-    chats: Arc<Chats>,
+    pub chats: Arc<Chats>,
+    pub view: crate::remote_view::View,
     /// Serves a paired computer's streams with this service's own API: set at the start.
     server: OnceLock<Server>,
     name: String,
@@ -108,9 +110,10 @@ struct Hello {
 }
 
 impl Remote {
-    pub fn new(chats: Arc<Chats>) -> Arc<Remote> {
+    pub fn new(chats: Arc<Chats>, view: crate::remote_view::View) -> Arc<Remote> {
         Arc::new(Remote {
             chats,
+            view,
             server: OnceLock::new(),
             name: remote::this_name(),
             endpoint: Default::default(),
@@ -303,7 +306,9 @@ impl Remote {
         let mut shared = self.lock();
         let peer = shared.peers.entry(id).or_default();
         if peer.keeping.is_none() {
-            let touch = tokio::spawn(self.clone().touch(ep.clone(), id, peer.back.clone()));
+            let touch = self.clone().touch(ep.clone(), id, peer.back.clone());
+            let door = crate::remote_view::door(self.clone(), id);
+            let touch = tokio::spawn(async move { tokio::join!(touch, door) });
             peer.keeping = Some(touch.abort_handle());
         }
     }
@@ -314,7 +319,7 @@ impl Remote {
             if let Ok(conn) = ep.connect(EndpointAddr::new(id), REMOTE).await {
                 let began = Instant::now();
                 self.reached(id, Some(conn.clone()));
-                conn.closed().await;
+                crate::remote_view::ask(&self, id, &conn).await;
                 self.reached(id, None);
                 // One closed at once, as a computer that no longer has this one paired does, waits longer each time.
                 if began.elapsed() > LAST_RETRY {
@@ -327,6 +332,11 @@ impl Remote {
             }
             wait = (wait * 2).min(LAST_RETRY);
         }
+    }
+
+    /// The connection to a paired computer, while it can be reached.
+    pub fn out(&self, id: &EndpointId) -> Option<Connection> {
+        self.lock().peers.get(id)?.out.clone()
     }
 
     fn reached(&self, id: EndpointId, out: Option<Connection>) {
