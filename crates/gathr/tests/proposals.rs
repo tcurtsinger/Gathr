@@ -355,8 +355,8 @@ fn a_project_in_a_new_folder_is_made_with_its_folder() {
     std::fs::write(&go, "").unwrap();
 }
 
-/// A change to a project with an agent the person doesn't have yet adds it on the team when saved, once; when its name
-/// was taken in between, Save changes nothing at all.
+/// A change to a project with an agent the person doesn't have yet adds it on the team when saved, once, and to the
+/// project's chats where it fits; when its name was taken in between, Save changes nothing at all.
 #[test]
 fn a_project_change_with_a_new_agent_saves_it_once_or_nothing() {
     let data = TempDir::new();
@@ -389,15 +389,46 @@ fn a_project_change_with_a_new_agent_saves_it_once_or_nothing() {
 
     // Rue is proposed new, then the person adds an agent called Rue themselves: Save changes nothing.
     let account = rows(&data.0, "SELECT account_id AS a FROM agents LIMIT 1")[0]["a"].clone();
-    add_agent(&service, account.as_str().unwrap(), "Rue");
+    let account = account.as_str().unwrap();
+    let rue_id = add_agent(&service, account, "Rue");
     let refused = service.send("POST", &rue, json!({}));
     assert_eq!(refused.status, 409, "{}", refused.body);
     assert!(refused.body.contains("Rue"), "{}", refused.body);
     assert_eq!(count("SELECT count(*) AS n FROM agents"), 3);
     assert_eq!(count(&members), 1);
 
+    // Ivy joins the project's open chat as a member, not an archived one nor a full one.
+    let in_larder = || {
+        let made = service.send("POST", "/api/chats", json!({ "project": larder }));
+        made.json()["id"].as_str().unwrap().to_string()
+    };
+    let (open, shut, full) = (in_larder(), in_larder(), in_larder());
+    let archived = service.call("POST", &format!("/api/chats/{shut}/archive"));
+    assert_eq!(archived.status, 200, "{}", archived.body);
+    let (bo, cy) = (
+        add_agent(&service, account, "Bo"),
+        add_agent(&service, account, "Cy"),
+    );
+    let five =
+        [&ids[1], &ids[0], &rue_id, &bo, &cy].map(|a| json!({ "agent": a, "role": "member" }));
+    let mut five = five.to_vec();
+    five[0]["role"] = json!("supervisor");
+    let filled = service.send(
+        "PATCH",
+        &format!("/api/chats/{full}"),
+        json!({ "members": five }),
+    );
+    assert_eq!(filled.status, 200, "{}", filled.body);
+
     let saved = service.send("POST", &ivy, json!({}));
     assert_eq!(saved.status, 200, "{}", saved.body);
+    let ivy_in = |chat: &str| {
+        count(&format!(
+            "SELECT count(*) AS n FROM chat_members m JOIN agents a ON a.id = m.agent_id
+             WHERE m.chat_id = '{chat}' AND a.name = 'Ivy' AND m.role = 'member'"
+        ))
+    };
+    assert_eq!([ivy_in(&open), ivy_in(&shut), ivy_in(&full)], [1, 0, 0]);
     let again = service.send("POST", &ivy, json!({}));
     assert_eq!(again.status, 409, "{}", again.body);
     assert_eq!(

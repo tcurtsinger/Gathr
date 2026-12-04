@@ -518,11 +518,13 @@ pub fn find_project_change(
     proposed(conn, message, "project_change")
 }
 
-/// What saving a project change did: the agents added, the proposal's block as it is now, and the chat it is in.
+/// What saving a project change did: the agents added, the proposal's block as it is now, the chat it is in, and the
+/// project's chats its new teammates joined.
 pub struct Saving {
     pub agents: Vec<Agent>,
     pub block: Value,
     pub proposed_in: String,
+    pub joined: crate::projects::Joined,
 }
 
 /// Saves the project change proposed in `message` as `change` says (checked already, a new agent's seat named by its
@@ -548,9 +550,9 @@ pub fn save_project_change(
         p.to.team = seats_of(team);
         p.new_agents = kept;
     }
-    if !crate::projects::apply(&tx, &p.project, &change)? {
+    let Some(joined) = crate::projects::apply(&tx, &p.project, &change)? else {
         return Err(Error::Refused("The project is gone.".into()));
-    }
+    };
     p.saved = true;
     store::set_message_body(&tx, message, &p.body())?;
     let block = store::message(&tx, message)?;
@@ -560,6 +562,7 @@ pub fn save_project_change(
         agents: added,
         block,
         proposed_in,
+        joined,
     })
 }
 

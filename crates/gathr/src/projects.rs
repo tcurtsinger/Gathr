@@ -1,5 +1,6 @@
 //! Projects (F8b): a name, a git folder and a team of agents with their roles. A new chat made in a
-//! project copies its folder and team; the chat's own are what count after that (0028).
+//! project copies its folder and team; the chat's own are what count after that (0028), but an
+//! agent added to the team also joins the project's chats that aren't archived.
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -69,23 +70,30 @@ pub fn taken(conn: &Connection, name: &str) -> Result<bool, Error> {
     Ok(conn.query_row(sql, [crate::accounts::key(name)], |r| r.get(0))?)
 }
 
+/// Each chat an agent new to a project's team joined, with the chat's agents after.
+pub type Joined = Vec<(String, Vec<Member>)>;
+
 /// Saves what `change` sets, in one step: `None` when there's no such project.
-pub fn update(conn: &mut Connection, id: &str, change: Change) -> Result<Option<Project>, Error> {
+pub fn update(
+    conn: &mut Connection,
+    id: &str,
+    change: Change,
+) -> Result<Option<(Project, Joined)>, Error> {
     let tx = conn.transaction()?;
-    if !apply(&tx, id, &change)? {
+    let Some(joined) = apply(&tx, id, &change)? else {
         return Ok(None);
-    }
+    };
     tx.commit()?;
-    get(conn, id)
+    Ok(get(conn, id)?.map(|project| (project, joined)))
 }
 
-/// `update` within the caller's transaction: false when there's no such project.
-pub fn apply(conn: &Connection, id: &str, change: &Change) -> Result<bool, Error> {
+/// `update` within the caller's transaction: `None` when there's no such project.
+pub fn apply(conn: &Connection, id: &str, change: &Change) -> Result<Option<Joined>, Error> {
     let found: Option<String> = conn
         .query_row("SELECT id FROM projects WHERE id = ?1", [id], |r| r.get(0))
         .optional()?;
     if found.is_none() {
-        return Ok(false);
+        return Ok(None);
     }
     if let Some(name) = &change.name {
         let renamed = conn.execute(
@@ -100,11 +108,43 @@ pub fn apply(conn: &Connection, id: &str, change: &Change) -> Result<bool, Error
             params![id, folder],
         )?;
     }
+    let mut joined = Vec::new();
     if let Some(team) = &change.team {
+        let mut was =
+            conn.prepare_cached("SELECT agent_id FROM project_members WHERE project_id = ?1")?;
+        let was: Vec<String> = was
+            .query_map([id], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
         conn.execute("DELETE FROM project_members WHERE project_id = ?1", [id])?;
         seat(conn, id, team)?;
+        let new: Vec<&str> = (team.iter().map(|(agent, _)| agent.as_str()))
+            .filter(|agent| !was.iter().any(|w| w == agent))
+            .collect();
+        joined = join_chats(conn, id, &new)?;
     }
-    Ok(true)
+    Ok(Some(joined))
+}
+
+/// The agents new to the project's team join its chats that aren't archived, as members, where they fit.
+fn join_chats(conn: &Connection, id: &str, new: &[&str]) -> Result<Joined, Error> {
+    let sql =
+        "SELECT id FROM chats WHERE project_id = ?1 AND archived_ts IS NULL ORDER BY created_ts";
+    let mut chats = conn.prepare_cached(sql)?;
+    let chats: Vec<String> = chats
+        .query_map([id], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let mut joined = Vec::new();
+    for chat in chats {
+        let mut seated = false;
+        for agent in new {
+            seated |= crate::team::seat(conn, &chat, agent)?;
+        }
+        if seated {
+            let members = crate::team::members(conn, &chat)?;
+            joined.push((chat, members));
+        }
+    }
+    Ok(joined)
 }
 
 /// The write, or refused when it hit the name's own constraint (a trigger's abort is a constraint

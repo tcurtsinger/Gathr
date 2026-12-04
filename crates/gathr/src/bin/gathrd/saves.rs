@@ -123,6 +123,9 @@ async fn project(s: &Arc<State>, t: &Trace, message: String, p: ProjectChange) -
         crate::agents::record(s, t, "add", agent);
     }
     crate::projects::changed(s, &p.project, event);
+    for (chat, members) in saved.joined {
+        crate::team::changed(s, t, &chat, members);
+    }
     s.chats
         .publish(json!({ "type": "message", "chat": saved.proposed_in, "message": saved.block }));
     Ok(Json(json!({ "message": saved.block })))
