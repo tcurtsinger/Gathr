@@ -249,7 +249,8 @@ impl Chats {
         let Some(&(stamp, when)) = refused.get(folder) else {
             return false;
         };
-        // An Antigravity key lives in Gathr's database: only a new one ([`Self::forgive`]) lets it go.
+        // An Antigravity key lives in Gathr's database, and agy's Google sign-in is never read: only a new sign-in
+        // ([`Self::forgive`]) lets it go.
         let kept = stamp.is_some() || !cfg!(target_os = "macos") || antigravity(folder);
         if login_stamp(folder) == stamp && (kept || when.elapsed() < REFUSED_RETRY) {
             return true;
@@ -648,19 +649,25 @@ impl Chats {
             return (gathr::codex::login::status(&folder), None);
         }
         if antigravity(&folder) {
-            // Its key is sealed in the account's row, the folder's parent named by the account's id.
+            // Only the account's kind tells a key, sealed in its row, from a Google sign-in agy keeps in the folder.
+            // The folder's parent is named by the account's id.
             let id = folder.parent().and_then(Path::file_name);
             let id = id
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            let sealed = self
-                .writer
-                .call(move |conn| accounts::sealed(conn, &id))
-                .await;
-            return match sealed {
-                Some(Ok(Some(_))) => (Login::SignedIn, None),
-                Some(Ok(None)) => (Login::SignedOut, None),
-                _ => (Login::Unknown, None),
+            let read = self.writer.call(move |conn| {
+                Ok::<_, gathr::Error>((accounts::get(conn, &id)?, accounts::sealed(conn, &id)?))
+            });
+            let signed_in = match read.await {
+                Some(Ok((Some(account), _))) if !account.gemini() => {
+                    gathr::antigravity::signed_in(&folder)
+                }
+                Some(Ok((_, sealed))) => sealed.is_some(),
+                _ => return (Login::Unknown, None),
+            };
+            return match signed_in {
+                true => (Login::SignedIn, None),
+                false => (Login::SignedOut, None),
             };
         }
         let (copy, now_ms) = (self.copy(), gathr::ids::now_us() / 1000);

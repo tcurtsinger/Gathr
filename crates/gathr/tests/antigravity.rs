@@ -18,12 +18,6 @@ fn gemini(
     ];
     all.extend_from_slice(env);
     let service = TestService::with_engine(&data.0, &all);
-    let kindless = service.send(
-        "POST",
-        "/api/accounts",
-        json!({"engine":"antigravity", "name":"Team"}),
-    );
-    assert_eq!(kindless.status, 400, "{}", kindless.body);
     let added = service.send(
         "POST",
         "/api/accounts",
@@ -31,6 +25,15 @@ fn gemini(
     );
     assert_eq!(added.status, 200, "{}", added.body);
     assert_eq!(added.json()["login"], "signed_out", "{}", added.body);
+    // One that signs in with Google reads signed out until agy has signed it in. Added after, so chats stay on the
+    // Gemini one.
+    let google = service.send(
+        "POST",
+        "/api/accounts",
+        json!({"engine":"antigravity", "name":"Google"}),
+    );
+    assert_eq!(google.status, 200, "{}", google.body);
+    assert_eq!(google.json()["login"], "signed_out", "{}", google.body);
     let id = added.json()["id"].as_str().unwrap().to_string();
     (service, id, keys)
 }

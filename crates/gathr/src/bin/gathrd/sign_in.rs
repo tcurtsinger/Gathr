@@ -28,7 +28,9 @@ use crate::turns::CLOSE_GRACE;
 /// How long Claude Code has to print its sign-in page (it took 0.2 s in task 893).
 mod codex;
 pub mod gemini;
+mod google;
 pub use codex::log_out as codex_log_out;
+pub use google::log_out as google_log_out;
 
 const PAGE_WAIT: Duration = Duration::from_secs(30);
 
@@ -183,6 +185,9 @@ async fn start(
     if account.engine == "codex" {
         let device = body.is_some_and(|b| b.0["device"] == true);
         return codex::start(s, t, account, device).await;
+    }
+    if account.engine == "antigravity" {
+        return google::start(s, t, account).await;
     }
     let sign_in = s.sign_ins.get(&account.id);
     let cancels = sign_in.running.lock().expect("never poisoned").cancels;
@@ -432,6 +437,10 @@ async fn code(
     if account.gemini() {
         return Err(failed(StatusCode::CONFLICT, "Give the API key", &t.0));
     }
+    if account.engine == "antigravity" {
+        let why = "Antigravity sign-in finishes in the browser";
+        return Err(failed(StatusCode::CONFLICT, why, &t.0));
+    }
     let code = body.code.trim().to_string();
     let running = s
         .sign_ins
@@ -467,7 +476,7 @@ async fn sign_out(
     let account = find(&s, &t, &account, "Sign out failed").await?;
     s.sign_ins.get(&account.id).cancel().await;
     let started = Instant::now();
-    let done = log_out(&s, &account.folder(&s.data)).await;
+    let done = log_out(&s, &account).await;
     let why = done.as_ref().err().map(String::as_str);
     record_as(&s, "sign_out", &account.id, &t.0, why, started).await;
     s.chats.publish(json!({ "type": "accounts" }));
@@ -494,12 +503,16 @@ pub async fn pass_gate(s: &State, folder: &std::path::Path) -> Result<login::Hol
     }
 }
 
-pub async fn log_out(s: &State, folder: &std::path::Path) -> Result<(), String> {
-    if crate::chats::antigravity(folder) {
-        let id = folder.parent().and_then(std::path::Path::file_name);
-        return gemini::log_out(s, &id.unwrap_or_default().to_string_lossy()).await;
+async fn log_out(s: &State, account: &gathr::accounts::Account) -> Result<(), String> {
+    if account.gemini() {
+        return gemini::log_out(s, &account.id).await;
     }
-    if folder.file_name().is_some_and(|n| n == "codex") {
+    let folder = &account.folder(&s.data);
+    if account.engine == "antigravity" {
+        let _gate = pass_gate(s, folder).await?;
+        return google::log_out(s, folder).await;
+    }
+    if account.engine == "codex" {
         let _gate = pass_gate(s, folder).await?;
         return codex::log_out(s, folder).await;
     }

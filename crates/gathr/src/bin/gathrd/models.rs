@@ -105,7 +105,7 @@ pub async fn list(s: &State, trace: &str, account: &Account) -> Result<Value, St
             ask_codex(s, &program, &folder, account.bedrock()).await
         }
         Ok(program) if account.engine == "antigravity" => {
-            ask_antigravity(s, &program, &folder, &account.id).await
+            ask_antigravity(s, &program, &folder, account).await
         }
         Ok(program) => ask(s, &program, &folder).await,
         Err(why) => Err(why),
@@ -328,21 +328,26 @@ async fn ask_codex(
     answer
 }
 
-/// agy signed in with the account's key opens a session in an empty folder of the account's, and lists what that
-/// session may run on.
+/// agy signed in, with the account's key or its Google sign-in, opens a session in an empty folder of the account's,
+/// and lists what that session may run on.
 async fn ask_antigravity(
     s: &State,
     program: &std::path::Path,
     folder: &std::path::Path,
-    id: &str,
+    account: &Account,
 ) -> Result<Value, String> {
-    let key = crate::sign_in::gemini::unsealed(&s.writer, id).await?;
+    let key = match account.gemini() {
+        true => Some(crate::sign_in::gemini::unsealed(&s.writer, &account.id).await?),
+        false => None,
+    };
     let mut gate = crate::sign_in::pass_gate(s, folder).await?;
     let mut client = gathr::antigravity::client::Client::start(program, folder).await?;
     let empty = folder.join("models");
     let asked = async {
         std::fs::create_dir_all(&empty).map_err(|e| e.to_string())?;
-        client.authenticate(&key).await?;
+        if let Some(key) = &key {
+            client.authenticate(key).await?;
+        }
         let opened = client
             .request("session/new", json!({ "cwd": empty, "mcpServers": [] }))
             .await?;

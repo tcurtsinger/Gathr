@@ -1,11 +1,14 @@
-//! Google's Antigravity CLI (`agy`), driven over the Agent Client Protocol (`agy acp`) and signed in with a Gemini
-//! API key that Gathr keeps sealed in the account's row: agy is given it at each start and keeps none itself.
+//! Google's Antigravity CLI (`agy`), driven over the Agent Client Protocol (`agy acp`). An account signs in with
+//! Google, which agy does itself and keeps in the account's folder, or with a Gemini API key that Gathr keeps sealed
+//! in the account's row: agy is given it at each start and keeps none itself.
 
 pub mod acp;
 pub mod client;
 pub mod command;
 pub mod copies;
 pub mod models;
+
+use std::path::Path;
 
 use serde_json::{Value, json};
 
@@ -24,4 +27,16 @@ pub fn key(id: &str, sealed: &[u8]) -> Result<String, Error> {
         Some(key) => Ok(key.to_string()),
         None => Err(Error::Other("The account's key wasn't readable".into())),
     }
+}
+
+/// Whether agy keeps a Google sign-in in the account's folder: its note of how the folder last signed in, the one
+/// file of agy's Gathr reads. agy 1.5.23 writes `{"methodId":"oauth-personal"}` there on a Google sign-in, and its
+/// `logout` deletes the file (run).
+pub fn signed_in(folder: &Path) -> bool {
+    let note = folder.join("antigravity-cli/cache/acp-auth-state.json");
+    let note: Value = std::fs::read(note)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    note["methodId"] == "oauth-personal"
 }

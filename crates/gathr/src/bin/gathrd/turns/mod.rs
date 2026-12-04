@@ -80,6 +80,8 @@ struct Assignment {
     engine: String,
     /// A Codex account on Amazon Bedrock.
     bedrock: bool,
+    /// An Antigravity account on a Gemini API key.
+    gemini: bool,
     folder: PathBuf,
     model: Option<String>,
     effort: Option<String>,
@@ -804,6 +806,7 @@ impl Task {
                   plugins| Assignment {
             folder: account.folder(&self.chats.data),
             bedrock: account.bedrock(),
+            gemini: account.gemini(),
             account: account.id,
             engine: account.engine,
             agent,

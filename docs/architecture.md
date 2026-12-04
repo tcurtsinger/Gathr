@@ -39,8 +39,9 @@ The turn boundary uses a `Driver` enum and shared `Frame` values, not the origin
 Gathr owns and updates the engine copies; an installed app waits for its checked copy of Claude Code or Codex.
 Each account has its own `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or agy `--gemini-dir`, never a copied personal login. An
 Amazon Bedrock account is a Codex account of kind `bedrock`, signed in with an API key Codex keeps in its folder,
-running Ergo 1.0. A Gemini account is an Antigravity account of kind `gemini`: its API key is sealed in the account's
-row (`accounts.sealed`, migration 0094) and given to agy at each start, and its copy is fetched only while one exists.
+running Ergo 1.0. An Antigravity account signs in with Google, which agy does and keeps in its folder, or is of kind
+`gemini`: its API key is sealed in the account's row (`accounts.sealed`, migration 0094) and given to agy at each
+start. agy's copy is fetched only while an Antigravity account exists.
 Agents select an account, live model/effort options and an approval mode. Account isolation and gates are built;
 a background login watcher is not built yet. The account's own connectors and MCP tools stay off, and
 Codex's plugins and apps: an agent gets the tools and skills added in Gathr.
