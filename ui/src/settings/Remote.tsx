@@ -42,7 +42,7 @@ export function RemoteControl() {
     });
   }, []);
   return (
-    <Page title="Remote control" line="Use this computer’s chats from your other computer.">
+    <Page title="Remote control" line="Use your chats from another computer.">
       {remote && remote.computers.length > 0 && (
         <ul className="settings-rows settings-top">
           {remote.computers.map((c) => (
@@ -98,13 +98,15 @@ function AddComputer({ opener, onClose }: { opener: HTMLElement | null; onClose:
   return (
     <Dialog open title="Add a computer" onClose={onClose} opener={opener} className="remote-add">
       <form className="tool-form" onSubmit={pair}>
-        <p>Copy this computer’s code into Gathr on the other one. It works once, for 10 minutes.</p>
-        <div className="remote-code">
-          <code>{code}</code>
-          {code && <CopyButton text={code} label="Copy" />}
+        <div className="agent-field">
+          This computer’s code
+          <div className="remote-code">
+            <code>{code}</code>
+            {code && <CopyButton text={code} label="Copy" />}
+          </div>
         </div>
         <label className="agent-field">
-          Or paste the other computer’s code
+          Other computer’s code
           <input
             value={pasted}
             onChange={(e) => setPasted(e.target.value)}
