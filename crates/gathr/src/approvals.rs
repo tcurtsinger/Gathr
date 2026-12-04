@@ -21,10 +21,13 @@ pub const OUTSIDE: &str = "it writes outside the agent's folders";
 /// `folders` are where it writes without asking, the engine's own first: a relative path is in it.
 /// `data` is Gathr's data folder, never written without asking, though a link in a folder leads
 /// there: only the engine's own folder when it's one `from_before` the agent folder (0034).
+/// `shell` is the folder the engine says its shell is in, when it says: a command with no `cd`
+/// is read as run there, else in the engine's own folder.
 pub async fn ask(
     tool: &str,
     input: &Value,
     folders: &[PathBuf],
+    shell: Option<&Path>,
     data: &Path,
     from_before: bool,
 ) -> Option<&'static str> {
@@ -50,8 +53,9 @@ pub async fn ask(
             if !runs_push(tool, input) || !pushes_risky(command) {
                 return None;
             }
-            let own = folders.first();
-            let deletes = own.and_then(|own| deletions(command, tool == "PowerShell", own));
+            let own = folders.first().map(PathBuf::as_path);
+            let from = shell.filter(|s| s.is_dir()).or(own);
+            let deletes = from.and_then(|from| deletions(command, tool == "PowerShell", from));
             // Claude Code gives its hook 30 s, and blocks the command past them.
             let merged = match deletes {
                 Some(d) => tokio::time::timeout(MERGED_LIMIT, all_merged(d, folders)).await,
@@ -490,7 +494,7 @@ mod tests {
             .enable_all()
             .build()
             .unwrap();
-        runtime.block_on(super::ask(tool, input, folders, data, from_before))
+        runtime.block_on(super::ask(tool, input, folders, None, data, from_before))
     }
 
     /// A path from its parts under this computer's kind of root.

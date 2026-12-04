@@ -76,10 +76,13 @@ async fn pre_tool_use(
     use gathr::approvals::{GATHR_ASKS, OUTSIDE};
     let tool = input["tool_name"].as_str().unwrap_or("");
     let tool_input = &input["tool_input"];
+    // Claude Code's hook input names a `cwd`.
+    let shell = input["cwd"].as_str().map(std::path::Path::new);
     let asked = gathr::approvals::ask(
         tool,
         tool_input,
         &caller.folders,
+        shell,
         s.chats.data.path(),
         caller.from_before,
     )

@@ -67,7 +67,8 @@ impl Task {
         let Some(path) = gathr::approvals::written(tool, input, folders) else {
             return;
         };
-        let asked = gathr::approvals::ask(tool, input, folders, data, caller.from_before).await;
+        let asked =
+            gathr::approvals::ask(tool, input, folders, None, data, caller.from_before).await;
         let cover = (asked == Some(gathr::approvals::OUTSIDE)).then_some(path);
         if let Some(cover) = cover.and_then(|p| gathr::approvals::cover(&p)) {
             self.chats.cover(caller.agent, caller.chat, cover);

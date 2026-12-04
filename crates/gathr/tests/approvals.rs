@@ -321,6 +321,22 @@ fn only_a_risky_push_asks() {
     ] {
         assert_eq!(decision(asks), "ask", "{asks}");
     }
+    // With no `cd`, the command is read as run where the engine says its shell is: a checkout
+    // that pushes somewhere else asks.
+    let from = |cwd: &str| {
+        let body = json!({ "hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": cwd,
+            "tool_input": { "command": "git push -q origin --delete room/gone" } });
+        let auth = format!("Bearer {token}");
+        let headers = [
+            ("Authorization", auth.as_str()),
+            ("Content-Type", "application/json"),
+        ];
+        let answer = gathr::http::post(service.info.port, "/hook", &headers, &body.to_string());
+        answer.unwrap().json()["hookSpecificOutput"]["permissionDecision"].clone()
+    };
+    assert_eq!(from(&other_dir), Value::Null);
+    let elsewhere = data.0.join("elsewhere.git").display().to_string();
+    assert_eq!(from(&elsewhere), "ask");
 
     let (ok, trace) = gathr(&data.0, &["diag", "trace", &reference]);
     let trace = trace.to_string();
