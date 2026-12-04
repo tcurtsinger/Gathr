@@ -43,7 +43,7 @@ impl Task {
         }
         let turn = turn.ids.turn.clone();
         if allow {
-            self.cover(&tool, &input, site);
+            self.cover(&tool, &input, site).await;
         }
         let Some(answer) = self.driver.approval(request_id, allow, &input) else {
             return false;
@@ -54,7 +54,7 @@ impl Task {
     /// An Allow of a write Gathr asked about because it's outside the agent's folders covers its
     /// folder for the rest of the chat (`Chats::cover`), worked out again from the tool's own input;
     /// one of a browser step covers the site it was asked on.
-    fn cover(&self, tool: &str, input: &Value, site: Option<String>) {
+    async fn cover(&self, tool: &str, input: &Value, site: Option<String>) {
         let Some(caller) = self.caller() else {
             return;
         };
@@ -63,9 +63,12 @@ impl Task {
             return self.chats.cover(caller.agent, caller.chat, site);
         }
         let (folders, data) = (&caller.folders, self.chats.data.path());
-        let asked = gathr::approvals::ask(tool, input, folders, data, caller.from_before);
-        let path = gathr::approvals::written(tool, input, folders);
-        let cover = path.filter(|_| asked == Some(gathr::approvals::OUTSIDE));
+        // Only a file tool's write is covered.
+        let Some(path) = gathr::approvals::written(tool, input, folders) else {
+            return;
+        };
+        let asked = gathr::approvals::ask(tool, input, folders, data, caller.from_before).await;
+        let cover = (asked == Some(gathr::approvals::OUTSIDE)).then_some(path);
         if let Some(cover) = cover.and_then(|p| gathr::approvals::cover(&p)) {
             self.chats.cover(caller.agent, caller.chat, cover);
         }

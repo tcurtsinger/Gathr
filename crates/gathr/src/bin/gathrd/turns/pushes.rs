@@ -50,10 +50,11 @@ impl Task {
             .attr("gen_ai.agent.id", self.agent.clone())
             .attr("remote", input["remote"].as_str().map(String::from));
         // An ordinary push goes through (the owner's "Ask only for risky pushes"); `risk` is why
-        // the hook found one risky.
+        // the hook found one risky, `allowed_by` what let it through.
         let risk = input["risk"].as_str().map(String::from);
         if risk.is_none() {
-            self.record(event.ok().attr("allowed_by", "an ordinary push"));
+            let by = input["allowed_by"].as_str().unwrap_or("an ordinary push");
+            self.record(event.ok().attr("allowed_by", by.to_string()));
             let _ = reply.send(true);
             return;
         }

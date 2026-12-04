@@ -47,12 +47,15 @@ async fn pre_push(
     let env = tokio::task::spawn_blocking(|| {
         gathr::platform::env::fresh(std::env::vars_os().collect()).vars
     });
-    let risk = match env.await {
+    let asks = match env.await {
         Ok(env) => gathr::pushes::why_ask(&caller.cwd, &remote, &url, &refs, &env).await,
-        Err(_) => Some("Gathr couldn't read the person's environment".into()),
+        Err(_) => Err("Gathr couldn't read the person's environment".into()),
     };
-    let input = json!({ "command": format!("git push {remote}"), "remote": remote, "url": url,
-        "refs": refs, "risk": risk });
+    let mut input = json!({ "command": format!("git push {remote}"), "remote": remote, "url": url,
+        "refs": refs, "risk": asks.as_ref().err() });
+    if let Ok(allowed_by) = asks {
+        input["allowed_by"] = json!(allowed_by);
+    }
     // A service that stops refuses the push rather than wait: its server waits on this request.
     let allowed = tokio::select! {
         allowed = s.chats.ask_push(&caller, input) => allowed,
@@ -79,7 +82,8 @@ async fn pre_tool_use(
         &caller.folders,
         s.chats.data.path(),
         caller.from_before,
-    );
+    )
+    .await;
     // Empty: the agent's mode decides.
     let Some(why) = asked else {
         return Json(json!({}));
