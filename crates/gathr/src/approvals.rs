@@ -106,8 +106,9 @@ fn deletions(command: &str, powershell: bool, own: &Path) -> Option<Vec<(PathBuf
     ];
     // Anything that may change words, folders or remotes past reading: expansions, globs,
     // subshells, pipes, redirections, comments, a job in the background, git's own variables, a
-    // line continued, and in Git Bash a backslash, which escapes.
-    let unsure = |c: char| "|`$(){}[]*?<>~!#".contains(c) || (c == '\\' && !powershell);
+    // line continued, and in Git Bash a backslash, which escapes. A `~` is the home folder only
+    // where it starts a word: inside one it is a Windows short name (`RUNNER~1`).
+    let unsure = |c: char| "|`$(){}[]*?<>!#".contains(c) || (c == '\\' && !powershell);
     let command = command.replace("&&", ";");
     let lower = command.to_lowercase();
     if command.contains('&') || command.chars().any(unsure) || lower.contains("git_") {
@@ -119,6 +120,9 @@ fn deletions(command: &str, powershell: bool, own: &Path) -> Option<Vec<(PathBuf
             .split_whitespace()
             .map(|w| w.trim_matches(['"', '\'']))
             .collect();
+        if words.iter().any(|w| w.starts_with('~')) {
+            return None;
+        }
         let lower: Vec<String> = words.iter().map(|w| w.to_lowercase()).collect();
         let git = git_words(part).next().unwrap_or_default();
         if lower.iter().any(|w| MOVES.contains(&w.as_str())) {
@@ -910,14 +914,16 @@ mod tests {
         let two = Some(vec!["a".to_string(), "b".to_string()]);
         assert_eq!(read("git push origin -d a refs/heads/b", false), two);
         assert_eq!(read("git push origin :a; git push origin :b", true), two);
-        let at = own.display().to_string();
-        let found = deletions(
-            &format!("cd {at}; git push origin :a"),
-            true,
-            Path::new("/"),
-        );
-        assert_eq!(found.unwrap()[0].0, own, "the folder it moved to");
+        // A `~` inside a word is a Windows short name, as a CI runner's temp folder has.
+        let short = own.join(format!("gathr~{}", std::process::id()));
+        std::fs::create_dir_all(&short).unwrap();
+        let moves = format!("cd {}; git push origin :a", short.display());
+        let found = deletions(&moves, true, Path::new("/"));
+        std::fs::remove_dir(&short).unwrap();
+        assert_eq!(found.unwrap()[0].0, short, "the folder it moved to");
         for asks in [
+            "cd ~; git push origin --delete a",
+            "git -C ~/x push origin --delete a",
             "git push origin --delete $B",
             "git push origin --delete feat/*",
             "git push origin --delete x{,-old}",
