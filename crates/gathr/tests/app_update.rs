@@ -444,7 +444,8 @@ fn dies_on_trial(migrated: bool, resigned: bool) {
     until_free(&data, "the new copy to die");
     if migrated {
         let db = rusqlite::Connection::open(DataDir::new(&data).db()).unwrap();
-        db.pragma_update(None, "user_version", 99).unwrap();
+        db.pragma_update(None, "user_version", gathr::db::SCHEMA_VERSION + 1)
+            .unwrap();
     }
     if resigned {
         let copy = data.join("app").join(VERSION).join(program_name());
@@ -508,7 +509,8 @@ fn a_newer_installed_copy_that_dies_after_moving_the_database_on_rolls_back_with
     common::kill(&new.pid.to_string());
     until_free(&data, "the new copy to die");
     let db = rusqlite::Connection::open(DataDir::new(&data).db()).unwrap();
-    db.pragma_update(None, "user_version", 99).unwrap();
+    db.pragma_update(None, "user_version", gathr::db::SCHEMA_VERSION + 1)
+        .unwrap();
     drop(db);
 
     let back = open(&dir.0, &data);

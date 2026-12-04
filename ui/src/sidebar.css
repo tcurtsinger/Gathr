@@ -209,7 +209,8 @@
 }
 .sidebar .chatrow[data-current] {
   background: color-mix(in oklab, var(--foreground) 6%, transparent);
-} /* Where another computer's chat runs, where a local row's More shows: always there, in the row's secondary colour. */
+}
+/* Where another computer's chat runs, where a local row's More shows: always there, in the row's secondary colour. */
 .system-logo {
   display: grid;
   flex: none;

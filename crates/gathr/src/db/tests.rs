@@ -344,16 +344,17 @@ fn a_tool_from_before_has_every_app_on() {
 #[test]
 fn a_database_from_a_newer_build_is_refused() {
     let path = temp_db("newer");
+    let newer = SCHEMA_VERSION + 1;
     Connection::open(&path)
         .unwrap()
-        .pragma_update(None, "user_version", 99)
+        .pragma_update(None, "user_version", newer)
         .unwrap();
     match open(&path) {
         Err(Error::NewerDatabase {
-            found: 99,
+            found,
             known: SCHEMA_VERSION,
-        }) => {}
-        other => panic!("expected a refusal of schema 99, got {other:?}"),
+        }) if found == newer => {}
+        other => panic!("expected a refusal of schema {newer}, got {other:?}"),
     }
 }
 

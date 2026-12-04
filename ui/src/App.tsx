@@ -608,7 +608,7 @@ export function App() {
         <>
           <TopLine />
           {/* Gone from the list, or out of reach, it leaves what no open chat leaves. */}
-          {far ? <RemoteChat key={far.id} chat={far} /> : <main className="chat" />}
+          {far ? <RemoteChat key={far.id} chat={far} nav={nav} /> : <main className="chat" />}
         </>
       )}
       <NewProject

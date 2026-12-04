@@ -1,5 +1,5 @@
 import { Laptop } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import type { ChatMark } from './api';
 import apple from './components/logos/brand-apple.svg';
 import windows from './components/logos/brand-windows.svg';
@@ -24,8 +24,20 @@ export interface RemoteChatRow {
  * The chat, drawn by the other computer's own Gathr in a frame in the chat's place, its top line included. Its top
  * line can't move this window, so it asks: a press there is `{ gathr: 'drag' }`, a double one `'maximize'`.
  */
-export function RemoteChat({ chat }: { chat: RemoteChatRow }) {
+export function RemoteChat({ chat, nav }: { chat: RemoteChatRow; nav: boolean }) {
   const frame = useRef<HTMLIFrameElement>(null);
+  const origin = `http://127.0.0.1:${chat.computer.port}`;
+  // Where a chat's top line starts its content in this window, from the frame's left edge: the frame's page starts
+  // its own there (only.ts), so its title stands where a local chat's does, sidebar open or closed.
+  const room = useCallback(() => {
+    const line = document.querySelector('.app > .topline');
+    const framed = frame.current;
+    if (!line || !framed) return;
+    const left = Number.parseFloat(getComputedStyle(line).paddingLeft) - framed.getBoundingClientRect().left;
+    framed.contentWindow?.postMessage({ gathr: 'room', left }, origin);
+  }, [origin]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the sidebar opening or closing moves the start
+  useEffect(room, [room, nav]);
   useEffect(() => {
     const ipc = desktop();
     if (!ipc) return;
@@ -43,8 +55,9 @@ export function RemoteChat({ chat }: { chat: RemoteChatRow }) {
     <iframe
       ref={frame}
       className="remote-chat"
-      src={`http://127.0.0.1:${chat.computer.port}/${address}`}
+      src={`${origin}/${address}`}
       title={chat.title}
+      onLoad={room}
       allow="clipboard-read; clipboard-write"
     />
   );
