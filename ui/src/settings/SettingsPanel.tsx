@@ -1,4 +1,13 @@
-import { Activity, Cpu, Flag, Folder, type LucideIcon, SlidersHorizontal, Users } from 'lucide-react';
+import {
+  Activity,
+  Cpu,
+  Flag,
+  Folder,
+  type LucideIcon,
+  MonitorSmartphone,
+  SlidersHorizontal,
+  Users,
+} from 'lucide-react';
 import { useState } from 'react';
 import { BackgroundMark } from '../components/BackgroundMark';
 import { ConnectMark } from '../components/ConnectMark';
@@ -10,6 +19,7 @@ import { Engines } from './Engines';
 import { Friction } from './Friction';
 import { General, Teamwork } from './General';
 import { Projects } from './Projects';
+import { RemoteControl } from './Remote';
 import './settings.css';
 
 export type Page =
@@ -17,6 +27,7 @@ export type Page =
   | 'engines'
   | 'background'
   | 'connect'
+  | 'remote'
   | 'teamwork'
   | 'projects'
   | 'turns'
@@ -53,6 +64,7 @@ const groups: [string, [Page, string, LucideIcon | typeof BackgroundMark | typeo
       ['engines', 'Engines', Cpu],
       ['background', 'Background', BackgroundMark],
       ['connect', 'Connect', ConnectMark],
+      ['remote', 'Remote control', MonitorSmartphone],
     ],
   ],
   [
@@ -120,6 +132,8 @@ export function SettingsPanel({ target, onPage, onClose, onNewProject, onProject
               <Background />
             ) : target.page === 'connect' ? (
               <Connect />
+            ) : target.page === 'remote' ? (
+              <RemoteControl />
             ) : target.page === 'teamwork' ? (
               <Teamwork />
             ) : target.page === 'projects' ? (

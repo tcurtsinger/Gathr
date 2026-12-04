@@ -17,6 +17,8 @@ dirs = "7.0.0"
 flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
 getrandom = "0.4.3"
 hyper = { version = "1.12.0", features = ["server", "http1"] }
+# Remote control: QUIC between this computer and the person's other one, addressed by public key.
+iroh = "1.6"
 hyper-util = { version = "0.1.21", features = ["tokio", "service"] }
 # Checks a release's signature as the window's updater does; already in the build through it.
 minisign-verify = "0.3.0"

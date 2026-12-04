@@ -8,10 +8,11 @@ import type { MemoryPlace, MemoryShown } from './memory/places';
 import type { Computer } from './room/useComputer';
 import type { Schedule, ScheduleShown } from './scheduled/schedule';
 import type { Connect } from './settings/Connect';
+import type { Paired, Remote } from './settings/Remote';
+import type { TraceRow, TurnEvent, TurnTimeline } from './settings/timeline';
 
 export type { Block, Cell } from './block';
 export { Failure, type Sheet, type Unshown } from './call';
-
 export type TurnStatus = 'queued' | 'waiting_sign_in' | 'running' | 'done' | 'stopped' | 'failed';
 
 export interface ToolBody {
@@ -954,6 +955,12 @@ export const api = {
       tool,
     ),
   cancelToolSignIn: (signIn: string) => call<unknown>('Cancel', 'DELETE', `/api/tools/sign-in/${signIn}`),
+  /** Remote control: this computer and the paired ones. Never starts its connection. */
+  remote: () => call<Remote>('Remote control', 'GET', '/api/remote'),
+  /** A new one-time code for the other computer, in place of any before. */
+  remoteCode: () => call<{ code: string; until: string }>('Code', 'POST', '/api/remote/code'),
+  pair: (code: string) => call<Paired>('Add', 'POST', '/api/remote/pair', { code }),
+  unpair: (id: string) => call<unknown>('Remove', 'DELETE', `/api/remote/${id}`),
   /** A reference's events, as `gathr diag trace` shows them, in a turn's timeline shape. */
   trace: (ref: string) =>
     call<{ events: TraceRow[] }>('Diagnostics', 'GET', `/api/trace/${ref}`).then(({ events }) =>
@@ -970,31 +977,3 @@ export const api = {
       ),
     ),
 };
-
-interface TraceRow {
-  offset_ms: number;
-  name: string;
-  phase: TurnEvent['phase'];
-  status: TurnEvent['status'];
-  error_type: string | null;
-  duration_us: number | null;
-  attrs: Record<string, unknown> | null;
-}
-
-export interface TurnEvent {
-  at_ms: number;
-  name: string;
-  phase: 'start' | 'end' | 'point';
-  status: 'ok' | 'error' | null;
-  error: string | null;
-  duration_ms: number | null;
-  attrs: Record<string, unknown> | null;
-}
-
-export interface TurnTimeline extends Turn {
-  n: number;
-  asked: string | null;
-  created: string;
-  ended: string | null;
-  events: TurnEvent[];
-}

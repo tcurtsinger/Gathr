@@ -11,8 +11,9 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use gathr::data::DataDir;
 use gathr::event::Event;
+use gathr::ids::{self, same};
 use gathr::writer::Writer;
-use gathr::{VERSION, db, ids};
+use gathr::{VERSION, db};
 use serde_json::json;
 
 use crate::tools::relay;
@@ -32,6 +33,7 @@ pub struct State {
     pub app: Arc<crate::app_update::AppUpdates>,
     pub sign_ins: Arc<crate::sign_in::SignIns>,
     pub terminals: gathr::terminal::Terminals,
+    pub remote: Arc<crate::remote::Remote>,
     pub models: crate::models::Models,
     /// Set once shutdown starts, before the server waits on its requests: a request waiting on
     /// an engine ends at once instead of holding the stop.
@@ -89,6 +91,7 @@ pub fn router(state: Arc<State>) -> Router {
         .merge(crate::browser::routes())
         .merge(crate::terminals::routes())
         .merge(crate::computer::routes())
+        .merge(crate::remote::routes())
         .nest_service("/mcp", crate::tools::service(state.clone()))
         // An AI app outside Gathr, through `gathr connect`: guarded as the rest of `/api` is.
         .nest_service(
@@ -254,11 +257,6 @@ fn live_token(uri: &Uri) -> Option<&str> {
     uri.query()?
         .split('&')
         .find_map(|pair| pair.strip_prefix("token="))
-}
-
-/// Compares in time that doesn't depend on where the bytes differ.
-fn same(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 /// The trace id of a W3C `traceparent` header: `00-<32 hex>-<16 hex>-<2 hex>`.

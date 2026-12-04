@@ -1,4 +1,33 @@
-import type { TurnEvent, TurnStatus, TurnTimeline } from '../api';
+import type { Turn, TurnStatus } from '../api';
+
+/** A reference's event as `GET /api/trace` gives it, before it takes a turn's timeline shape. */
+export interface TraceRow {
+  offset_ms: number;
+  name: string;
+  phase: TurnEvent['phase'];
+  status: TurnEvent['status'];
+  error_type: string | null;
+  duration_us: number | null;
+  attrs: Record<string, unknown> | null;
+}
+
+export interface TurnEvent {
+  at_ms: number;
+  name: string;
+  phase: 'start' | 'end' | 'point';
+  status: 'ok' | 'error' | null;
+  error: string | null;
+  duration_ms: number | null;
+  attrs: Record<string, unknown> | null;
+}
+
+export interface TurnTimeline extends Turn {
+  n: number;
+  asked: string | null;
+  created: string;
+  ended: string | null;
+  events: TurnEvent[];
+}
 
 const statuses: Record<TurnStatus, string> = {
   done: 'Completed',

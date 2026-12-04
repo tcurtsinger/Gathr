@@ -1,0 +1,186 @@
+//! Remote control: the person's other computers, each running its own Gathr, paired with this one by a one-time code
+//! made on one and pasted on the other. Here: the code, the paired computers as stored, and this computer's name and
+//! system. The service's endpoint that carries them is `gathrd`'s `remote`.
+
+use rusqlite::{Connection, params};
+
+use crate::Error;
+use crate::ids::{hex, random, same};
+
+/// How long a code works.
+pub const CODE_LIFE_US: i64 = 10 * 60 * 1_000_000;
+/// The wrong secrets a live code takes before it is cancelled.
+const MOST_WRONG: u8 = 5;
+/// The most a computer's name may be.
+const MOST_NAME: usize = 64;
+/// A code: this computer's endpoint id then the secret, each in hex.
+const ID_LEN: usize = 64;
+const CODE_LEN: usize = ID_LEN + 32;
+
+/// This computer's system, as the other computer is told it.
+pub const SYSTEM: &str = if cfg!(windows) {
+    "windows"
+} else if cfg!(target_os = "macos") {
+    "macos"
+} else {
+    "linux"
+};
+
+/// This computer's name: Windows' computer name, elsewhere the host name without `.local`.
+pub fn this_name() -> String {
+    let found = match cfg!(windows) {
+        true => std::env::var("COMPUTERNAME").ok(),
+        false => {
+            let mut command = std::process::Command::new("hostname");
+            crate::platform::no_window(&mut command);
+            let out = command.output().ok();
+            out.and_then(|o| String::from_utf8(o.stdout).ok())
+        }
+    };
+    let name = found.map(|n| n.trim().trim_end_matches(".local").to_string());
+    match name.filter(|n| !n.is_empty()) {
+        Some(name) => named(&name),
+        None if cfg!(windows) => "PC".into(),
+        None if cfg!(target_os = "macos") => "Mac".into(),
+        None => "Computer".into(),
+    }
+}
+
+/// A name or system another computer gave, on one line and kept short.
+pub fn named(name: &str) -> String {
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    crate::text::cut(&name, MOST_NAME, false)
+}
+
+/// The live code, while there is one: it works once, until its time is up.
+#[derive(Default)]
+pub struct Codes(Option<Live>);
+
+struct Live {
+    secret: [u8; 16],
+    until: i64,
+    wrong: u8,
+}
+
+impl Codes {
+    /// A new code for this computer's endpoint `id` (hex), in place of any before: the code and until when it works.
+    pub fn make(&mut self, id: &str, now: i64) -> (String, i64) {
+        let live = Live {
+            secret: random(),
+            until: now + CODE_LIFE_US,
+            wrong: 0,
+        };
+        let made = (format!("{id}{}", hex(&live.secret)), live.until);
+        self.0 = Some(live);
+        made
+    }
+
+    pub fn live(&self, now: i64) -> bool {
+        self.0.as_ref().is_some_and(|l| l.until > now)
+    }
+
+    /// Whether `secret` (hex) is the live code's: a match uses the code up, and the last wrong one it takes cancels it.
+    pub fn take(&mut self, secret: &str, now: i64) -> bool {
+        let Some(live) = self.0.as_mut().filter(|l| l.until > now) else {
+            self.0 = None;
+            return false;
+        };
+        if same(secret.as_bytes(), hex(&live.secret).as_bytes()) {
+            self.0 = None;
+            return true;
+        }
+        live.wrong += 1;
+        if live.wrong >= MOST_WRONG {
+            self.0 = None;
+        }
+        false
+    }
+
+    pub fn cancel(&mut self) {
+        self.0 = None;
+    }
+}
+
+/// A pasted code's two halves: the other computer's endpoint id and the secret, each in hex.
+pub fn parse(code: &str) -> Option<(String, String)> {
+    let code = code.trim().to_ascii_lowercase();
+    let hex = code.len() == CODE_LEN && code.bytes().all(|b| b.is_ascii_hexdigit());
+    hex.then(|| (code[..ID_LEN].to_string(), code[ID_LEN..].to_string()))
+}
+
+/// A paired computer as stored.
+pub struct Computer {
+    pub id: String,
+    pub name: String,
+    pub system: String,
+}
+
+/// Every paired computer, oldest first.
+pub fn list(conn: &Connection) -> Result<Vec<Computer>, Error> {
+    let mut stmt =
+        conn.prepare_cached("SELECT id, name, system FROM computers ORDER BY added_ts, id")?;
+    let rows = stmt.query_map([], |r| {
+        Ok(Computer {
+            id: r.get(0)?,
+            name: r.get(1)?,
+            system: r.get(2)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Keeps a computer that paired; one paired before takes its new name and system.
+pub fn add(conn: &Connection, c: &Computer, now: i64) -> Result<(), Error> {
+    conn.execute(
+        "INSERT INTO computers (id, name, system, added_ts) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (id) DO UPDATE SET name = excluded.name, system = excluded.system",
+        params![c.id, c.name, c.system, now],
+    )?;
+    Ok(())
+}
+
+/// Forgets a paired computer.
+pub fn remove(conn: &Connection, id: &str) -> Result<(), Error> {
+    match conn.execute("DELETE FROM computers WHERE id = ?1", [id])? {
+        0 => Err(Error::Refused("That computer isn't paired.".into())),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ID: &str = "4f1c2a7e9b3d5f60718293a4b5c6d7e8f9011223344556677889900aabbccdde";
+
+    #[test]
+    fn a_code_works_once_for_its_time_and_five_wrong_tries_cancel_it() {
+        let mut codes = Codes::default();
+        let (code, until) = codes.make(ID, 0);
+        assert_eq!((code.len(), until), (CODE_LEN, CODE_LIFE_US));
+        let (id, secret) = parse(&format!(" {} ", code.to_uppercase())).unwrap();
+        assert_eq!(id, ID);
+        assert!(parse(&code[1..]).is_none());
+
+        assert!(codes.take(&secret, 1));
+        assert!(!codes.take(&secret, 2), "a used code is refused");
+
+        let (code, _) = codes.make(ID, 0);
+        let (_, secret) = parse(&code).unwrap();
+        assert!(
+            !codes.take(&secret, CODE_LIFE_US),
+            "an expired code is refused"
+        );
+
+        let (code, _) = codes.make(ID, 0);
+        let (_, secret) = parse(&code).unwrap();
+        let wrong = "0".repeat(32);
+        for _ in 0..4 {
+            assert!(!codes.take(&wrong, 1));
+        }
+        assert!(codes.live(1));
+        assert!(!codes.take(&wrong, 1));
+        assert!(!codes.live(1), "the fifth wrong try cancels it");
+        assert!(!codes.take(&secret, 1));
+    }
+}
