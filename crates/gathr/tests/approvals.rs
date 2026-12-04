@@ -199,6 +199,11 @@ fn only_a_risky_push_asks() {
     git(&other, &["commit", "-q", "--allow-empty", "-m", "theirs"]);
     git(&other, &["push", "-q", "origin", "room/theirs"]);
     git(&project_dir, &["fetch", "-q", "origin"]);
+    // Two branches merged on the remote since the project last fetched.
+    git(&other, &["checkout", "-q", "-b", "room/done", "main"]);
+    git(&other, &["commit", "-q", "--allow-empty", "-m", "done"]);
+    let merged = ["room/done", "room/done:room/gone", "room/done:main"];
+    git(&other, &[&["push", "-q", "origin"][..], &merged].concat());
     git(&data.0, &["init", "-q", "--bare", "elsewhere.git"]);
     let service = TestService::with_engine(
         &data.0,
@@ -282,11 +287,62 @@ fn only_a_risky_push_asks() {
         "a declined force push rewrote the branch"
     );
 
+    // Deleting a branch already merged loses nothing: neither the push hook nor the command asks.
+    let done = ["push", "origin", ":refs/heads/room/done"];
+    let (pushed, said) = push_unasked(&service, &chat, &started, &done);
+    assert!(
+        pushed && !has("room/done"),
+        "a merged branch wasn't deleted: {said}"
+    );
+    let token = started["GATHR_AGENT_TOKEN"].as_str().unwrap();
+    let decision = |command: &str| {
+        let answer = common::hook(
+            service.info.port,
+            token,
+            "Bash",
+            json!({ "command": command }),
+        );
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        answer.json()["hookSpecificOutput"]["permissionDecision"].clone()
+    };
+    let other_dir = other.display().to_string().replace('\\', "/");
+    for unasked in [
+        "git push -q origin --delete room/gone".to_string(),
+        format!("git branch -D x; cd {other_dir} && git push origin -d room/gone"),
+    ] {
+        assert_eq!(decision(&unasked), Value::Null, "{unasked}");
+    }
+    for asks in [
+        "git push origin --delete room/x",
+        "git push origin --delete main",
+        "git push -f origin --delete room/gone",
+        "git push origin --delete $B",
+        "git push upstream --delete room/gone",
+    ] {
+        assert_eq!(decision(asks), "ask", "{asks}");
+    }
+    // With no `cd`, the command is read as run where the engine says its shell is: a checkout
+    // that pushes somewhere else asks.
+    let from = |cwd: &str| {
+        let body = json!({ "hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": cwd,
+            "tool_input": { "command": "git push -q origin --delete room/gone" } });
+        let auth = format!("Bearer {token}");
+        let headers = [
+            ("Authorization", auth.as_str()),
+            ("Content-Type", "application/json"),
+        ];
+        let answer = gathr::http::post(service.info.port, "/hook", &headers, &body.to_string());
+        answer.unwrap().json()["hookSpecificOutput"]["permissionDecision"].clone()
+    };
+    assert_eq!(from(&other_dir), Value::Null);
+    let elsewhere = data.0.join("elsewhere.git").display().to_string();
+    assert_eq!(from(&elsewhere), "ask");
+
     let (ok, trace) = gathr(&data.0, &["diag", "trace", &reference]);
     let trace = trace.to_string();
     assert!(
-        ok && trace.contains("an ordinary push"),
-        "the plain push left no event: {trace}"
+        ok && trace.contains("an ordinary push") && trace.contains("the branch is merged"),
+        "the plain push or the merged deletion left no event: {trace}"
     );
 }
 

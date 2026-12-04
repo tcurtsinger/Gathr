@@ -21,10 +21,13 @@ pub const OUTSIDE: &str = "it writes outside the agent's folders";
 /// `folders` are where it writes without asking, the engine's own first: a relative path is in it.
 /// `data` is Gathr's data folder, never written without asking, though a link in a folder leads
 /// there: only the engine's own folder when it's one `from_before` the agent folder (0034).
-pub fn ask(
+/// `shell` is the folder the engine says its shell is in, when it says: a command with no `cd`
+/// is read as run there, else in the engine's own folder.
+pub async fn ask(
     tool: &str,
     input: &Value,
     folders: &[PathBuf],
+    shell: Option<&Path>,
     data: &Path,
     from_before: bool,
 ) -> Option<&'static str> {
@@ -47,11 +50,161 @@ pub fn ask(
                     "it changes where git looks for hooks, which can skip Gathr's push hook",
                 );
             }
-            let risky = runs_push(tool, input) && pushes_risky(command);
-            risky.then_some("it may force, delete or skip Gathr's push hook")
+            if !runs_push(tool, input) || !pushes_risky(command) {
+                return None;
+            }
+            let own = folders.first().map(PathBuf::as_path);
+            let from = shell.filter(|s| s.is_dir()).or(own);
+            let deletes = from.and_then(|from| deletions(command, tool == "PowerShell", from));
+            // Claude Code gives its hook 30 s, and blocks the command past them.
+            let merged = match deletes {
+                Some(d) => tokio::time::timeout(MERGED_LIMIT, all_merged(d, folders)).await,
+                None => Ok(false),
+            };
+            (!merged.unwrap_or(false)).then_some("it may force, delete or skip Gathr's push hook")
         }
         _ => None,
     }
+}
+
+const MERGED_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Whether each branch deleted is merged on the origin of the checkout its push runs in, and that
+/// checkout pushes where the agent's own folder (`folders`' first) does.
+async fn all_merged(deletes: Vec<(PathBuf, Vec<String>)>, folders: &[PathBuf]) -> bool {
+    let env = crate::run::fresh().await;
+    let Some(own) = crate::pushes::origin(&folders[0], &env).await else {
+        return false;
+    };
+    for (dir, branches) in deletes {
+        if crate::pushes::origin(&dir, &env).await.as_ref() != Some(&own) {
+            return false;
+        }
+        for branch in branches {
+            if !crate::pushes::merged(&dir, &branch, None, &env).await {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// The branches a command's pushes delete from `origin`, each push's with the folder it runs in,
+/// read from the command's own words; `None` when any push does more than delete branches, or
+/// when a word, a name or the folder can't be read for certain. `own` is where the shell starts.
+fn deletions(command: &str, powershell: bool, own: &Path) -> Option<Vec<(PathBuf, Vec<String>)>> {
+    // The first six move to the folder named.
+    const MOVES: [&str; 8] = [
+        "cd",
+        "chdir",
+        "pushd",
+        "set-location",
+        "sl",
+        "push-location",
+        "popd",
+        "pop-location",
+    ];
+    // Anything that may change words, folders or remotes past reading: expansions, globs,
+    // subshells, pipes, redirections, comments, a job in the background, git's own variables, a
+    // line continued, and in Git Bash a backslash, which escapes.
+    let unsure = |c: char| "|`$(){}[]*?<>~!#".contains(c) || (c == '\\' && !powershell);
+    let command = command.replace("&&", ";");
+    let lower = command.to_lowercase();
+    if command.contains('&') || command.chars().any(unsure) || lower.contains("git_") {
+        return None;
+    }
+    let (mut dir, mut found) = (Some(own.to_path_buf()), Vec::new());
+    for part in command.split([';', '\n', '\r']) {
+        let words: Vec<&str> = part
+            .split_whitespace()
+            .map(|w| w.trim_matches(['"', '\'']))
+            .collect();
+        let lower: Vec<String> = words.iter().map(|w| w.to_lowercase()).collect();
+        let git = git_words(part).next().unwrap_or_default();
+        if lower.iter().any(|w| MOVES.contains(&w.as_str())) {
+            dir = match (&lower[..], dir) {
+                ([first, _], Some(from)) if MOVES[..6].contains(&first.as_str()) => {
+                    moved(&from, words[1])
+                }
+                _ => None,
+            };
+        } else if git.len() == words.len() && pushes(part) {
+            found.push(deleted(&words, dir.as_deref()?)?);
+        } else if pushes(part) || git.contains(&"remote") || git.contains(&"config") {
+            // A push read wrong, or a change to where origin is.
+            return None;
+        }
+    }
+    (!found.is_empty()).then_some(found)
+}
+
+/// One `git [-C <dir>] push [flags] origin <refs>` that only deletes: the folder it runs in and the
+/// branches, from `--delete <name>…`, `-d <name>…` or `:<name>…`.
+fn deleted(words: &[&str], dir: &Path) -> Option<(PathBuf, Vec<String>)> {
+    let push = words.iter().position(|w| *w == "push")?;
+    let mut dir = dir.to_path_buf();
+    match &words[1..push] {
+        [] => {}
+        ["-C", to] => dir = moved(&dir, to)?,
+        _ => return None,
+    }
+    let (mut delete, mut plain) = (false, Vec::new());
+    for word in &words[push + 1..] {
+        let short = word.strip_prefix('-').filter(|f| !f.starts_with('-'));
+        match *word {
+            "--delete" => delete = true,
+            "--quiet" | "--verbose" => {}
+            _ if short.is_some_and(|f| !f.is_empty() && f.chars().all(|c| "dqv".contains(c))) => {
+                delete |= word.contains('d');
+            }
+            _ if word.starts_with('-') => return None,
+            _ => plain.push(*word),
+        }
+    }
+    let (&"origin", names) = plain.split_first()? else {
+        return None;
+    };
+    let names: Option<Vec<String>> = names
+        .iter()
+        .map(|name| match delete {
+            true => branch(name),
+            false => branch(name.strip_prefix(':')?),
+        })
+        .collect();
+    let names = names.filter(|n| !n.is_empty())?;
+    Some((dir, names))
+}
+
+/// A branch's name as a push names it, plain or as `refs/heads/<name>`; `None` for anything else.
+fn branch(name: &str) -> Option<String> {
+    let name = name.strip_prefix("refs/heads/").unwrap_or(name);
+    let plain = |c: char| c.is_ascii_alphanumeric() || "._/-".contains(c);
+    let starts = name.starts_with(|c: char| c.is_ascii_alphanumeric());
+    let odd = name.contains("..") || name.contains("//") || name.ends_with(['/', '.']);
+    let ok =
+        starts && !odd && name.chars().all(plain) && name != "HEAD" && !name.starts_with("refs/");
+    ok.then(|| name.to_string())
+}
+
+/// The folder a `cd <to>` from `from` lands in, when it's one that exists: Git Bash's `/x/…` is
+/// `X:/…` on Windows.
+fn moved(from: &Path, to: &str) -> Option<PathBuf> {
+    let drive = to.strip_prefix('/').and_then(|rest| {
+        let (letter, rest) = rest.split_at_checked(1)?;
+        let letter = letter.chars().next().filter(char::is_ascii_alphabetic)?;
+        let rest = rest.strip_prefix('/').or(rest.is_empty().then_some(""))?;
+        Some(format!("{letter}:/{rest}"))
+    });
+    let to = match drive {
+        Some(windows) if cfg!(windows) => PathBuf::from(windows),
+        _ => PathBuf::from(to),
+    };
+    let to = match to.is_absolute() {
+        true => to,
+        false if to.has_root() => return None,
+        false => from.join(to),
+    };
+    to.is_dir().then_some(to)
 }
 
 /// The file a file tool writes, a relative path in the engine's own folder (`folders`' first);
@@ -329,6 +482,20 @@ fn pushes_risky(command: &str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn ask(
+        tool: &str,
+        input: &Value,
+        folders: &[PathBuf],
+        data: &Path,
+        from_before: bool,
+    ) -> Option<&'static str> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(super::ask(tool, input, folders, None, data, from_before))
+    }
 
     /// A path from its parts under this computer's kind of root.
     fn at(parts: &[&str]) -> PathBuf {
@@ -728,6 +895,47 @@ mod tests {
         assert!(run("PowerShell", "git config --worktree --unset core.hooksPath").is_some());
         for not in ["git config user.name x", "git status"] {
             assert_eq!(run("Bash", not), None, "{not}");
+        }
+    }
+
+    #[test]
+    fn only_a_push_that_plainly_deletes_branches_from_origin_is_read_as_one() {
+        let own = std::env::temp_dir();
+        let read = |command: &str, powershell: bool| {
+            let found = deletions(command, powershell, &own)?;
+            Some(found.into_iter().flat_map(|(_, b)| b).collect::<Vec<_>>())
+        };
+        let tidy = "git worktree remove ../x && git branch -D claude/x && git push -q origin --delete claude/x";
+        assert_eq!(read(tidy, false), Some(vec!["claude/x".to_string()]));
+        let two = Some(vec!["a".to_string(), "b".to_string()]);
+        assert_eq!(read("git push origin -d a refs/heads/b", false), two);
+        assert_eq!(read("git push origin :a; git push origin :b", true), two);
+        let at = own.display().to_string();
+        let found = deletions(
+            &format!("cd {at}; git push origin :a"),
+            true,
+            Path::new("/"),
+        );
+        assert_eq!(found.unwrap()[0].0, own, "the folder it moved to");
+        for asks in [
+            "git push origin --delete $B",
+            "git push origin --delete feat/*",
+            "git push origin --delete x{,-old}",
+            "echo a | xargs git push origin --delete",
+            "git push upstream --delete a",
+            "git push -f origin --delete a",
+            "git push origin --delete a --no-verify",
+            "git push origin :a HEAD:refs/heads/b",
+            "git push origin --delete refs/tags/v1",
+            "git push origin --delete HEAD",
+            "git -c remote.origin.url=/x push origin --delete a",
+            "git remote set-url origin /x; git push origin --delete a",
+            "GIT_DIR=/x git push origin --delete a",
+            "cd nowhere-at-all && git push origin --delete a",
+            "git push origin --delete a \\\n b",
+            "git push origin --delete",
+        ] {
+            assert_eq!(read(asks, false), None, "{asks}");
         }
     }
 }
