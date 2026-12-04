@@ -81,6 +81,26 @@ pub async fn init(dir: &Path, env: &Vars) -> Result<(), String> {
         return Ok(());
     }
     git(env, dir, &["init", "--quiet"], LOCAL_LIMIT).await?;
+    let made = first_commit(dir, env).await;
+    if made.is_err() {
+        // A repository left without its first commit would pass for set up the next time, and no worktree can start
+        // from it.
+        unmake(&dir.join(".git")).await;
+    }
+    made
+}
+
+/// `.git` taken away again; a git just stopped past its limit can hold its files for a moment on Windows.
+async fn unmake(git_dir: &Path) {
+    for _ in 0..20 {
+        if tokio::fs::remove_dir_all(git_dir).await.is_ok() || !git_dir.exists() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+async fn first_commit(dir: &Path, env: &Vars) -> Result<(), String> {
     git(env, dir, &["add", "--all"], FETCH_LIMIT).await?;
     // Someone who never set a git name still gets a commit, under Gathr's.
     let named = git(env, dir, &["config", "user.email"], LOCAL_LIMIT).await;
