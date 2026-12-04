@@ -50,14 +50,16 @@ pub async fn find(s: &State, t: &Trace, id: &str, error: &'static str) -> Result
 }
 
 /// What Settings shows for an account: its sign-in state, and a sign-in under way. A Bedrock or Gemini key the
-/// engine refused reads signed out, as the turns waiting on it take it.
+/// engine refused reads signed out, as the turns waiting on it take it, and so does an Antigravity Google sign-in
+/// agy turned down; only a key reads refused.
 async fn view(s: &State, account: &Account) -> Value {
     let folder = account.folder(&s.data);
     let (mut login, expires) = s.chats.login_status(&folder).await;
-    let refused = (account.bedrock() || account.gemini()) && s.chats.refused(&folder);
-    if refused {
+    let held = (account.bedrock() || account.engine == "antigravity") && s.chats.refused(&folder);
+    if held {
         login = login::Login::SignedOut;
     }
+    let refused = held && account.kind.is_some();
     json!({
         "id": account.id,
         "name": account.name,
@@ -206,7 +208,7 @@ async fn let_go(s: &State, trace: &str, account: &Account) -> Result<(), String>
     // A Gemini key is kept in the row (and the Keychain on a Mac), so it's let go even with no folder.
     let _gate = if folder.exists() || account.gemini() {
         let started = Instant::now();
-        let done = sign_out(s, &folder).await;
+        let done = sign_out(s, account).await;
         let why = done.as_ref().err().map(String::as_str);
         record_as(s, "sign_out", &account.id, trace, why, started).await;
         Some(done?)
@@ -226,12 +228,15 @@ async fn let_go(s: &State, trace: &str, account: &Account) -> Result<(), String>
 /// Ends the login before its folder goes, with the gate held to the end: `claude auth logout`,
 /// which also clears its macOS Keychain item. One that reads signed out has nothing to end, so it
 /// goes without Claude Code (F11).
-async fn sign_out(s: &State, folder: &std::path::Path) -> Result<login::Hold, String> {
+async fn sign_out(s: &State, account: &Account) -> Result<login::Hold, String> {
+    let folder = &account.folder(&s.data);
     let gate = pass_gate(s, folder).await?;
     if s.chats.login_status(folder).await.0 != login::Login::SignedOut {
-        if crate::chats::antigravity(folder) {
-            crate::sign_in::log_out(s, folder).await?;
-        } else if folder.file_name().is_some_and(|n| n == "codex") {
+        if account.gemini() {
+            crate::sign_in::gemini::log_out(s, &account.id).await?;
+        } else if account.engine == "antigravity" {
+            crate::sign_in::google_log_out(s, folder).await?;
+        } else if account.engine == "codex" {
             crate::sign_in::codex_log_out(s, folder).await?;
         } else {
             let program = command::find(s.chats.copy())?;

@@ -26,15 +26,14 @@ export const engines: [string, string][] = [
 ];
 export const engineName = (engine: string) => engines.find(([id]) => id === engine)?.[1] ?? engine;
 
-/** What an account can be added as, in Add's menu: an engine with its own sign-in, or a kind of account on one.
- * Antigravity is added only as Gemini, an API key's account. */
+/** What an account can be added as, in Add's menu: an engine with its own sign-in, or a kind of account on one. */
 export interface Kind {
   engine: string;
   kind?: string;
   label: string;
 }
 export const kinds: Kind[] = [
-  ...engines.filter(([engine]) => engine !== 'antigravity').map(([engine, label]) => ({ engine, label })),
+  ...engines.map(([engine, label]) => ({ engine, label })),
   { engine: 'codex', kind: 'bedrock', label: 'Amazon Bedrock' },
   { engine: 'antigravity', kind: 'gemini', label: 'Gemini' },
 ];

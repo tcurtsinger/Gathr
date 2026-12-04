@@ -235,9 +235,14 @@ impl Task {
                     .iter()
                     .map(|(name, relay)| acp::server(name, relay, token)),
             );
+            let key = match assigned.gemini {
+                true => Some(
+                    crate::sign_in::gemini::unsealed(&self.chats.writer, &assigned.account).await?,
+                ),
+                false => None,
+            };
             let opening = acp::Opening {
-                key: crate::sign_in::gemini::unsealed(&self.chats.writer, &assigned.account)
-                    .await?,
+                key,
                 resume: session.clone(),
                 cwd: cwd.display().to_string(),
                 model: assigned.model.clone(),

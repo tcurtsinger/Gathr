@@ -474,6 +474,10 @@ fn accounts_made_again_keep_every_row_and_take_antigravity() {
     assert_eq!(again.unwrap_err(), crate::accounts::Refused::Taken);
     let studio = crate::accounts::add(&conn, "antigravity", "Studio", Some("gemini"));
     assert_eq!(studio.unwrap().unwrap().engine, "antigravity");
+    let google = crate::accounts::add(&conn, "antigravity", "Google", None);
+    assert_eq!(google.unwrap().unwrap().kind, None);
+    let wrong = crate::accounts::add(&conn, "antigravity", "Wrong", Some("bedrock"));
+    assert_eq!(wrong.unwrap().unwrap_err(), crate::accounts::Refused::Kind);
 }
 
 /// 0095 adds why a question was closed: questions from 0094, open, answered or closed by an archive, keep their

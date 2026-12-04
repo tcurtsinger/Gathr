@@ -12,11 +12,11 @@ pub use crate::codex::rpc::Read;
 
 mod tools;
 
-/// How the session opens once the engine has taken the key.
+/// How the session opens once the engine is signed in.
 #[derive(Debug, Clone, Default)]
 pub struct Opening {
-    /// The Gemini API key, given in `authenticate` and never recorded (`recorded`).
-    pub key: String,
+    /// A Gemini account's API key, given in `authenticate` and never recorded (`recorded`); none on a Google sign-in.
+    pub key: Option<String>,
     /// The chat's saved session, resumed; a new one when `None`.
     pub resume: Option<String>,
     pub cwd: String,
@@ -82,7 +82,7 @@ pub fn initialize(id: u64) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "method": "initialize", "params": params })
 }
 
-/// `authenticate` with a Gemini API key, the one sign-in Gathr gives agy.
+/// `authenticate` with a Gemini API key.
 pub fn authenticate(id: u64, key: &str) -> Value {
     let params = json!({ "methodId": "gemini-api-key", "_meta": { "apiKey": key } });
     json!({ "jsonrpc": "2.0", "id": id, "method": "authenticate", "params": params })
@@ -229,21 +229,17 @@ impl Session {
         match (asked, error) {
             (Some(Asked::Initialize), None) => {
                 self.version = result["agentInfo"]["version"].as_str().map(String::from);
-                let key = self
-                    .opening
-                    .as_ref()
-                    .map(|o| o.key.clone())
-                    .unwrap_or_default();
-                self.next += 1;
-                self.asked.insert(self.next, Asked::Authenticate);
-                read.send.push(authenticate(self.next, &key));
+                read.send.extend(self.signing_in());
             }
             (Some(Asked::Authenticate), None) => read.send.extend(self.open_session()),
             (Some(Asked::Session), None) => self.opened(result, read),
             (Some(Asked::Setting), None) => self.next_setting(read),
             (Some(Asked::Prompt), None) => self.ended(result, read),
-            (Some(Asked::Authenticate), Some(error)) => {
-                // A key agy can't take at all (none, or one it can't read): a sign-in, as Google's refusal is.
+            (Some(asked @ (Asked::Authenticate | Asked::Session)), Some(error))
+                if asked == Asked::Authenticate || needs_sign_in(error) =>
+            {
+                // A key agy can't take at all (none, or one it can't read), or no Google sign-in: a sign-in, as
+                // Google's refusal is.
                 read.frames.push(signed_out(said(error)));
                 read.frames
                     .push(Frame::TurnEnd(failed("authentication_failed", said(error))));
@@ -272,6 +268,18 @@ impl Session {
             }
             _ => read.frames.push(Frame::Other("answer".into())),
         }
+    }
+
+    /// What follows `initialize`: a key's `authenticate`, or with none the session at once, as agy signs in at its
+    /// start from the Google sign-in it keeps in the account's folder. That silent sign-in is Google's docs' word and
+    /// agy's log's, not yet seen on a real sign-in.
+    fn signing_in(&mut self) -> Option<Value> {
+        let Some(key) = self.opening.as_ref().and_then(|o| o.key.clone()) else {
+            return self.open_session();
+        };
+        self.next += 1;
+        self.asked.insert(self.next, Asked::Authenticate);
+        Some(authenticate(self.next, &key))
     }
 
     fn open_session(&mut self) -> Option<Value> {
@@ -548,6 +556,11 @@ fn merge(was: &mut Value, update: &Value) {
             was.insert(key.clone(), value.clone());
         }
     }
+}
+
+/// agy 1.5.23's answer to `session/new` with nobody signed in (run).
+fn needs_sign_in(error: &Value) -> bool {
+    error["code"] == -32000 && error["message"] == "Authentication required"
 }
 
 fn signed_out(message: String) -> Frame {

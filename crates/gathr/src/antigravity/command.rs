@@ -36,7 +36,6 @@ pub fn env(
     for (name, value) in [
         ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", OsString::from("true")),
         ("AGY_CLI_DISABLE_AUTO_UPDATE", "true".into()),
-        ("NO_BROWSER", "true".into()),
         ("CLOUDSDK_CONFIG", gcloud.into()),
     ] {
         env.push((name.into(), value));
@@ -79,7 +78,7 @@ pub fn missing() -> String {
 mod tests {
     use super::*;
 
-    /// The guard against the person's own Google sign-in: the forced four are there, every family that could pick a
+    /// The guard against the person's own Google sign-in: the forced three are there, every family that could pick a
     /// login, a key or a project is gone, whatever its case.
     #[test]
     fn the_engine_never_sees_a_google_login_and_keeps_to_its_folder() {
@@ -103,7 +102,6 @@ mod tests {
             ("PATH", "p"),
             ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "true"),
             ("AGY_CLI_DISABLE_AUTO_UPDATE", "true"),
-            ("NO_BROWSER", "true"),
             ("CLOUDSDK_CONFIG", gcloud.as_str()),
         ];
         let expected: Vec<(String, String)> = expected

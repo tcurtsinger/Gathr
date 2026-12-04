@@ -21,7 +21,7 @@ fn played(name: &str, opening: Opening) -> (Session, Vec<Frame>, Vec<Value>) {
 
 fn opening() -> Opening {
     Opening {
-        key: "made-up-gemini-key".into(),
+        key: Some("made-up-gemini-key".into()),
         cwd: "gathr-test-data".into(),
         instructions: Some("briefing".into()),
         servers: vec![server("gathr", "http://127.0.0.1:1/mcp", "made-up-token")],
@@ -104,6 +104,37 @@ fn a_refused_key_reads_as_a_sign_in_and_none_of_its_words() {
     ] {
         assert_eq!(super::recorded(&kept), kept);
     }
+}
+
+/// A Google sign-in: no `authenticate`, the session opens at once. agy 1.5.23 with nobody signed in answered
+/// `session/new` so (run): the turn ends as a refused sign-in.
+#[test]
+fn with_no_key_the_session_opens_at_once_and_a_missing_sign_in_ends_the_turn_signed_out() {
+    let (mut session, first) = Session::open(Opening {
+        key: None,
+        ..opening()
+    });
+    session.user("Say hi");
+    let initialized =
+        json!({ "jsonrpc": "2.0", "id": 1, "result": { "agentInfo": { "version": "1.5.23" } } });
+    let sent: Vec<Value> = std::iter::once(first)
+        .chain(session.read(&initialized).send)
+        .collect();
+    assert_eq!(methods(&sent), ["initialize", "session/new"]);
+    let error = json!({ "code": -32000, "message": "Authentication required" });
+    let frames = session
+        .read(&json!({ "jsonrpc": "2.0", "id": sent[1]["id"], "error": error }))
+        .frames;
+    let signed_out = Frame::EngineError {
+        kind: "authentication_failed".into(),
+        message: "Authentication required".into(),
+    };
+    assert!(frames.contains(&signed_out), "{frames:?}");
+    let Some(Frame::TurnEnd(end)) = frames.last() else {
+        panic!("the turn didn't end: {frames:?}");
+    };
+    assert!(!end.ok);
+    assert_eq!(end.reason.as_deref(), Some("authentication_failed"));
 }
 
 /// agy 1.5.24 when Google answered 429 to every request: its error comes as the agent's words with an ordinary end.

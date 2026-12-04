@@ -16,7 +16,8 @@ pub struct Account {
     pub id: String,
     pub name: String,
     pub engine: String,
-    /// How it signs in when not by its engine's own sign-in: [`BEDROCK`], [`GEMINI`].
+    /// How it signs in when not by its engine's own sign-in: [`BEDROCK`], [`GEMINI`]. None for Antigravity is a
+    /// Google sign-in, which agy does and keeps in the account's folder.
     pub kind: Option<String>,
 }
 
@@ -105,13 +106,10 @@ pub fn add(conn: &Connection, engine: &str, name: &str, kind: Option<&str>) -> C
     if !ENGINES.contains(&engine) {
         return Ok(Err(Refused::Engine));
     }
-    // An Antigravity account always has a kind: Gemini is the only one so far.
-    let fits = match (engine, kind) {
-        (_, None) => engine != "antigravity",
-        ("codex", Some(BEDROCK)) | ("antigravity", Some(GEMINI)) => true,
-        _ => false,
-    };
-    if !fits {
+    if !matches!(
+        (engine, kind),
+        (_, None) | ("codex", Some(BEDROCK)) | ("antigravity", Some(GEMINI))
+    ) {
         return Ok(Err(Refused::Kind));
     }
     let name = match checked(name) {

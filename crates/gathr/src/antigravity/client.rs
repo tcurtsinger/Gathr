@@ -1,4 +1,4 @@
-//! Short `agy acp` conversations: a copy's probe and an account's models.
+//! Short `agy acp` conversations: a copy's probe, an account's models, its Google sign-in and sign-out.
 
 use std::path::Path;
 use std::time::Duration;
@@ -57,42 +57,26 @@ impl Client {
     }
 
     pub async fn request(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        let id = self.send(method, params).await?;
+        self.answered(&id, method).await
+    }
+
+    /// Sends a request for [`Self::answer`] to wait on, with no limit: a sign-in takes as long as the person does.
+    pub async fn send(&mut self, method: &str, params: Value) -> Result<Value, String> {
         self.next += 1;
         let line = json!({ "jsonrpc": "2.0", "id": self.next, "method": method, "params": params });
-        self.asked(line).await
+        self.engine.write(&line).await.map_err(|e| e.to_string())?;
+        Ok(line["id"].clone())
     }
 
     async fn asked(&mut self, line: Value) -> Result<Value, String> {
-        let id = line["id"].clone();
-        let method = line["method"].as_str().unwrap_or_default().to_string();
         self.engine.write(&line).await.map_err(|e| e.to_string())?;
-        let answer = async {
-            while let Some(line) = self.lines.recv().await {
-                let text = match line {
-                    Line::Err(text) => {
-                        self.last_error = crate::redact::redact(&text);
-                        continue;
-                    }
-                    Line::Out(text) => text,
-                };
-                let value: Value = serde_json::from_str(&text).unwrap_or_default();
-                if value["id"] != id || value.get("method").is_some() {
-                    continue;
-                }
-                return match value.get("error").filter(|e| !e.is_null()) {
-                    Some(error) => Err(format!(
-                        "{method} failed: {}",
-                        error["message"].as_str().unwrap_or_default()
-                    )),
-                    None => Ok(value["result"].clone()),
-                };
-            }
-            Err(format!(
-                "Antigravity exited without answering: {}",
-                self.last_error
-            ))
-        };
-        tokio::time::timeout(WAIT, answer)
+        let method = line["method"].as_str().unwrap_or_default();
+        self.answered(&line["id"], method).await
+    }
+
+    async fn answered(&mut self, id: &Value, method: &str) -> Result<Value, String> {
+        tokio::time::timeout(WAIT, self.answer(id, method))
             .await
             .unwrap_or_else(|_| {
                 Err(format!(
@@ -100,5 +84,33 @@ impl Client {
                     WAIT.as_secs()
                 ))
             })
+    }
+
+    /// The answer to request `id`, or why there's none.
+    pub async fn answer(&mut self, id: &Value, method: &str) -> Result<Value, String> {
+        while let Some(line) = self.lines.recv().await {
+            let text = match line {
+                Line::Err(text) => {
+                    self.last_error = crate::redact::redact(&text);
+                    continue;
+                }
+                Line::Out(text) => text,
+            };
+            let value: Value = serde_json::from_str(&text).unwrap_or_default();
+            if value["id"] != *id || value.get("method").is_some() {
+                continue;
+            }
+            return match value.get("error").filter(|e| !e.is_null()) {
+                Some(error) => Err(format!(
+                    "{method} failed: {}",
+                    error["message"].as_str().unwrap_or_default()
+                )),
+                None => Ok(value["result"].clone()),
+            };
+        }
+        Err(format!(
+            "Antigravity exited without answering: {}",
+            self.last_error
+        ))
     }
 }

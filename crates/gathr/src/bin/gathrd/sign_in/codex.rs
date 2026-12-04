@@ -170,7 +170,7 @@ async fn watch_codex(
     finish(&s, &sign_in, &mine, &trace, started, why.as_deref(), device).await;
 }
 
-async fn finish(
+pub(super) async fn finish(
     s: &State,
     sign_in: &SignIn,
     mine: &mpsc::UnboundedSender<Ask>,
