@@ -88,11 +88,23 @@ pub fn authenticate(id: u64, key: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "method": "authenticate", "params": params })
 }
 
-/// What agy says when Google refused its key: it comes as the agent's own words, the turn then ending as usual
-/// (agy 1.5.23, a made-up key). Both agy's own opening and Google's reason are asked for, so an agent that only
-/// talks about such an error is never taken for one.
-pub fn refused(text: &str) -> bool {
-    text.contains("agent executor error") && text.contains("API_KEY_INVALID")
+/// A failed model call as agy reports it: a chunk of the agent's own words that opens with this, the turn then
+/// ending as usual (agy 1.5.23 on a made-up key, 1.5.24 when Google answered 429). Only a chunk that opens so is
+/// one, so an agent that talks about such an error is never taken for one. Its kind and the person's words.
+fn failure(text: &str) -> Option<(&'static str, &'static str)> {
+    let text = text.trim_start();
+    if !text.starts_with("⚠ agent executor error:") {
+        return None;
+    }
+    Some(match () {
+        _ if text.contains("API_KEY_INVALID") => {
+            ("authentication_failed", "Google refused the API key")
+        }
+        _ if text.contains("Error 429") || text.contains("RESOURCE_EXHAUSTED") => {
+            ("quota_exceeded", "Google quota exceeded")
+        }
+        _ => ("error", "Google returned an error"),
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -124,8 +136,8 @@ pub struct Session {
     /// Permission requests the engine waits on, by the id Gathr shows: their JSON-RPC id and options.
     approvals: HashMap<String, (Value, Vec<Value>)>,
     replied: bool,
-    /// Google refused the key in this prompt: it ends as a sign-in, whatever agy says of it.
-    refused: bool,
+    /// agy reported a failed model call in this prompt: it ends failed so, whatever agy says of it.
+    failure: Option<(&'static str, &'static str)>,
     thinking: bool,
     /// The agent's words since its last whole block, said as one `Text` when something else comes.
     text: String,
@@ -169,7 +181,7 @@ impl Session {
     fn prompt(&mut self, text: &str) -> Value {
         self.prompting = true;
         self.replied = false;
-        self.refused = false;
+        self.failure = None;
         let session = self.session.clone().unwrap_or_default();
         let params = json!({ "sessionId": session, "prompt": [{ "type": "text", "text": text }] });
         self.request(Asked::Prompt, "session/prompt", params)
@@ -349,14 +361,12 @@ impl Session {
         self.prompting = false;
         self.flush_text(read);
         self.thought(read);
-        let mut end = match result["stopReason"].as_str() {
-            _ if self.refused => {
-                failed("authentication_failed", "Google refused the API key".into())
-            }
-            Some("end_turn") => ended("completed"),
-            Some("cancelled") => ended("interrupted"),
-            Some(other) => failed(other, other.replace('_', " ")),
-            None => failed("error", "agy ended the prompt without saying why".into()),
+        let mut end = match (self.failure, result["stopReason"].as_str()) {
+            (Some((kind, why)), _) => failed(kind, why.into()),
+            (None, Some("end_turn")) => ended("completed"),
+            (None, Some("cancelled")) => ended("interrupted"),
+            (None, Some(other)) => failed(other, other.replace('_', " ")),
+            (None, None) => failed("error", "agy ended the prompt without saying why".into()),
         };
         // `usage` on the prompt's answer is the protocol's, unstable, and not seen from agy 1.5.23.
         let usage = &result["usage"];
@@ -381,10 +391,13 @@ impl Session {
     fn update(&mut self, update: &Value, read: &mut Read) {
         let text = update["content"]["text"].as_str().unwrap_or_default();
         match update["sessionUpdate"].as_str().unwrap_or_default() {
-            "agent_message_chunk" if refused(text) => {
-                self.refused = true;
-                read.frames
-                    .push(signed_out("Google refused the API key".into()));
+            "agent_message_chunk" if failure(text).is_some() => {
+                self.failure = failure(text);
+                let (kind, _) = self.failure.unwrap_or_default();
+                read.frames.push(Frame::EngineError {
+                    kind: kind.into(),
+                    message: text.into(),
+                });
             }
             "agent_message_chunk" => {
                 self.thought(read);
