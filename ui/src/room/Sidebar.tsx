@@ -628,7 +628,7 @@ function Panel({ chat, room, onAnswer, onNote }: PanelProps) {
           BOARD,
           <div className="board-view">
             <h2>Task board</h2>
-            <Board chat={chat} working={working} />
+            <Board chat={chat} working={working} background={room.background} />
           </div>,
         )}
       {tabs.files &&
