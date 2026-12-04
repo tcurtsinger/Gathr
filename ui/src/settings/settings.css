@@ -377,6 +377,8 @@ html.light :is(.settings-panel, .new-project) {
 }
 /* Settings > Remote control's Add a computer: this computer's code on one line, cut, with Copy. */
 .remote-add .tool-form {
+  /* Its one column is the form's width, not the uncut code's: the sentence wraps, the code is cut. */
+  grid-template-columns: minmax(0, 1fr);
   width: 30rem;
   padding: 16px;
 }

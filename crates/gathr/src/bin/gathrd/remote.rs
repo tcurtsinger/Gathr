@@ -19,6 +19,7 @@ use iroh::endpoint::{Connection, presets};
 use iroh::{Endpoint, EndpointAddr, EndpointId, SecretKey};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tokio::sync::Notify;
 use tokio::task::AbortHandle;
 
 use crate::api::{State, Trace};
@@ -73,6 +74,8 @@ struct Peer {
     out: Option<Connection>,
     /// Its connections to this one.
     came: Vec<Connection>,
+    /// Ends the wait before the next try: it came back, so this one dials now.
+    back: Arc<Notify>,
 }
 
 impl Peer {
@@ -207,6 +210,10 @@ impl Remote {
             let mut shared = self.lock();
             match shared.peers.get_mut(&conn.remote_id()) {
                 Some(peer) => {
+                    // One permit at most: a dial for each connection that comes, never a loop.
+                    if peer.out.is_none() {
+                        peer.back.notify_one();
+                    }
                     peer.came.retain(|c| c.close_reason().is_none());
                     peer.came.push(conn);
                 }
@@ -273,12 +280,12 @@ impl Remote {
         let mut shared = self.lock();
         let peer = shared.peers.entry(id).or_default();
         if peer.keeping.is_none() {
-            let touch = tokio::spawn(self.clone().touch(ep.clone(), id));
+            let touch = tokio::spawn(self.clone().touch(ep.clone(), id, peer.back.clone()));
             peer.keeping = Some(touch.abort_handle());
         }
     }
 
-    async fn touch(self: Arc<Self>, ep: Endpoint, id: EndpointId) {
+    async fn touch(self: Arc<Self>, ep: Endpoint, id: EndpointId, back: Arc<Notify>) {
         let mut wait = FIRST_RETRY;
         loop {
             if let Ok(conn) = ep.connect(EndpointAddr::new(id), REMOTE).await {
@@ -291,7 +298,10 @@ impl Remote {
                     wait = FIRST_RETRY;
                 }
             }
-            tokio::time::sleep(wait).await;
+            tokio::select! {
+                _ = tokio::time::sleep(wait) => {}
+                _ = back.notified() => {}
+            }
             wait = (wait * 2).min(LAST_RETRY);
         }
     }
