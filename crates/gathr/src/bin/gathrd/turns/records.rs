@@ -112,6 +112,7 @@ impl Task {
         if self.turn.as_ref().is_none_or(|t| t.save_failed.is_none()) {
             match self.db_message(ids, "assistant", "text", &text).await {
                 Ok(message) => {
+                    crate::files::keep(&self.chats, &ids.chat, gathr::files::shown(&text)).await;
                     return self
                         .publish(&ids.chat, json!({ "type": "message", "message": message }));
                 }
@@ -141,6 +142,7 @@ impl Task {
         for (ids, text) in kept.by_ref() {
             match self.db_message(&ids, "assistant", "text", &text).await {
                 Ok(message) => {
+                    crate::files::keep(&self.chats, &ids.chat, gathr::files::shown(&text)).await;
                     self.publish(&ids.chat, json!({ "type": "message", "message": message }))
                 }
                 // The rest wait behind it, so the reply's blocks are saved in their order.

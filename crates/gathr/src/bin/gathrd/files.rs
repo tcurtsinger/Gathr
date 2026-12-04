@@ -111,8 +111,14 @@ async fn picture(
     Query(q): Query<Shown>,
 ) -> Result<Response, Fail> {
     let roots = shown_from(&s, &t, &chat, "Picture failed").await?;
+    let kept = files::kept_dir(s.data.path(), &chat);
     let read = tokio::task::spawn_blocking(move || {
-        let (path, kind) = files::picture(&roots, &q.path)?;
+        let (path, kind) = match files::picture(&roots, &q.path) {
+            Some(found) => found,
+            // Gone since a message showed it: the copy kept then.
+            None if !std::path::Path::new(&q.path).exists() => files::kept(&kept, &q.path)?,
+            None => return None,
+        };
         Some((std::fs::read(path).ok()?, kind))
     })
     .await;
@@ -159,23 +165,38 @@ pub async fn tree_of(
     })
 }
 
-/// The folders a file of the chat is shown from, by its full path: the chat's tree, and anywhere in its project's
-/// folders (`files::roots`). So a file an agent links from its own folder, outside its folder for this chat, opens,
-/// text as a picture does.
+/// The folders a file of the chat is shown from, by its full path (`files::shown_from`).
 pub async fn shown_from(
     s: &State,
     t: &Trace,
     chat: &str,
     error: &'static str,
 ) -> Result<Vec<std::path::PathBuf>, Fail> {
-    let mut roots = tree_of(s, t, chat, error).await?.roots();
+    known(s, t, chat).await?;
     let (id, data) = (chat.to_string(), s.data.path().to_path_buf());
-    let Json(more) = db(s, t, error, move |conn| {
-        Ok(json!(files::roots(conn, &data, &id)?))
+    let Json(roots) = db(s, t, error, move |conn| {
+        Ok(json!(files::shown_from(conn, &data, &id)?))
     })
     .await?;
-    roots.extend(serde_json::from_value::<Vec<std::path::PathBuf>>(more).unwrap_or_default());
-    Ok(roots)
+    Ok(serde_json::from_value(roots).unwrap_or_default())
+}
+
+/// Keeps a copy of each of `paths` a message of `chat` shows that the picture endpoint serves now
+/// (`files::keep`). One not kept fails nothing and says nothing.
+pub async fn keep(chats: &crate::chats::Chats, chat: &str, paths: Vec<String>) {
+    if paths.is_empty() {
+        return;
+    }
+    let (id, data) = (chat.to_string(), chats.data.path().to_path_buf());
+    let Some(Ok(roots)) = chats
+        .writer
+        .call(move |c| files::shown_from(c, &data, &id))
+        .await
+    else {
+        return;
+    };
+    let kept = files::kept_dir(chats.data.path(), chat);
+    let _ = tokio::task::spawn_blocking(move || files::keep(&roots, &kept, &paths)).await;
 }
 
 #[derive(Deserialize)]

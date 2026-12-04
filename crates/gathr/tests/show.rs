@@ -215,5 +215,30 @@ fn an_agent_shows_a_table_and_a_chart_and_a_bad_one_keeps_nothing() {
     let read = text(&call_tool(port, &token, "read_chat", json!({})));
     assert!(read.contains("[diagram: Beds]"), "{read}");
     assert!(read.contains("[page: beds.html]"), "{read}");
+
+    // A shown picture still shows once its file is gone; one never shown, or outside the chat's
+    // folders, doesn't.
+    let (shown, unshown) = (saved("beds.png"), saved("rows.png"));
+    let drawn = json!({ "kind": "diagram", "diagram": { "file": shown } });
+    assert_eq!(text(&call_tool(port, &token, "show", drawn)), "Shown.");
+    let get = |path: &str| {
+        let query: String = path
+            .bytes()
+            .map(|b| match b.is_ascii_alphanumeric() {
+                true => (b as char).to_string(),
+                false => format!("%{b:02X}"),
+            })
+            .collect();
+        service.call("GET", &format!("/api/chats/{chat}/picture?path={query}"))
+    };
+    let secret = secret.to_string_lossy().to_string();
+    assert_eq!(get(&secret).status, 404);
+    for gone in [&shown, &unshown, &secret] {
+        std::fs::remove_file(gone).unwrap();
+    }
+    let kept = get(&shown);
+    assert_eq!((kept.status, kept.body.as_str()), (200, "<p>A</p>"));
+    assert_eq!(get(&unshown).status, 404, "never shown");
+    assert_eq!(get(&secret).status, 404, "outside the chat's folders");
     std::fs::write(&go, "").unwrap();
 }

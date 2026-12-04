@@ -126,6 +126,90 @@ pub fn roots(conn: &Connection, data: &Path, chat: &str) -> Result<Vec<PathBuf>,
     Ok(roots.iter().map(|r| folders::real(r)).collect())
 }
 
+/// The folders a file of `chat` is shown from by its full path: its tree, and anywhere in its
+/// project's folders (`roots`). So a file an agent links from its own folder, outside its folder for
+/// this chat, opens. Blocks on the disk.
+pub fn shown_from(conn: &Connection, data: &Path, chat: &str) -> Result<Vec<PathBuf>, Error> {
+    let mut all = tree(conn, data, chat)?.roots();
+    all.extend(roots(conn, data, chat)?);
+    Ok(all)
+}
+
+/// Where the copies of the pictures `chat`'s messages showed are kept (`keep`): in Gathr's data
+/// folder, which no agent tidies and the Files tab doesn't list, removed when the chat is deleted.
+pub fn kept_dir(data: &Path, chat: &str) -> PathBuf {
+    data.join("chats").join(chat).join("pictures")
+}
+
+/// The pictures `words` show as the window reads them (`parts` in ui/src/components/files.ts): each
+/// `Attached: ` line and each markdown image's path, outside code blocks.
+pub fn shown(words: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut fenced = false;
+    for line in words.lines() {
+        let start = line.trim_start();
+        if start.starts_with("```") || start.starts_with("~~~") {
+            fenced = !fenced;
+        }
+        if fenced {
+            continue;
+        }
+        if let Some(path) = line.strip_prefix(ATTACHED).map(str::trim) {
+            found.extend((!path.is_empty()).then(|| path.to_string()));
+            continue;
+        }
+        // `![alt](path)` or `![alt](<path with spaces>)`.
+        let mut rest = line;
+        while let Some(at) = rest.find("![") {
+            rest = &rest[at + 2..];
+            let Some((_, after)) = rest.split_once(']') else {
+                break;
+            };
+            let Some(after) = after.strip_prefix('(').map(str::trim_start) else {
+                continue;
+            };
+            let target = match after.strip_prefix('<') {
+                Some(inner) => inner
+                    .split_once('>')
+                    .filter(|(_, more)| more.trim_start().starts_with(')'))
+                    .map(|(t, _)| t),
+                None => after.split_once(')').map(|(t, _)| t),
+            };
+            let path = target.map(str::trim).filter(|p| !p.is_empty());
+            found.extend(path.map(String::from));
+        }
+    }
+    found
+}
+
+/// Keeps in `kept` a copy of each of `paths` that `picture` serves from `roots` now, up to `MOST`
+/// bytes, over an earlier copy of the same path: so it still shows once its file is gone. One that
+/// can't be copied is skipped. Blocks on the disk.
+pub fn keep(roots: &[PathBuf], kept: &Path, paths: &[String]) {
+    for path in paths {
+        let (Some((found, _)), Some(name)) = (picture(roots, path), kept_name(path)) else {
+            continue;
+        };
+        if std::fs::metadata(&found).is_ok_and(|m| m.len() <= MOST as u64) {
+            let _ = std::fs::create_dir_all(kept);
+            let _ = std::fs::copy(&found, kept.join(name));
+        }
+    }
+}
+
+/// The copy `keep` kept of the picture at `path`, as `picture` gives it; none when none was kept.
+pub fn kept(kept: &Path, path: &str) -> Option<(PathBuf, &'static str)> {
+    let copy = kept.join(kept_name(path)?);
+    picture(&[folders::real(kept)], &copy.to_string_lossy())
+}
+
+/// A copy's name: the hash of the path as the message wrote it, and the path's extension.
+fn kept_name(path: &str) -> Option<String> {
+    let ext = Path::new(path).extension()?.to_str()?.to_lowercase();
+    let plain = ext.chars().all(|c| c.is_ascii_alphanumeric());
+    plain.then(|| format!("{}.{ext}", crate::fetch::sha256(path.as_bytes())))
+}
+
 /// `path` as the disk names it, when it is inside one of `roots` once links and `..` are followed.
 pub(crate) fn inside(roots: &[PathBuf], path: &str) -> Option<PathBuf> {
     let path = Path::new(path);
