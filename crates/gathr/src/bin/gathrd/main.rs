@@ -32,6 +32,7 @@ mod pc_tools;
 mod projects;
 mod questions;
 mod remote;
+mod remote_view;
 mod routes;
 mod saves;
 mod scheduled;
@@ -243,7 +244,7 @@ async fn serve(
     ));
     let app = Arc::new(app_update::AppUpdates::new(chats.clone()));
     let sign_ins = Arc::new(sign_in::SignIns::default());
-    let remote = remote::Remote::new(chats.clone());
+    let remote = remote::Remote::new(chats.clone(), remote_view::View::new(&token, &session));
     let state = Arc::new(api::State {
         chats: chats.clone(),
         updates: updates.clone(),

@@ -9,7 +9,9 @@ The window and browser are clients. The data-folder lock prevents a second servi
 HTTP and WebSocket clients authenticate through a Bearer token, a cookie, or the live socket's token query.
 Host/Origin checks apply. The API listens only on 127.0.0.1. Remote control pairs the person's other computers by a
 one-time code: each keeps the other's public key, and the service's iroh endpoint, open only while a computer is paired
-or a code is asked for, takes connections only from those keys. Nothing crosses on them yet.
+or a code is asked for, takes connections only from those keys. Each computer asks the others for the chats they share
+(`gathrd/remote_view.rs`, migration 0099), and opens a door to each one's API: a second listener on 127.0.0.1, guarded
+as the main port is, whose requests cross to that computer over iroh.
 [0003](archive/decisions/0003-storage.md), [0004](archive/decisions/0004-service-process.md).
 
 SQLite uses WAL, numbered migrations and one writer thread. API reads currently use that thread too;

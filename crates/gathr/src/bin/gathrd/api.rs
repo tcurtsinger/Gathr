@@ -176,7 +176,7 @@ fn admit(
     uri: &Uri,
 ) -> Result<Option<crate::tools::Caller>, (StatusCode, &'static str)> {
     let path = uri.path();
-    if let Some(refused) = refusal(s, headers, path) {
+    if let Some(refused) = refusal(s.port, headers, path) {
         return Err(refused);
     }
     let hook = [crate::tools::HOOK_PATH, crate::tools::PUSH_PATH].contains(&path);
@@ -184,34 +184,50 @@ fn admit(
     if !tools && !path.starts_with("/api/") && path != "/health" {
         return Ok(None);
     }
-    if !tools
-        && cookie(headers, &crate::ui::cookie_name(s.port))
-            .is_some_and(|c| same(c.as_bytes(), s.session.as_bytes()))
-    {
-        return Ok(None);
+    if !tools {
+        return signed_in(s.port, (&s.token, &s.session), headers, uri).map(|()| None);
     }
-    let token = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .or_else(|| live_token(uri));
-    match (token, tools) {
-        (None, _) => Err((StatusCode::UNAUTHORIZED, "token missing")),
-        (Some(t), true) => match s.chats.passes.caller(t) {
+    match token(headers, uri) {
+        None => Err((StatusCode::UNAUTHORIZED, "token missing")),
+        Some(t) => match s.chats.passes.caller(t) {
             Some(caller) => Ok(Some(caller)),
             None => Err((StatusCode::UNAUTHORIZED, "not a running engine's token")),
         },
-        (Some(t), false) if !same(t.as_bytes(), s.token.as_bytes()) => {
-            Err((StatusCode::UNAUTHORIZED, "token wrong"))
-        }
-        (Some(_), false) => Ok(None),
     }
 }
 
-/// Why a request is refused before its token is looked at: a foreign Host or Origin. A sealed
+/// Whether a request carries the cookie of the service on `port` or its token: `(token, session)`.
+pub fn signed_in(
+    port: u16,
+    (token_is, session): (&str, &str),
+    headers: &HeaderMap,
+    uri: &Uri,
+) -> Result<(), (StatusCode, &'static str)> {
+    if cookie(headers, &crate::ui::cookie_name(port))
+        .is_some_and(|c| same(c.as_bytes(), session.as_bytes()))
+    {
+        return Ok(());
+    }
+    match token(headers, uri) {
+        None => Err((StatusCode::UNAUTHORIZED, "token missing")),
+        Some(t) if !same(t.as_bytes(), token_is.as_bytes()) => {
+            Err((StatusCode::UNAUTHORIZED, "token wrong"))
+        }
+        Some(_) => Ok(()),
+    }
+}
+
+fn token<'a>(headers: &'a HeaderMap, uri: &'a Uri) -> Option<&'a str> {
+    headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .or_else(|| live_token(uri))
+}
+
+/// Why a request to `port` is refused before its token is looked at: a foreign Host or Origin. A sealed
 /// page's own requests under `/view/` say `Origin: null`, and its key is their permission.
-fn refusal(s: &State, headers: &HeaderMap, path: &str) -> Option<(StatusCode, &'static str)> {
-    let port = s.port;
+pub fn refusal(port: u16, headers: &HeaderMap, path: &str) -> Option<(StatusCode, &'static str)> {
     let host = headers
         .get(header::HOST)
         .and_then(|v| v.to_str().ok())
