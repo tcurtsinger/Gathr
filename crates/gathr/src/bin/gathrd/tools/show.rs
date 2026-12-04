@@ -215,25 +215,31 @@ impl Tools {
         let caller = caller_of(&parts)?;
         let started = Instant::now();
         let (chat, data) = (caller.chat.clone(), self.chats.data.path().to_path_buf());
+        let mut kept = Vec::new();
         let shown = match (block(ask), caller.on()) {
             (Err(why), _) => Err(why),
             (_, None) => Err("you have no turn running in this chat".into()),
-            (Ok((body, file)), Some(on)) => self
-                .chats
-                .writer
-                .call(move |c| {
-                    gathr::archive::refuse_archived(c, &chat)?;
-                    // Only a file the window already shows from the chat's folders.
-                    if let Some(file) = &file {
-                        let roots = gathr::files::tree(c, &data, &chat)?.roots();
-                        gathr::files::attached(&roots, std::slice::from_ref(file))?;
-                    }
-                    gathr::store::add_message(c, &chat, &on.turn, "assistant", "block", &body)
-                })
-                .await
-                .unwrap_or_else(|| Err(Error::Other("the database didn't answer".into())))
-                .map_err(|e| e.to_string()),
+            (Ok((body, file)), Some(on)) => {
+                kept.extend(file.clone());
+                self.chats
+                    .writer
+                    .call(move |c| {
+                        gathr::archive::refuse_archived(c, &chat)?;
+                        // Only a file the window already shows from the chat's folders.
+                        if let Some(file) = &file {
+                            let roots = gathr::files::tree(c, &data, &chat)?.roots();
+                            gathr::files::attached(&roots, std::slice::from_ref(file))?;
+                        }
+                        gathr::store::add_message(c, &chat, &on.turn, "assistant", "block", &body)
+                    })
+                    .await
+                    .unwrap_or_else(|| Err(Error::Other("the database didn't answer".into())))
+                    .map_err(|e| e.to_string())
+            }
         };
+        if shown.is_ok() {
+            crate::files::keep(&self.chats, &caller.chat, kept).await;
+        }
         let said = shown.map(|message| {
             let live = json!({ "type": "message", "chat": caller.chat, "message": message });
             self.chats.publish(live);
@@ -246,8 +252,8 @@ impl Tools {
 impl Tools {
     /// `browser_look`'s answer `said` with a line telling whether its picture is now shown under the caller's
     /// words, as `show` shows a picture: a diagram block titled with the page's title, its file saved with the
-    /// person's files of the chat (`gathr::files::folder`), which go when the chat is deleted. The block names
-    /// the page, for the window to open its tab.
+    /// person's files of the chat (`gathr::files::folder`), which go when the chat is deleted, and kept as `show`
+    /// keeps one. The block names the page, for the window to open its tab.
     pub(super) async fn show_look(
         &self,
         caller: &Caller,
@@ -279,7 +285,8 @@ impl Tools {
                             "kind": "diagram", "title": title, "diagram": { "file": file, "page": page },
                         });
                         let body = body.to_string();
-                        gathr::store::add_message(c, &chat, &on.turn, "assistant", "block", &body)
+                        let message = gathr::store::add_message(c, &chat, &on.turn, "assistant", "block", &body)?;
+                        Ok((message, file.to_string_lossy().into_owned()))
                     })
                     .await
                     .unwrap_or_else(|| Err(Error::Other("the database didn't answer".into())))
@@ -287,7 +294,8 @@ impl Tools {
             }
         };
         match shown {
-            Ok(message) => {
+            Ok((message, file)) => {
+                crate::files::keep(&self.chats, &caller.chat, vec![file]).await;
                 let live = json!({ "type": "message", "chat": caller.chat, "message": message });
                 self.chats.publish(live);
                 format!("{said}\nShown to the person under your words.")
