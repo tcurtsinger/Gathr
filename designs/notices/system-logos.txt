@@ -1,0 +1,34 @@
+Apple's and Windows' logos (ui/src/components/logos/brand-apple.svg and brand-windows.svg, shown by SystemLogo in
+ui/src/RemoteChat.tsx)
+
+"brand-apple" and "brand-windows" from Tabler Icons by Paweł Kuna (https://github.com/tabler/tabler-icons), as the
+repository has them in icons/outline/.
+
+Changes: none. The window shows each file as a mask filled with the row's text colour, scaled to the size of an icon.
+
+Apple and Windows and their logos are trademarks of Apple Inc. and Microsoft Corporation, shown only to say which
+system a computer runs.
+
+Licence of the files: MIT.
+
+MIT License
+
+Copyright (c) 2020-2026 Paweł Kuna
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

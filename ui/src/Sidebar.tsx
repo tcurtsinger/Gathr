@@ -6,12 +6,18 @@ import { Face, type FaceOf } from './components/Face';
 import { FROM_SERVICE, WORD } from './components/marks';
 import { ResizeHandle } from './components/ResizeHandle';
 import { StateMark } from './components/StateMark';
+import { type RemoteChatRow, SystemLogo } from './RemoteChat';
 import './sidebar.css';
+
+/** A project's name as Remote control matches it: trimmed, any case. */
+const named = (name: string) => name.trim().toLowerCase();
 
 interface Props {
   chats: Chat[];
   /** Archived chats, last archived first (F11): in a folded group after the others. */
   archived: Chat[];
+  /** Chats with Remote control on, on the computers paired with this one. */
+  remote: RemoteChatRow[];
   projects: Project[];
   selected: string | null;
   onSelect: (chat: string) => void;
@@ -41,6 +47,62 @@ export function Sidebar(props: Props) {
   const [chatsOpen, setChatsOpen] = useState(true);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const plain = chats.filter((c) => !c.project || !projects.some((p) => p.id === c.project));
+  // Another computer's chats: in the project here with the same name, under a header of their own for a name with
+  // no project here, else after the plain chats.
+  const loose = props.remote.filter((r) => !r.project_name?.trim());
+  const theirs = (name: string) =>
+    props.remote.filter((r) => r.project_name && named(r.project_name) === named(name));
+  const elsewhere = props.remote
+    .flatMap((r) => r.project_name?.trim() || [])
+    .filter((n, i, all) => all.findIndex((m) => named(m) === named(n)) === i)
+    .filter((n) => !projects.some((p) => named(p.name) === named(n)));
+  const fold = (key: string, name: string, count: number) => (
+    <h2>
+      <button
+        type="button"
+        className="list-header"
+        aria-expanded={!folded.has(key)}
+        onClick={() => {
+          const next = new Set(folded);
+          if (next.has(key)) next.delete(key);
+          else next.add(key);
+          setFolded(next);
+        }}
+      >
+        <span>{name}</span>
+        {/* Closed, a project shows its count as Archived does. */}
+        {folded.has(key) && <span className="nav-count">{count}</span>}
+      </button>
+    </h2>
+  );
+  const mark = (m?: ChatMark | null) =>
+    m && (
+      <i className="chat-mark" role="img" aria-label={WORD[FROM_SERVICE[m]]}>
+        <StateMark state={FROM_SERVICE[m]} size={8} spin={m === 'working'} />
+      </i>
+    );
+  // A remote chat's row: no More; where More would show, the logo of the system it runs on. Greyed, with no mark,
+  // and not to be opened while that computer can't be reached.
+  const remoteRow = (r: RemoteChatRow) => (
+    <div
+      key={r.id}
+      className="chatrow"
+      data-current={r.id === selected || undefined}
+      data-disabled={!r.reachable || undefined}
+    >
+      <button
+        type="button"
+        className="chat-link"
+        aria-current={r.id === selected ? 'page' : undefined}
+        aria-disabled={!r.reachable || undefined}
+        onClick={r.reachable ? () => onSelect(r.id) : undefined}
+      >
+        <span>{r.title}</span>
+        {r.reachable && mark(r.mark)}
+      </button>
+      <SystemLogo computer={r.computer} />
+    </div>
+  );
   const row = (c: Chat) => (
     <div key={c.id} className="chatrow" data-more data-current={c.id === selected || undefined}>
       <button
@@ -50,11 +112,7 @@ export function Sidebar(props: Props) {
         onClick={() => onSelect(c.id)}
       >
         <span>{c.title}</span>
-        {c.mark && (
-          <i className="chat-mark" role="img" aria-label={WORD[FROM_SERVICE[c.mark]]}>
-            <StateMark state={FROM_SERVICE[c.mark]} size={8} spin={c.mark === 'working'} />
-          </i>
-        )}
+        {mark(c.mark)}
       </button>
       <ChatMenu
         label={`More for ${c.title}`}
@@ -91,42 +149,18 @@ export function Sidebar(props: Props) {
           >
             <Face agent={assistant.agent} size={16} />
             <span>{assistant.agent.name}</span>
-            {assistant.mark && (
-              <i className="chat-mark" role="img" aria-label={WORD[FROM_SERVICE[assistant.mark]]}>
-                <StateMark
-                  state={FROM_SERVICE[assistant.mark]}
-                  size={8}
-                  spin={assistant.mark === 'working'}
-                />
-              </i>
-            )}
+            {mark(assistant.mark)}
           </button>
         )}
       </div>
       <div className="chatlist">
         {projects.map((p) => {
-          const open = !folded.has(p.id);
           const own = chats.filter((c) => c.project === p.id);
+          const far = theirs(p.name);
           return (
             <section key={p.id}>
               <div className="project-row" data-more>
-                <h2>
-                  <button
-                    type="button"
-                    className="list-header"
-                    aria-expanded={open}
-                    onClick={() => {
-                      const next = new Set(folded);
-                      if (open) next.add(p.id);
-                      else next.delete(p.id);
-                      setFolded(next);
-                    }}
-                  >
-                    <span>{p.name}</span>
-                    {/* Closed, a project shows its count as Archived does. */}
-                    {!open && <span className="nav-count">{own.length}</span>}
-                  </button>
-                </h2>
+                {fold(p.id, p.name, own.length + far.length)}
                 <button
                   type="button"
                   className="row-icon"
@@ -142,14 +176,20 @@ export function Sidebar(props: Props) {
                   onDelete={(opener) => props.onDeleteProject(p, opener)}
                 />
               </div>
-              {open && own.map(row)}
+              {!folded.has(p.id) && [...own.map(row), ...far.map(remoteRow)]}
             </section>
           );
         })}
-        {plain.length > 0 && (
+        {elsewhere.map((n) => (
+          <section key={`@${named(n)}`}>
+            {fold(`@${named(n)}`, n, theirs(n).length)}
+            {!folded.has(`@${named(n)}`) && theirs(n).map(remoteRow)}
+          </section>
+        ))}
+        {plain.length + loose.length > 0 && (
           <section>
             {/* With no projects, Chats is the only list and has no header to fold it by. */}
-            {projects.length > 0 && (
+            {projects.length + elsewhere.length > 0 && (
               <h2>
                 <button
                   type="button"
@@ -158,11 +198,14 @@ export function Sidebar(props: Props) {
                   onClick={() => setChatsOpen(!chatsOpen)}
                 >
                   Chats
-                  {!chatsOpen && <span className="nav-count">{plain.length}</span>}
+                  {!chatsOpen && <span className="nav-count">{plain.length + loose.length}</span>}
                 </button>
               </h2>
             )}
-            {(chatsOpen || projects.length === 0) && plain.map(row)}
+            {(chatsOpen || projects.length + elsewhere.length === 0) && [
+              ...plain.map(row),
+              ...loose.map(remoteRow),
+            ]}
           </section>
         )}
         <section>

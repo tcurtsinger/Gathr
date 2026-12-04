@@ -21,7 +21,7 @@
     }
   },
   "files": {
-    "includes": ["**", "!src/registry"]
+    "includes": ["**", "!src/registry", "!src/components/logos/brand-*.svg"]
   },
   "css": {
     "parser": {
