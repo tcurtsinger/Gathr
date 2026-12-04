@@ -43,8 +43,8 @@ const CLOSE_WAIT: Duration = Duration::from_secs(3);
 const KEEP_ALIVE: Duration = Duration::from_secs(5);
 const MOST_IDLE: Duration = Duration::from_secs(15);
 
-const WRONG: &str = "That code didn't work. Get a new one on the other computer.";
-const UNREACHED: &str = "Couldn't reach the other computer. Check that Gathr is open there.";
+const WRONG: &str = "That code didn't work.";
+const UNREACHED: &str = "Couldn't reach the other computer.";
 
 type Fallible<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
