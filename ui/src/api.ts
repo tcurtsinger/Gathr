@@ -5,6 +5,7 @@ import { call, pdf, sheets, upload, words } from './call';
 import type { Added } from './components/AddedBy';
 import type { Deletable, DeleteCounts } from './deleting';
 import type { MemoryPlace, MemoryShown } from './memory/places';
+import type { RemoteChatRow } from './RemoteChat';
 import type { Computer } from './room/useComputer';
 import type { Schedule, ScheduleShown } from './scheduled/schedule';
 import type { Connect } from './settings/Connect';
@@ -434,6 +435,8 @@ export interface History {
   stays?: Stay[];
   /** The chat's time limit, from when it was set: its length and its end; null with none. */
   timer?: { minutes: number; until: string } | null;
+  /** Remote control's switch: on, the chat is listed on the paired computers. */
+  remote?: boolean;
 }
 
 /**
@@ -727,6 +730,8 @@ export const api = {
   /** Sets the chat's time limit to end that many minutes from now, replacing one set; null clears it. */
   setTimer: (chat: string, minutes: number | null) =>
     call<Pick<History, 'timer'>>('Work for', 'POST', `/api/chats/${chat}/timer`, { minutes }),
+  setRemote: (chat: string, on: boolean) =>
+    call<Pick<History, 'remote'>>('Remote control', 'POST', `/api/chats/${chat}/remote`, { on }),
   /** Sends the message, with the files first saved in the chat's folder, a line each after its words. */
   send: async (
     chat: string,
@@ -961,6 +966,8 @@ export const api = {
   remoteCode: () => call<{ code: string; until: string }>('Code', 'POST', '/api/remote/code'),
   pair: (code: string) => call<Paired>('Add', 'POST', '/api/remote/pair', { code }),
   unpair: (id: string) => call<unknown>('Remove', 'DELETE', `/api/remote/${id}`),
+  remoteChats: () =>
+    call<{ chats: RemoteChatRow[] }>('Chats', 'GET', '/api/remote/chats').then((r) => r.chats ?? []),
   /** A reference's events, as `gathr diag trace` shows them, in a turn's timeline shape. */
   trace: (ref: string) =>
     call<{ events: TraceRow[] }>('Diagnostics', 'GET', `/api/trace/${ref}`).then(({ events }) =>

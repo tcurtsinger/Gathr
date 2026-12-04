@@ -32,9 +32,10 @@ fn health_explains_a_database_that_wont_open() {
 #[test]
 fn health_distinguishes_a_newer_database_from_this_builds_schema() {
     let dir = TempDir::new();
+    let newer = gathr::db::SCHEMA_VERSION + 1;
     rusqlite::Connection::open(dir.0.join("gathr.db"))
         .unwrap()
-        .pragma_update(None, "user_version", 99)
+        .pragma_update(None, "user_version", newer)
         .unwrap();
     let (ok, health) = gathr(&dir.0, &["diag", "health"]);
     assert!(ok, "{health}");
@@ -42,7 +43,7 @@ fn health_distinguishes_a_newer_database_from_this_builds_schema() {
     assert_eq!(
         health["database"]["why"],
         format!(
-            "This database uses schema 99; this build supports schema {}. Update Gathr.",
+            "This database uses schema {newer}; this build supports schema {}. Update Gathr.",
             gathr::db::SCHEMA_VERSION
         ),
         "{health}"

@@ -29,6 +29,7 @@ import { onlyChat } from './only';
 import { usePauses } from './pauses';
 import { OpenPlugin, type PluginAt, Plugins } from './plugins/Plugins';
 import { type Opened, Rail } from './Rail';
+import { RemoteChat, type RemoteChatRow } from './RemoteChat';
 import { report, timeToPaint } from './report';
 import { type AgentsAt, ProposalActs, type Proposing } from './room/Proposal';
 import { waits } from './room/Question';
@@ -261,6 +262,18 @@ export function App() {
       }),
     [loadChats, leave],
   );
+  // Other computers' chats with Remote control on; an open one is still `selected`, by its id.
+  const [remote, setRemote] = useState<RemoteChatRow[]>([]);
+  useEffect(() => {
+    if (onlyChat !== null) return;
+    const load = () => api.remoteChats().then(setRemote, quiet);
+    load();
+    return listen((event) => {
+      if (event.type === 'remote' || event.type === 'lagged') load();
+    });
+  }, []);
+  const reachable = (id: string | null) => remote.find((r) => r.id === id && r.reachable);
+
   useEffect(() => {
     api.archivedChats().then(setArchived, quiet);
     return listen((event) => {
@@ -331,7 +344,8 @@ export function App() {
     );
   }, [shown]);
   const there = (key: string) =>
-    key !== shown && (key === '' || away(key) || [...chats, ...archived].some((c) => c.id === key));
+    key !== shown &&
+    (key === '' || away(key) || !!reachable(key) || [...chats, ...archived].some((c) => c.id === key));
   const back = trail.list.findLastIndex((key, i) => i < trail.at && there(key));
   const ahead = trail.list.findIndex((key, i) => i > trail.at && there(key));
   const go = (at: number) => {
@@ -459,6 +473,7 @@ export function App() {
     onRestore: () => restore(chat),
   };
 
+  const far = reachable(selected);
   // The rail's attention dot means a sign-in is needed: Settings opens where that happens.
   const anySignedOut = agents.some((a) => signedOut(a.id));
 
@@ -515,6 +530,7 @@ export function App() {
             hidden={opened !== 'home'}
             chats={chats}
             archived={archived}
+            remote={remote}
             projects={projects}
             onRename={(c, opener) => setRenaming({ chat: c, opener })}
             onArchive={(c, opener) => setAsking({ verb: 'Archive', chat: c, opener })}
@@ -591,7 +607,8 @@ export function App() {
       ) : (
         <>
           <TopLine />
-          <main className="chat" />
+          {/* Gone from the list, or out of reach, it leaves what no open chat leaves. */}
+          {far ? <RemoteChat key={far.id} chat={far} nav={nav} /> : <main className="chat" />}
         </>
       )}
       <NewProject

@@ -48,7 +48,7 @@ import {
   RoomSidebar,
   usePanelTabs,
 } from './Sidebar';
-import { type RoomState, useRoom } from './useRoom';
+import { type RoomState, usePaired, useRoom } from './useRoom';
 
 /** A message that never reached the service, kept by the app for Retry. */
 export interface Unsent {
@@ -106,6 +106,7 @@ interface Props {
 export function RoomView(props: Props) {
   const { chat, agents, draft, picks = [], onDraft, unsent, onUnsent } = props;
   const { state: told, failure, reload, approve, answer, dismiss } = useRoom(chat.id);
+  const paired = usePaired();
   // What agents left running counts their commands in the chat's terminals too.
   const background = useBackground(chat.id, told.background);
   const state = useMemo(() => ({ ...told, background }), [told, background]);
@@ -289,6 +290,11 @@ export function RoomView(props: Props) {
                   value: state.timer,
                   onSet: (minutes) => attempt(() => api.setTimer(chat.id, minutes)),
                 }}
+                remote={
+                  paired
+                    ? { on: state.remote, onSet: (on) => attempt(() => api.setRemote(chat.id, on)) }
+                    : undefined
+                }
                 archived={!!chat.archived}
                 onRename={own ? undefined : props.onRename}
                 onArchive={props.onArchive}

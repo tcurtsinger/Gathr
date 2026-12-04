@@ -32,6 +32,7 @@ mod pc_tools;
 mod projects;
 mod questions;
 mod remote;
+mod remote_view;
 mod routes;
 mod saves;
 mod scheduled;
@@ -243,7 +244,7 @@ async fn serve(
     ));
     let app = Arc::new(app_update::AppUpdates::new(chats.clone()));
     let sign_ins = Arc::new(sign_in::SignIns::default());
-    let remote = remote::Remote::new(chats.clone());
+    let remote = remote::Remote::new(chats.clone(), remote_view::View::new(&token, &session));
     let state = Arc::new(api::State {
         chats: chats.clone(),
         updates: updates.clone(),
@@ -291,7 +292,8 @@ async fn serve(
     tokio::spawn(updates::run(antigravity_updates.clone(), chats.clone()));
     app.started(started);
     tokio::spawn(app_update::run(app.clone()));
-    tokio::spawn(remote.clone().start());
+    let server = serve::Server::new(api::router(state.clone()));
+    remote.start(server.clone());
 
     let (stopped_tx, stopped_rx) = tokio::sync::oneshot::channel();
     let (stop_state, stop_app) = (state.clone(), app.clone());
@@ -305,7 +307,7 @@ async fn serve(
         stop_state.stopping.send_replace(true);
         let _ = stopped_tx.send(reason);
     };
-    let left_open = serve::serve(listener, api::router(state.clone()), stopping).await;
+    let left_open = serve::serve(listener, server, stopping).await;
     let reason = stopped_rx.await.unwrap_or("the server ended");
     if left_open > 0 {
         let event = Event::point("gathr.service.connections")

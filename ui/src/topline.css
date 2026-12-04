@@ -47,6 +47,13 @@
 .app.nav-closed > .topline::before {
   left: calc(var(--lead) + 103px);
 }
+/* In another computer's frame the window around says where the content may start (only.ts). */
+.app.only > .topline {
+  padding-left: var(--framed-left, calc(var(--lead) + 124px));
+}
+.app.only > .topline::before {
+  left: max(0px, calc(var(--framed-left, calc(var(--lead) + 124px)) - 21px));
+}
 /* Windows' three buttons, 46 wide and the line's height, at the window's own right edge, past the shell's
    margin. The line's content ends 8px before them, so Summary still opens under its end. */
 .topline.with-buttons {

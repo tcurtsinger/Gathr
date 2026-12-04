@@ -2,7 +2,10 @@
 //! made on one and pasted on the other. Here: the code, the paired computers as stored, and this computer's name and
 //! system. The service's endpoint that carries them is `gathrd`'s `remote`.
 
+use std::collections::HashMap;
+
 use rusqlite::{Connection, params};
+use serde_json::{Value, json};
 
 use crate::Error;
 use crate::ids::{hex, random, same};
@@ -147,6 +150,83 @@ pub fn remove(conn: &Connection, id: &str) -> Result<(), Error> {
     }
 }
 
+/// Turns a chat's switch on or off (migration 0098): on, the chat is listed on the paired computers.
+pub fn share(conn: &Connection, chat: &str, on: bool) -> Result<(), Error> {
+    crate::archive::refuse_archived(conn, chat)?;
+    conn.execute(
+        "UPDATE chats SET remote = ?2 WHERE id = ?1",
+        params![chat, on],
+    )?;
+    Ok(())
+}
+
+/// What the paired computers list, from the chat list's rows (`store::chats`, newest first): each with its switch on, as
+/// `{id, title, project, working, needs, mark}` with its project's name. Other versions of Gathr read it: these six only.
+pub fn shared(conn: &Connection, listed: &Value) -> Result<Value, Error> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT c.id, p.name FROM chats c LEFT JOIN projects p ON p.id = c.project_id WHERE c.remote = 1",
+    )?;
+    let on: HashMap<String, Option<String>> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let chats: Vec<Value> = (listed.as_array().into_iter().flatten())
+        .filter_map(|c| {
+            let project = on.get(c["id"].as_str()?)?;
+            Some(json!({ "id": c["id"], "title": c["title"], "project": project, "working": c["working"],
+                "needs": c["needs"], "mark": c["mark"] }))
+        })
+        .collect();
+    Ok(json!({ "chats": chats }))
+}
+
+/// A chat another computer shares, as last listed there: its project by name.
+#[derive(Clone, PartialEq)]
+pub struct Listed {
+    pub id: String,
+    pub title: String,
+    pub project: Option<String>,
+}
+
+/// Every paired computer's shared chats as last listed, by computer id, in each one's order.
+pub fn listed(conn: &Connection) -> Result<Vec<(String, Listed)>, Error> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT computer_id, chat_id, title, project_name FROM remote_chats ORDER BY computer_id, rowid",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        let chat = Listed {
+            id: r.get(1)?,
+            title: r.get(2)?,
+            project: r.get(3)?,
+        };
+        Ok((r.get(0)?, chat))
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Keeps a computer's shared chats in place of those before, when they changed.
+pub fn keep_listed(conn: &mut Connection, computer: &str, chats: &[Listed]) -> Result<(), Error> {
+    let kept: Vec<Listed> = listed(conn)?
+        .into_iter()
+        .filter_map(|(c, chat)| (c == computer).then_some(chat))
+        .collect();
+    if kept == chats {
+        return Ok(());
+    }
+    let tx = conn.transaction()?;
+    tx.execute(
+        "DELETE FROM remote_chats WHERE computer_id = ?1",
+        [computer],
+    )?;
+    for chat in chats {
+        tx.execute(
+            "INSERT OR IGNORE INTO remote_chats (computer_id, chat_id, title, project_name) VALUES (?1, ?2, ?3, ?4)",
+            params![computer, chat.id, chat.title, chat.project],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,5 +262,35 @@ mod tests {
         assert!(!codes.take(&wrong, 1));
         assert!(!codes.live(1), "the fifth wrong try cancels it");
         assert!(!codes.take(&secret, 1));
+    }
+
+    #[test]
+    fn shared_chats_are_replaced_when_they_change_and_go_with_their_computer() {
+        let dir = std::env::temp_dir().join(format!("gathr-remote-{}", crate::ids::span_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut conn = crate::db::open(&dir.join("gathr.db")).unwrap();
+        let computer = Computer {
+            id: ID.into(),
+            name: "Laptop".into(),
+            system: "macos".into(),
+        };
+        add(&conn, &computer, 1).unwrap();
+        let chat = |id: &str, project: Option<&str>| Listed {
+            id: id.into(),
+            title: format!("Chat {id}"),
+            project: project.map(String::from),
+        };
+        let first = [chat("b", Some("Site")), chat("a", None)];
+        keep_listed(&mut conn, ID, &first).unwrap();
+        let shown = |conn: &Connection| -> Vec<Listed> {
+            listed(conn).unwrap().into_iter().map(|(_, c)| c).collect()
+        };
+        assert!(shown(&conn) == first, "kept in the other computer's order");
+        keep_listed(&mut conn, ID, &first[1..]).unwrap();
+        assert!(shown(&conn) == first[1..]);
+        remove(&conn, ID).unwrap();
+        assert!(shown(&conn).is_empty());
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

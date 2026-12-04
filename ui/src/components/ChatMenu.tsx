@@ -12,6 +12,7 @@ import {
 import { Fragment, type ReactElement, useRef } from 'react';
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
@@ -37,6 +38,8 @@ interface Props {
   };
   /** Work for: the chat's time limit, and setting it from now, or clearing it with null. */
   timer?: { value: History['timer']; onSet: (minutes: number | null) => void };
+  /** Remote control's switch: on, the chat is listed on the paired computers. None with no computer paired. */
+  remote?: { on: boolean; onSet: (on: boolean) => void };
   /** An archived chat offers Restore where a listed one offers Archive (F11). */
   archived?: boolean;
   /** Each gets the menu's button, for a confirm to give focus back to. */
@@ -67,14 +70,15 @@ function Left({ until }: { until: string }) {
 }
 
 /**
- * A More menu (the prototype's ChatActions): the pause item and Work for, then Rename, then Archive or Restore, then
- * Delete; a separator under Work for and before Delete only. The chat's header has them all, a sidebar row Rename,
+ * A More menu (the prototype's ChatActions): the pause item, Work for and Remote control, then Rename, then Archive or
+ * Restore, then Delete; a separator under the chat's own items and before Delete only. The chat's header has them all, a sidebar row Rename,
  * Archive and Delete, a project's row Settings and Delete.
  */
 export function ChatMenu({
   label = 'More',
   pause,
   timer,
+  remote,
   archived,
   onRename,
   onArchive,
@@ -122,6 +126,13 @@ export function ChatMenu({
       </DropdownMenuSub>,
     ]);
   }
+  if (remote && !archived)
+    items.push([
+      'remote',
+      <DropdownMenuCheckboxItem key="remote" checked={remote.on} onCheckedChange={remote.onSet}>
+        Remote control
+      </DropdownMenuCheckboxItem>,
+    ]);
   if (onRename)
     items.push([
       'rename',
@@ -163,7 +174,7 @@ export function ChatMenu({
       </DropdownMenuItem>,
     ]);
   // The chat's own items: one separator under them.
-  const top = (key: string) => key === 'pause' || key === 'timer';
+  const top = (key: string) => key === 'pause' || key === 'timer' || key === 'remote';
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>

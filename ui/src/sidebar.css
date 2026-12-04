@@ -125,6 +125,13 @@
 .sidebar .chat-link:hover {
   background: transparent;
 }
+/* A row that is off: a disabled schedule, skill or tool, or another computer's chat that can't be reached. */
+.chatrow[data-disabled] .chat-link {
+  color: var(--muted-foreground);
+}
+.chatrow .chat-link[aria-disabled] {
+  cursor: default;
+}
 /* A row's + and More: icons inside the row with no box of their own, taking no room until shown. */
 .sidebar .row-icon {
   display: grid;
@@ -202,6 +209,24 @@
 }
 .sidebar .chatrow[data-current] {
   background: color-mix(in oklab, var(--foreground) 6%, transparent);
+}
+/* Where another computer's chat runs, where a local row's More shows: always there, in the row's secondary colour. */
+.system-logo {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-right: 5px;
+  color: var(--muted-foreground);
+}
+.system-logo > * {
+  width: 16px;
+  height: 16px;
+}
+.system-logo > i {
+  background: currentColor;
+  mask: center / contain no-repeat;
 }
 .chatlist h2 {
   margin: 0;

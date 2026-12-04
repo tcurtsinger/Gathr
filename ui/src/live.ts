@@ -78,6 +78,8 @@ export type LiveEvent =
   | { type: 'background'; chat: string; background: Background[] }
   // The chat's time limit was set, cleared or is up (then null).
   | { type: 'timer'; chat: string; timer: History['timer'] }
+  // The chat's Remote control switch was turned on or off.
+  | { type: 'chat_remote'; chat: string; remote: boolean }
   // Every pause and usage hold, whole, after any change: a pause, resume, Stop now, a pause going quiet.
   | ({ type: 'pauses' } & Pauses)
   // Gathr's own version and update, whole, after any change to it (0032).

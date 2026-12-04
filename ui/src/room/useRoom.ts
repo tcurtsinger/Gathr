@@ -31,6 +31,8 @@ export interface RoomState {
   stays: Stay[];
   /** Its time limit, if one is set. */
   timer: History['timer'];
+  /** Remote control's switch. */
+  remote: boolean;
 }
 
 export const emptyRoom: RoomState = {
@@ -44,6 +46,7 @@ export const emptyRoom: RoomState = {
   background: [],
   stays: [],
   timer: null,
+  remote: false,
 };
 
 export function fromHistory(h: History): RoomState {
@@ -65,6 +68,7 @@ export function fromHistory(h: History): RoomState {
     background: h.background ?? [],
     stays: h.stays ?? [],
     timer: h.timer ?? null,
+    remote: !!h.remote,
   };
 }
 
@@ -144,6 +148,8 @@ export function apply(s: RoomState, e: LiveEvent): RoomState {
       return { ...s, background: e.background };
     case 'timer':
       return { ...s, timer: e.timer };
+    case 'chat_remote':
+      return { ...s, remote: e.remote };
     case 'stay':
       // One that came while the history loaded is in the history too.
       return s.stays.some((st) => st.agent === e.stay.agent && st.time === e.stay.time)
@@ -152,6 +158,23 @@ export function apply(s: RoomState, e: LiveEvent): RoomState {
     default:
       return s;
   }
+}
+
+/** Whether this computer has a paired one, so a chat's Remote control switch means something. */
+export function usePaired() {
+  const [paired, setPaired] = useState(false);
+  useEffect(() => {
+    const load = () =>
+      api.remote().then(
+        (r) => setPaired(r.computers.length > 0),
+        () => {},
+      );
+    load();
+    return listen((e) => {
+      if (e.type === 'remote' || e.type === 'lagged') load();
+    });
+  }, []);
+  return paired;
 }
 
 /** One chat's room: its history, kept current from the live socket. */
