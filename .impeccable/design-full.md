@@ -57,10 +57,10 @@ from the next in both themes. `tokens.css` records both themes. Foreground carri
 actions. `muted-foreground` is metadata; `muted-surface` is a background.
 `border` separates regions; `input` bounds inputs; `ring` is transparent.
 Blue is attention, links and active work, not an agent palette: Needs you and Working, a waiting question's
-ring, Doing on the board, a thumbs-up the person gave, the names the person picked from the @
+ring, a thumbs-up the person gave, the names the person picked from the @
 list and an @Name of the chat's agents in an agent's words. `free` (dark `oklch(0.74 0.17 148)`,
 light `oklch(0.47 0.13 148)`) is the check on a design's picked option; `review` (amber) is
-the board's In review.
+where the last step landed on a computer-use picture.
 `os-close` is Windows' own Close red, the same in both themes, under the pointer on the window's Close
 alone.
 A failure is a small card in the corner (Recovery, focus and motion): the popover surface, a hairline border, a small
@@ -317,9 +317,9 @@ other file opens as a tab. An @Name of the chat's agents in an agent's words is 
 
 The chat's sidebar (`ui/src/room/Sidebar.tsx`) is tabs, each view opened from its shortcut in the top line: Task board
 (the board: one checklist of the open lines in the order added, each on one line: a mark for its state, its name cut
-with an ellipsis, its owner's face; to do a dashed circle, doing the Working ring in blue that turns only while its owner
-has a turn running, in review a tick in an open circle in `review`, done a tick in a filled muted disc under Done (N),
-folded; a line with a note opens to show the whole name and the note; No work yet), Files (Find file at its top,
+with an ellipsis, its owner's face; no colour says a state, the mark's shape does: to do a dashed circle, doing the
+Working ring that turns only while its owner has a turn running, in review a tick in an open circle, both in the text's
+colour, done a tick in a filled muted disc under Done (N), folded; a line with a note opens to show the whole name and the note; No work yet), Files (Find file at its top,
 then the tree), Designs, Changes, Browser (lucide's Globe, shown only while no page is open), Computer (lucide's
 Monitor) and Background, then a tab per open browser page (the globe and its title), per terminal and per open file
 or design, each with its close X. There is no fixed tab: with every tab closed the sidebar shuts.

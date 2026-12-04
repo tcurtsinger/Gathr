@@ -69,15 +69,17 @@
   width: 16px;
   height: 16px;
 }
+/* The mark's shape says the state, never a colour (the owner's pick): doing and in review in the text's colour. */
+.board-mark:is([data-state="doing"], [data-state="in_review"]) {
+  color: var(--foreground);
+}
 /* The Working ring at the size and stroke of lucide's circles beside it. */
-.board-mark .mark {
+.board-mark .mark[data-state] {
   --mark: 16px;
+  --c: currentColor;
 }
 .board-mark .mark-arc {
   stroke-width: 1;
-}
-.board-mark[data-state="in_review"] {
-  color: var(--review);
 }
 /* Done: the tick cut out of a filled disc. */
 .board-mark[data-state="done"] circle {
