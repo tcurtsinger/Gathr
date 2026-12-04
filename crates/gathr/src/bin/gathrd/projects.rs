@@ -183,23 +183,30 @@ async fn change(
     change_to(&s, &t, id, body).await
 }
 
-/// Changes what `body` names and leaves the rest. A new folder or team applies to chats made
-/// from then on: a chat keeps the ones it copied (0028).
+/// Changes what `body` names and leaves the rest. A new folder or role applies to chats made
+/// from then on: a chat keeps the ones it copied (0028). An agent new to the team also joins the
+/// project's chats that aren't archived, where it fits.
 pub async fn change_to(s: &Arc<State>, t: &Trace, id: String, body: Settings) -> Answer {
     const ERROR: &str = "Save failed";
     find(s, t, &id, ERROR).await?;
     let change = checked_change(s, t, body, &[], ERROR).await?;
     let event = change_event(t, &id, &change);
     let key = id.clone();
-    let saved = db(s, t, ERROR, move |conn| {
-        Ok(json!(projects::update(conn, &key, change)?))
-    })
-    .await?;
-    if saved.is_null() {
-        return Err(fail(StatusCode::NOT_FOUND, ERROR, "no such project", &t.0));
+    let saved = s
+        .writer
+        .call(move |conn| projects::update(conn, &key, change))
+        .await;
+    if let Some(Err(gathr::Error::Refused(why))) = &saved {
+        return Err(fail(StatusCode::CONFLICT, ERROR, why, &t.0));
     }
+    let Some((project, joined)) = written(t, saved, ERROR)? else {
+        return Err(fail(StatusCode::NOT_FOUND, ERROR, "no such project", &t.0));
+    };
     changed(s, &id, event);
-    Ok(saved)
+    for (chat, members) in joined {
+        crate::team::changed(s, t, &chat, members);
+    }
+    Ok(Json(json!(project)))
 }
 
 /// What `body` changes, each checked; a seat named in `new` is an agent still to be added.
