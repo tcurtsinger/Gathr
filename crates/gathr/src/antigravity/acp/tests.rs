@@ -106,6 +106,61 @@ fn a_refused_key_reads_as_a_sign_in_and_none_of_its_words() {
     }
 }
 
+/// agy 1.5.24 when Google answered 429 to every request: its error comes as the agent's words with an ordinary end.
+/// None of them is shown, the whole of it is the engine's error, and the turn fails in plain words.
+#[test]
+fn a_quota_refusal_fails_the_turn_and_none_of_its_words() {
+    let (mut session, _) = Session::open(opening());
+    session.user("Say hi");
+    let (_, frames, _) = played_into(session, "agy_quota_refused");
+    let shown = frames
+        .iter()
+        .any(|f| matches!(f, Frame::Replied | Frame::TextDelta(_) | Frame::Text(_)));
+    assert!(!shown, "the error was shown as words: {frames:?}");
+    let error = frames.iter().find_map(|f| match f {
+        Frame::EngineError { kind, message } => Some((kind.as_str(), message.as_str())),
+        _ => None,
+    });
+    let (kind, message) = error.expect("no engine error");
+    assert_eq!(kind, "quota_exceeded");
+    assert!(
+        message.starts_with("\n⚠ agent executor error: generating and executing: Error 429")
+            && message.ends_with("request_increase]]]]\n"),
+        "{message}"
+    );
+    let Some(Frame::TurnEnd(end)) = frames.last() else {
+        panic!("the turn didn't end: {frames:?}");
+    };
+    assert!(!end.ok);
+    assert_eq!(end.message.as_deref(), Some("Google quota exceeded"));
+}
+
+/// Any other error agy reports the same way fails the turn; an agent that only writes about one is heard.
+#[test]
+fn another_executor_error_fails_the_turn_and_words_about_one_stay_words() {
+    let chunk = |text: &str| {
+        let update = json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": text } });
+        json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "s", "update": update } })
+    };
+    let said = "The log says ⚠ agent executor error: Error 429, RESOURCE_EXHAUSTED.";
+    let error = "\n⚠ agent executor error: generating and executing: Error 500, Status: INTERNAL\n";
+    let (mut session, id) = prompting(opening());
+    let mut frames = session.read(&chunk(said)).frames;
+    frames.extend(session.read(&chunk(error)).frames);
+    let end = json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn" } });
+    frames.extend(session.read(&end).frames);
+    assert!(frames.contains(&Frame::Text(said.into())), "{frames:?}");
+    assert!(frames.contains(&Frame::EngineError {
+        kind: "error".into(),
+        message: error.into()
+    }));
+    let Some(Frame::TurnEnd(end)) = frames.last() else {
+        panic!("the turn didn't end: {frames:?}");
+    };
+    assert!(!end.ok);
+    assert_eq!(end.message.as_deref(), Some("Google returned an error"));
+}
+
 /// `agy_turn_live` is the real handshake, then a turn hand-written in the protocol's shapes (its first row says
 /// so): words stream and close as a block, a thought starts and ends, a command and an edit are steps with what
 /// they returned, and usage says how full the context is.
