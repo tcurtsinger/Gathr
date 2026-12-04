@@ -10,9 +10,6 @@
 .screen-nav .navbutton[aria-current="page"] {
   background: color-mix(in oklab, var(--foreground) 6%, transparent);
 }
-.screen-nav .chatrow[data-disabled] .chat-link {
-  color: var(--muted-foreground);
-}
 .app > .chat.screen {
   overflow: auto;
   background: var(--frame);

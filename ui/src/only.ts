@@ -4,3 +4,5 @@
  */
 const address = new URLSearchParams(location.search);
 export const onlyChat = address.has('only') ? (address.get('chat') ?? '') : null;
+/** `&buttons`: the frame's window draws its own three buttons over the top line's right end, which leaves room. */
+export const framedButtons = onlyChat !== null && address.has('buttons');

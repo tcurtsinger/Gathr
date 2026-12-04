@@ -352,7 +352,9 @@ only on hover, keyboard focus or while the menu is open, the open chat's row too
 something going on carries one 9px mark 8px after its title, which is cut before it (0040, C65, 0071): the
 Needs you, Can't run or Working mark, the most pressing of the three. The mark never moves
 More. Its name is the mark's word. An agent that only waits, a queued turn and a paused chat with nothing
-running carry no mark. Archived is a header like Chats, with no icon.
+running carry no mark. Archived is a header like Chats, with no icon. Another computer's chat (Remote control) has
+no More; in its place, always shown, the 16px logo of the system it runs on (Apple, Windows, else a laptop) in
+`muted-foreground`. Out of reach, its title is muted and it has no mark.
 Search opens a contextual flyout, at most
 340px wide, beside navigation. Escape, outside click, Close or the same trigger
 dismisses it. Search matches titles and message text, supports arrow selection and

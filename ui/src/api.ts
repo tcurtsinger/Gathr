@@ -5,6 +5,7 @@ import { call, pdf, sheets, upload, words } from './call';
 import type { Added } from './components/AddedBy';
 import type { Deletable, DeleteCounts } from './deleting';
 import type { MemoryPlace, MemoryShown } from './memory/places';
+import type { RemoteChatRow } from './RemoteChat';
 import type { Computer } from './room/useComputer';
 import type { Schedule, ScheduleShown } from './scheduled/schedule';
 import type { Connect } from './settings/Connect';
@@ -961,6 +962,8 @@ export const api = {
   remoteCode: () => call<{ code: string; until: string }>('Code', 'POST', '/api/remote/code'),
   pair: (code: string) => call<Paired>('Add', 'POST', '/api/remote/pair', { code }),
   unpair: (id: string) => call<unknown>('Remove', 'DELETE', `/api/remote/${id}`),
+  remoteChats: () =>
+    call<{ chats: RemoteChatRow[] }>('Chats', 'GET', '/api/remote/chats').then((r) => r.chats ?? []),
   /** A reference's events, as `gathr diag trace` shows them, in a turn's timeline shape. */
   trace: (ref: string) =>
     call<{ events: TraceRow[] }>('Diagnostics', 'GET', `/api/trace/${ref}`).then(({ events }) =>

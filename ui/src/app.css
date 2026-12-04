@@ -85,6 +85,28 @@ body:has(.app) {
 .app.only {
   --rail: var(--inset);
 }
+/* Another computer's chat (RemoteChat), its page framed from beside navigation to the window's right and bottom
+   edges, top line included: that page draws its own shell margin, ring and rounded corners. Placed, so it lies over
+   this top line; the navigation's buttons and the window's own lie over it. */
+.app > .remote-chat {
+  position: relative;
+  grid-area: 1 / 3 / 3 / -1;
+  width: calc(100% + var(--inset));
+  height: calc(100% + var(--inset));
+  border: 0;
+}
+.app:has(> .remote-chat) > .sidebar {
+  border-radius: 12px;
+}
+.app:has(> .remote-chat)::before {
+  grid-column-end: 3;
+}
+.app.nav-closed:has(> .remote-chat)::before {
+  display: none;
+}
+.app:has(> .remote-chat) .window-buttons {
+  z-index: 1;
+}
 /* The top line's icon buttons (More, Summary, the panel's), on IconButton: DESIGN.md "Header". */
 .head-button {
   position: relative;

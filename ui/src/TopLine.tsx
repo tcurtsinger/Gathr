@@ -1,7 +1,8 @@
 import { ChevronLeft, ChevronRight, PanelLeft } from 'lucide-react';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type MouseEvent, type ReactNode, useEffect, useState } from 'react';
 import { IconButton } from './components/IconButton';
 import { desktop, type Ipc } from './desktop';
+import { framedButtons, onlyChat } from './only';
 import { report } from './report';
 import './topline.css';
 
@@ -13,16 +14,28 @@ import './topline.css';
  */
 export function TopLine({ children }: { children?: ReactNode }) {
   const ipc = desktop();
-  const buttons = ipc && onWindows();
+  const buttons = ownButtons() && ipc;
+  // In another computer's frame (only.ts), that window's buttons sit over the line's right end.
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: a press moves the window, as the drag region's does
     <header
-      className={buttons ? 'topline with-buttons' : 'topline'}
+      className={buttons || framedButtons ? 'topline with-buttons' : 'topline'}
       data-tauri-drag-region={ipc ? 'deep' : undefined}
+      onMouseDown={onlyChat === null ? undefined : askToMove}
     >
       {children}
       {buttons && <WindowButtons ipc={ipc} />}
     </header>
   );
+}
+
+/** Whether the window draws its own three buttons: the desktop window on Windows. */
+export const ownButtons = () => !!desktop() && onWindows();
+
+/** In a frame the line can't move the window: a press off its controls asks the page around it (RemoteChat). */
+function askToMove(e: MouseEvent) {
+  if (e.button !== 0 || (e.target as Element).closest('button, a, input, [role="button"]')) return;
+  parent.postMessage({ gathr: e.detail === 2 ? 'maximize' : 'drag' }, '*');
 }
 
 /**
@@ -140,7 +153,7 @@ function useMaximized(ipc: Ipc) {
 }
 
 /** A window command; one the window refuses goes to the event record, as the title bar's Theme does. */
-function send(ipc: Ipc, command: string) {
+export function send(ipc: Ipc, command: string) {
   return ipc
     .invoke(`plugin:window|${command}`, {})
     .catch((e) => report({ name: 'gathr.ui.window.frame', error: command, attrs: { message: String(e) } }));
