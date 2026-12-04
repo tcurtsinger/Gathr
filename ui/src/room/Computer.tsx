@@ -37,8 +37,8 @@ export function ComputerView({ chat, nameOf }: { chat: string; nameOf: (agent: s
   const [failure, setFailure] = useState<Failure>();
   useCard(failure);
   if (!computer) return null;
-  const plugins = (
-    <Button type="button" variant="outline" size="sm" onClick={() => openPlugin?.({ tool: computer.tool })}>
+  const plugins = openPlugin && (
+    <Button type="button" variant="outline" size="sm" onClick={() => openPlugin({ tool: computer.tool })}>
       Open Plugins
     </Button>
   );

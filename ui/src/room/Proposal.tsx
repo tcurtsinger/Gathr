@@ -77,16 +77,17 @@ export const approvalsName = (approvals?: Approvals) =>
 
 /**
  * What a proposal's card needs of the window: the person's agents, the removed ones and the projects (none until read),
- * Change's form, a chat, the Agents screen or a project's settings to open.
+ * Change's form, a chat, the Agents screen or a project's settings to open. One chat shown alone opens none of them:
+ * Change is not there, and a quiet line is only words.
  */
 export const ProposalActs = createContext<{
   agents: Agent[];
   removed: Named[] | null;
   projects: Project[] | null;
-  change: (proposing: Proposing) => void;
-  open: (chat: string) => void;
-  toAgents: (at: AgentsAt) => void;
-  toProject: (project: string) => void;
+  change?: (proposing: Proposing) => void;
+  open?: (chat: string) => void;
+  toAgents?: (at: AgentsAt) => void;
+  toProject?: (project: string) => void;
 } | null>(null);
 
 /**
@@ -146,7 +147,12 @@ export function Proposal({ message, project }: Proposing) {
       <div className="proposal-foot">
         {made ? (
           <span className="room-kept">
-            <button type="button" className="room-kept-line" onClick={() => acts?.open(made.chat)}>
+            <button
+              type="button"
+              className="room-kept-line"
+              disabled={!acts?.open}
+              onClick={() => acts?.open?.(made.chat)}
+            >
               <Folder aria-hidden="true" />
               <span>Made project</span> <b>{project.name}</b>
             </button>
@@ -160,14 +166,16 @@ export function Proposal({ message, project }: Proposing) {
                   ? 'Set up git and make'
                   : 'Make project'}
             </Button>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={making || !acts}
-              onClick={() => acts?.change({ message, project })}
-            >
-              Change
-            </Button>
+            {acts?.change && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={making}
+                onClick={() => acts.change?.({ message, project })}
+              >
+                Change
+              </Button>
+            )}
           </>
         )}
       </div>
@@ -243,7 +251,12 @@ export function AgentProposal({ message, agent }: ProposingAgent) {
       <div className="proposal-foot">
         {added ? (
           <span className="room-kept">
-            <button type="button" className="room-kept-line" onClick={() => acts?.toAgents({ agent: added })}>
+            <button
+              type="button"
+              className="room-kept-line"
+              disabled={!acts?.toAgents}
+              onClick={() => acts?.toAgents?.({ agent: added })}
+            >
               <AgentsMark />
               <span>Added agent</span> <b>{agent.name}</b>
             </button>
@@ -253,14 +266,16 @@ export function AgentProposal({ message, agent }: ProposingAgent) {
             <Button type="button" disabled={adding} onClick={add}>
               Add agent
             </Button>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={adding || !acts}
-              onClick={() => acts?.toAgents({ proposal: { message, agent } })}
-            >
-              Change
-            </Button>
+            {acts?.toAgents && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={adding}
+                onClick={() => acts.toAgents?.({ proposal: { message, agent } })}
+              >
+                Change
+              </Button>
+            )}
           </>
         )}
       </div>

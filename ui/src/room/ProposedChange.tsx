@@ -157,7 +157,8 @@ export function AgentChangeCard({ message, change }: { message: string; change: 
             <button
               type="button"
               className="room-kept-line"
-              onClick={() => acts?.toAgents({ agent: change.agent })}
+              disabled={!acts?.toAgents}
+              onClick={() => acts?.toAgents?.({ agent: change.agent })}
             >
               <AgentsMark />
               <span>Changed agent</span> <b>{to.name}</b>
@@ -168,14 +169,16 @@ export function AgentChangeCard({ message, change }: { message: string; change: 
             <Button type="button" disabled={saving} onClick={save}>
               Save
             </Button>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={saving || !acts}
-              onClick={() => acts?.toAgents({ agent: change.agent })}
-            >
-              Change
-            </Button>
+            {acts?.toAgents && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={saving}
+                onClick={() => acts.toAgents?.({ agent: change.agent })}
+              >
+                Change
+              </Button>
+            )}
           </>
         )}
       </div>
@@ -241,7 +244,12 @@ export function ProjectChangeCard({ message, change }: { message: string; change
       <div className="proposal-foot">
         {change.saved ? (
           <span className="room-kept">
-            <button type="button" className="room-kept-line" onClick={() => acts?.toProject(change.project)}>
+            <button
+              type="button"
+              className="room-kept-line"
+              disabled={!acts?.toProject}
+              onClick={() => acts?.toProject?.(change.project)}
+            >
               <Folder aria-hidden="true" />
               <span>Changed project</span> <b>{to.name}</b>
             </button>
@@ -251,14 +259,16 @@ export function ProjectChangeCard({ message, change }: { message: string; change
             <Button type="button" disabled={saving} onClick={save}>
               Save
             </Button>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={saving || !acts}
-              onClick={() => acts?.toProject(change.project)}
-            >
-              Change
-            </Button>
+            {acts?.toProject && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={saving}
+                onClick={() => acts.toProject?.(change.project)}
+              >
+                Change
+              </Button>
+            )}
           </>
         )}
       </div>
@@ -289,7 +299,8 @@ export function AssistantCard({ message, proposal }: { message: string; proposal
             <button
               type="button"
               className="room-kept-line"
-              onClick={() => acts?.toAgents({ agent: proposal.agent })}
+              disabled={!acts?.toAgents}
+              onClick={() => acts?.toAgents?.({ agent: proposal.agent })}
             >
               <AgentsMark />
               <span>Made assistant</span> <b>{proposal.name}</b>
