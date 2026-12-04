@@ -2,7 +2,10 @@
 //! made on one and pasted on the other. Here: the code, the paired computers as stored, and this computer's name and
 //! system. The service's endpoint that carries them is `gathrd`'s `remote`.
 
+use std::collections::HashMap;
+
 use rusqlite::{Connection, params};
+use serde_json::{Value, json};
 
 use crate::Error;
 use crate::ids::{hex, random, same};
@@ -145,6 +148,35 @@ pub fn remove(conn: &Connection, id: &str) -> Result<(), Error> {
         0 => Err(Error::Refused("That computer isn't paired.".into())),
         _ => Ok(()),
     }
+}
+
+/// Turns a chat's switch on or off (migration 0098): on, the chat is listed on the paired computers.
+pub fn share(conn: &Connection, chat: &str, on: bool) -> Result<(), Error> {
+    crate::archive::refuse_archived(conn, chat)?;
+    conn.execute(
+        "UPDATE chats SET remote = ?2 WHERE id = ?1",
+        params![chat, on],
+    )?;
+    Ok(())
+}
+
+/// What the paired computers list, from the chat list's rows (`store::chats`, newest first): each with its switch on, as
+/// `{id, title, project, working, needs, mark}` with its project's name. Other versions of Gathr read it: these six only.
+pub fn shared(conn: &Connection, listed: &Value) -> Result<Value, Error> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT c.id, p.name FROM chats c LEFT JOIN projects p ON p.id = c.project_id WHERE c.remote = 1",
+    )?;
+    let on: HashMap<String, Option<String>> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let chats: Vec<Value> = (listed.as_array().into_iter().flatten())
+        .filter_map(|c| {
+            let project = on.get(c["id"].as_str()?)?;
+            Some(json!({ "id": c["id"], "title": c["title"], "project": project, "working": c["working"],
+                "needs": c["needs"], "mark": c["mark"] }))
+        })
+        .collect();
+    Ok(json!({ "chats": chats }))
 }
 
 #[cfg(test)]

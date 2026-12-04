@@ -434,6 +434,8 @@ export interface History {
   stays?: Stay[];
   /** The chat's time limit, from when it was set: its length and its end; null with none. */
   timer?: { minutes: number; until: string } | null;
+  /** Remote control's switch: on, the chat is listed on the paired computers. */
+  remote?: boolean;
 }
 
 /**
@@ -727,6 +729,8 @@ export const api = {
   /** Sets the chat's time limit to end that many minutes from now, replacing one set; null clears it. */
   setTimer: (chat: string, minutes: number | null) =>
     call<Pick<History, 'timer'>>('Work for', 'POST', `/api/chats/${chat}/timer`, { minutes }),
+  setRemote: (chat: string, on: boolean) =>
+    call<Pick<History, 'remote'>>('Remote control', 'POST', `/api/chats/${chat}/remote`, { on }),
   /** Sends the message, with the files first saved in the chat's folder, a line each after its words. */
   send: async (
     chat: string,

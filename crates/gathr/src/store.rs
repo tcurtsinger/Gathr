@@ -210,14 +210,14 @@ pub fn history(conn: &Connection, chat: &str) -> Result<Value, Error> {
         })?
         .collect::<Result<Vec<_>, _>>()?;
     let agent = turns.last().map_or(Value::Null, |t| t["agent"].clone());
-    type Row = (Option<String>, Option<String>, Option<i64>, Value);
-    let (project, folder, archived, timer): Row = conn
+    type Row = (Option<String>, Option<String>, Option<i64>, Value, bool);
+    let (project, folder, archived, timer, remote): Row = conn
         .query_row(
-            "SELECT project_id, project, archived_ts, timer_minutes, timer_until_ts FROM chats WHERE id = ?1",
+            "SELECT project_id, project, archived_ts, timer_minutes, timer_until_ts, remote FROM chats WHERE id = ?1",
             [chat],
             |r| {
                 let timer = crate::timer::shown(r.get(3)?, r.get(4)?);
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, timer))
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, timer, r.get(5)?))
             },
         )
         .optional()?
@@ -227,7 +227,7 @@ pub fn history(conn: &Connection, chat: &str) -> Result<Value, Error> {
     Ok(
         json!({ "chat": chat, "agent": agent, "project": project, "folder": folder,
         "archived": archived.map(crate::ids::utc), "members": members, "messages": messages, "turns": turns,
-        "questions": questions, "timer": timer }),
+        "questions": questions, "timer": timer, "remote": remote }),
     )
 }
 

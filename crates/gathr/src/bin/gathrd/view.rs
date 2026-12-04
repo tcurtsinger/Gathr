@@ -45,6 +45,7 @@ async fn open(
     Extension(t): Extension<Trace>,
     Path(chat): Path<String>,
     Query(q): Query<Opening>,
+    headers: HeaderMap,
 ) -> Answer {
     let tree = tree_of(&s, &t, &chat, "Page failed").await?;
     let roots = tree.roots();
@@ -59,7 +60,7 @@ async fn open(
         let why = "it isn't a file in this chat's folders";
         return Err(fail(StatusCode::NOT_FOUND, "Page failed", why, &t.0));
     };
-    Ok(Json(json!({ "address": address(s.port, &key, &name) })))
+    Ok(Json(json!({ "address": address(&headers, &key, &name) })))
 }
 
 /// A view of the page at `path` in Designs, one key per design while it is kept.
@@ -67,6 +68,7 @@ async fn open_design(
     Extract(s): Extract<Arc<State>>,
     Extension(t): Extension<Trace>,
     Query(q): Query<Shown>,
+    headers: HeaderMap,
 ) -> Answer {
     let data = s.data.path().to_path_buf();
     let found = s.writer.call(move |conn| designs::folder(conn, &data));
@@ -76,7 +78,7 @@ async fn open_design(
         let why = "it isn't a page in Designs";
         return Err(fail(StatusCode::NOT_FOUND, "Page failed", why, &t.0));
     };
-    Ok(Json(json!({ "address": address(s.port, &key, &name) })))
+    Ok(Json(json!({ "address": address(&headers, &key, &name) })))
 }
 
 /// Every design, by its part of Designs.
@@ -105,8 +107,17 @@ fn answered<T>(
     Err(fail(StatusCode::INTERNAL_SERVER_ERROR, error, &why, &t.0))
 }
 
-/// Where the frame opens the page `name` of the view `key`.
-fn address(port: u16, key: &str, name: &str) -> String {
+/// The request's Host: the guard lets in only this service's own, or any a paired computer's local listener names.
+fn host(headers: &HeaderMap) -> &str {
+    headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+}
+
+/// Where the frame opens the page `name` of the view `key`: at the Host asked, so a paired computer's frame loads it
+/// through its own listener.
+fn address(headers: &HeaderMap, key: &str, name: &str) -> String {
     let name: String = name
         .bytes()
         .map(|b| match b {
@@ -116,7 +127,7 @@ fn address(port: u16, key: &str, name: &str) -> String {
             b => format!("%{b:02X}"),
         })
         .collect();
-    format!("http://127.0.0.1:{port}/view/{key}/{name}")
+    format!("http://{}/view/{key}/{name}", host(headers))
 }
 
 /// A file of a view's folder, sealed: run only as a sandboxed page with no origin, loading only
@@ -149,12 +160,8 @@ async fn serve(
         let why = "it isn't a file of this page";
         return Err(fail(StatusCode::NOT_FOUND, "Page failed", why, &t.0));
     };
-    // The guard let in only this service's own Host. A sandboxed page's origin is opaque, so its
-    // own folder is named in full rather than as 'self'.
-    let host = headers
-        .get(header::HOST)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or_default();
+    // A sandboxed page's origin is opaque, so its own folder is named in full rather than as 'self'.
+    let host = host(&headers);
     let policy = format!(
         "sandbox allow-scripts; default-src http://{host}/view/{key}/ https: data: blob: \
          'unsafe-inline' 'unsafe-eval'"

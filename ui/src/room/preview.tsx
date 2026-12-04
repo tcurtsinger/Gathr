@@ -256,6 +256,7 @@ const room: RoomState = {
   members,
   stays: [],
   timer: null,
+  remote: false,
   reactions: [
     { message: words(plan), agent: 'ann', time: at(1) },
     { message: words(plan), agent: 'bo', time: at(1) },

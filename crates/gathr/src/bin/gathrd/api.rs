@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use axum::extract::{Request, State as Extract};
-use axum::http::{HeaderMap, StatusCode, Uri, header};
+use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -55,6 +55,10 @@ impl State {
 /// The request's trace id, for handlers: a failure's reference and its events share it.
 #[derive(Clone)]
 pub struct Trace(pub String);
+
+/// A request from a paired computer, over its own stream (`remote`): its endpoint id.
+#[derive(Clone)]
+pub struct Paired(pub String);
 
 pub fn router(state: Arc<State>) -> Router {
     Router::new()
@@ -132,7 +136,8 @@ async fn guard(Extract(s): Extract<Arc<State>>, mut req: Request, next: Next) ->
     let started = Instant::now();
     let trace = traceparent(req.headers()).unwrap_or_else(ids::trace_id);
     let (method, path) = (req.method().to_string(), req.uri().path().to_string());
-    let admitted = admit(&s, req.headers(), req.uri());
+    let paired = req.extensions().get::<Paired>().map(|p| p.0.clone());
+    let admitted = admit(&s, &req);
     req.extensions_mut().insert(Trace(trace.clone()));
     let mut response = match admitted {
         Err((status, why)) => failure(status, "Request failed", Some(why), &trace),
@@ -154,6 +159,9 @@ async fn guard(Extract(s): Extract<Arc<State>>, mut req: Request, next: Next) ->
             .attr("http.request.method", method)
             .attr("url.path", path)
             .attr("http.response.status_code", status.as_u16());
+        if let Some(computer) = paired {
+            event = event.attr("gathr.remote.computer", computer);
+        }
         event.duration_us = Some(started.elapsed().as_micros() as i64);
         if let Some(Said(error, why)) = response.extensions().get::<Said>().cloned() {
             event = event.attr("error", error).attr("reason", why);
@@ -169,18 +177,22 @@ async fn guard(Extract(s): Extract<Arc<State>>, mut req: Request, next: Next) ->
 /// Whether a request may go on: refused for a foreign Host or Origin (403), or no valid token or
 /// cookie (401). The UI's own files need neither: they hold nothing secret. Gathr's tools and its
 /// hook take only a running engine's own token, never the service's or the cookie: the engine
-/// they admit is the caller they act for (0005, 0029).
+/// they admit is the caller they act for (0005, 0029). A paired computer's request is let in as the
+/// cookie lets one in (`by_paired`).
 fn admit(
     s: &State,
-    headers: &HeaderMap,
-    uri: &Uri,
+    req: &Request,
 ) -> Result<Option<crate::tools::Caller>, (StatusCode, &'static str)> {
-    let path = uri.path();
-    if let Some(refused) = refusal(s, headers, path) {
-        return Err(refused);
-    }
+    let (headers, uri, path) = (req.headers(), req.uri(), req.uri().path());
     let hook = [crate::tools::HOOK_PATH, crate::tools::PUSH_PATH].contains(&path);
     let tools = path == "/mcp" || path.starts_with("/mcp/") || hook;
+    if req.extensions().get::<Paired>().is_some() {
+        if let Some(answer) = by_paired(req.method(), path, tools) {
+            return answer;
+        }
+    } else if let Some(refused) = refusal(s, headers, path) {
+        return Err(refused);
+    }
     if !tools && !path.starts_with("/api/") && path != "/health" {
         return Ok(None);
     }
@@ -206,6 +218,22 @@ fn admit(
         }
         (Some(_), false) => Ok(None),
     }
+}
+
+/// A paired computer's request: the iroh handshake proved who calls, so no Host, Origin, token or cookie is asked, and
+/// it reaches the whole API but pairing and unpairing, which stay this computer's. Gathr's tools still take only an
+/// engine's token (none here: go on to it).
+fn by_paired(
+    method: &Method,
+    path: &str,
+    tools: bool,
+) -> Option<Result<Option<crate::tools::Caller>, (StatusCode, &'static str)>> {
+    let pairing =
+        *method == Method::POST && ["/api/remote/code", "/api/remote/pair"].contains(&path);
+    if pairing || (*method == Method::DELETE && path.starts_with("/api/remote/")) {
+        return Some(Err((StatusCode::FORBIDDEN, "only this computer pairs")));
+    }
+    (!tools).then_some(Ok(None))
 }
 
 /// Why a request is refused before its token is looked at: a foreign Host or Origin. A sealed
@@ -285,3 +313,45 @@ pub fn failure(status: StatusCode, error: &str, why: Option<&str>, trace: &str) 
 /// What an error answer said, so the request's event records it and its reference finds why.
 #[derive(Clone)]
 struct Said(String, Option<String>);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_paired_computer_needs_no_token_but_cannot_pair_or_unpair() {
+        let answer = |method: Method, path: &str, tools: bool| by_paired(&method, path, tools);
+        for path in [
+            "/api/chats",
+            "/api/live",
+            "/api/remote",
+            "/api/remote/shared",
+            "/health",
+            "/",
+        ] {
+            assert!(
+                matches!(answer(Method::GET, path, false), Some(Ok(None))),
+                "{path}"
+            );
+        }
+        assert!(matches!(
+            answer(Method::POST, "/api/chats/c1/remote", false),
+            Some(Ok(None))
+        ));
+        assert!(
+            answer(Method::POST, "/mcp", true).is_none(),
+            "a tool still takes an engine's token"
+        );
+        for (method, path) in [
+            (Method::POST, "/api/remote/code"),
+            (Method::POST, "/api/remote/pair"),
+            (Method::DELETE, "/api/remote/4f1c2a7e"),
+        ] {
+            let refused = answer(method, path, false);
+            assert!(
+                matches!(refused, Some(Err((StatusCode::FORBIDDEN, _)))),
+                "{path}"
+            );
+        }
+    }
+}

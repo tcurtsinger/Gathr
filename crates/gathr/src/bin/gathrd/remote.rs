@@ -5,7 +5,7 @@
 //! `remote`.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use axum::extract::{Extension, Path, State as Extract};
@@ -15,6 +15,7 @@ use axum::{Json, Router};
 use gathr::event::Event;
 use gathr::ids::{now_us, trace_id, utc};
 use gathr::remote::{self, Codes, Computer};
+use gathr::store;
 use iroh::endpoint::{Connection, IdleTimeout, QuicTransportConfig, presets};
 use iroh::{Endpoint, EndpointAddr, EndpointId, SecretKey};
 use serde::{Deserialize, Serialize};
@@ -24,7 +25,8 @@ use tokio::task::AbortHandle;
 
 use crate::api::{State, Trace};
 use crate::chats::Chats;
-use crate::routes::{Answer, fail};
+use crate::routes::{Answer, db, fail, known};
+use crate::serve::Server;
 
 /// Pairing: one stream, the caller's secret, name and system, and the answer's name and system.
 const PAIR: &[u8] = b"gathr/pair/1";
@@ -54,10 +56,14 @@ pub fn routes() -> Router<Arc<State>> {
         .route("/api/remote/code", post(code))
         .route("/api/remote/pair", post(pair))
         .route("/api/remote/{id}", delete(remove))
+        .route("/api/remote/shared", get(shared))
+        .route("/api/chats/{chat}/remote", post(share))
 }
 
 pub struct Remote {
     chats: Arc<Chats>,
+    /// Serves a paired computer's streams with this service's own API: set at the start.
+    server: OnceLock<Server>,
     name: String,
     endpoint: tokio::sync::Mutex<Option<Endpoint>>,
     shared: Mutex<Shared>,
@@ -105,17 +111,22 @@ impl Remote {
     pub fn new(chats: Arc<Chats>) -> Arc<Remote> {
         Arc::new(Remote {
             chats,
+            server: OnceLock::new(),
             name: remote::this_name(),
             endpoint: Default::default(),
             shared: Default::default(),
         })
     }
 
-    /// At the service's start: the endpoint, only when a computer is paired.
-    pub async fn start(self: Arc<Self>) {
-        if self.stored().await.is_ok_and(|c| !c.is_empty()) {
-            let _ = self.endpoint().await;
-        }
+    /// At the service's start, with what serves its API: the endpoint, only when a computer is paired.
+    pub fn start(self: &Arc<Self>, server: Server) {
+        let _ = self.server.set(server);
+        let me = self.clone();
+        tokio::spawn(async move {
+            if me.stored().await.is_ok_and(|c| !c.is_empty()) {
+                let _ = me.endpoint().await;
+            }
+        });
     }
 
     /// At the service's stop.
@@ -224,7 +235,10 @@ impl Remote {
                         peer.back.notify_one();
                     }
                     peer.came.retain(|c| c.close_reason().is_none());
-                    peer.came.push(conn);
+                    peer.came.push(conn.clone());
+                    if let Some(server) = self.server.get() {
+                        tokio::spawn(served(server.paired(conn.remote_id().to_string()), conn));
+                    }
                 }
                 None => conn.close(1u32.into(), b"not paired"),
             }
@@ -392,6 +406,44 @@ impl Remote {
         self.changed();
         Ok(())
     }
+}
+
+/// Each stream a paired computer opens is one HTTP connection to this service's own API, until the connection closes:
+/// as a stop or a removal closes it, or the computer goes.
+async fn served(server: Server, conn: Connection) {
+    while let Ok((send, recv)) = conn.accept_bi().await {
+        server.connection(tokio::io::join(recv, send));
+    }
+}
+
+/// Turns a chat's switch on or off: `{"on": true}`. Sent live as `chat_remote`.
+async fn share(
+    Extract(s): Extract<Arc<State>>,
+    Extension(t): Extension<Trace>,
+    Path(chat): Path<String>,
+    Json(body): Json<Share>,
+) -> Answer {
+    known(&s, &t, &chat).await?;
+    let (id, on) = (chat.clone(), body.on);
+    let answer = db(&s, &t, "Remote control failed", move |c| {
+        remote::share(c, &id, on).map(|()| json!({ "remote": on }))
+    })
+    .await?;
+    s.chats
+        .publish(json!({ "type": "chat_remote", "chat": chat, "remote": on }));
+    Ok(answer)
+}
+
+#[derive(Deserialize)]
+struct Share {
+    on: bool,
+}
+
+/// What a paired computer lists: each chat with its switch on (`gathr::remote::shared`).
+async fn shared(Extract(s): Extract<Arc<State>>, Extension(t): Extension<Trace>) -> Answer {
+    let Json(mut listed) = db(&s, &t, "Chats failed", |c| store::chats(c, false)).await?;
+    s.chats.states.on_list(&mut listed);
+    db(&s, &t, "Chats failed", move |c| remote::shared(c, &listed)).await
 }
 
 /// This computer, and each paired one with whether it can be reached. It never starts the endpoint.
