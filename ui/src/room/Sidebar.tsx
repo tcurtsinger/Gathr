@@ -506,6 +506,12 @@ function Panel({ chat, room, onAnswer, onNote }: PanelProps) {
     close: () => say({ type: 'close', page: p.id }),
   }));
   const nameOfAgent = (agent: string) => room.members.find((m) => m.agent === agent)?.name ?? '';
+  // As the Agents panel says Working: a running turn that isn't a compaction.
+  const working = new Set(
+    Object.values(room.turns).flatMap((t) =>
+      t.agent && t.status === 'running' && t.opened !== 'compaction' ? [t.agent] : [],
+    ),
+  );
   const terms: Item[] = terminals.map((t) => ({
     key: termKey(t.id),
     icon: t.agent ? (
@@ -622,7 +628,7 @@ function Panel({ chat, room, onAnswer, onNote }: PanelProps) {
           BOARD,
           <div className="board-view">
             <h2>Task board</h2>
-            <Board chat={chat} />
+            <Board chat={chat} working={working} />
           </div>,
         )}
       {tabs.files &&
