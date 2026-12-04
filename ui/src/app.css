@@ -81,6 +81,10 @@ body:has(.app) {
   border-top-left-radius: 12px;
   border-bottom-left-radius: 12px;
 }
+/* One chat shown alone (only.ts): no rail, the shell's margin at its left as at its right. */
+.app.only {
+  --rail: var(--inset);
+}
 /* The top line's icon buttons (More, Summary, the panel's), on IconButton: DESIGN.md "Header". */
 .head-button {
   position: relative;

@@ -617,12 +617,13 @@ function useNeeds(id: string, needs?: Needs['what']): 'needs' | 'given' | 'gone'
 function ToolLine({ tool }: { tool: Extract<ReturnType<typeof keptOf>[number], { kind: 'tool' }> }) {
   const openPlugin = useContext(OpenPlugin);
   const now = useNeeds(tool.id, tool.needs?.what);
-  const asks = tool.needs && now !== 'gone' && ASKS[tool.needs.what];
+  const asks = openPlugin && tool.needs && now !== 'gone' && ASKS[tool.needs.what];
   return (
     <span className="room-kept">
       <button
         type="button"
         className="room-kept-line room-kept-row"
+        disabled={!openPlugin}
         onClick={() => openPlugin?.({ tool: tool.id })}
       >
         <Plug aria-hidden="true" />
@@ -679,7 +680,12 @@ function Kept({ card, ctx }: { card: Card; ctx: Ctx }) {
           return (
             // biome-ignore lint/suspicious/noArrayIndexKey: as above
             <span key={i} className="room-kept">
-              <button type="button" className="room-kept-line" onClick={() => openScheduled?.(k.id)}>
+              <button
+                type="button"
+                className="room-kept-line"
+                disabled={!openScheduled}
+                onClick={() => openScheduled?.(k.id)}
+              >
                 <ScheduledMark />
                 <span className="room-kept-when">{k.label}:</span> <b>{k.text}</b>
               </button>
@@ -692,6 +698,7 @@ function Kept({ card, ctx }: { card: Card; ctx: Ctx }) {
               <button
                 type="button"
                 className="room-kept-line room-kept-row"
+                disabled={!openPlugin}
                 onClick={() => openPlugin?.({ skill: k.name })}
               >
                 <BookOpen aria-hidden="true" />
@@ -703,7 +710,12 @@ function Kept({ card, ctx }: { card: Card; ctx: Ctx }) {
         return (
           // biome-ignore lint/suspicious/noArrayIndexKey: as above
           <span key={i} className="room-kept">
-            <button type="button" className="room-kept-line" onClick={() => openMemory?.(place(k))}>
+            <button
+              type="button"
+              className="room-kept-line"
+              disabled={!openMemory}
+              onClick={() => openMemory?.(place(k))}
+            >
               <MemoryMark />
               <span>{noteWords(k.label)}:</span> <b>{k.text}</b>
             </button>
