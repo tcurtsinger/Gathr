@@ -1,11 +1,11 @@
 import { ChevronRight } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { api, type Chat, type Failure, type Named, type TurnEvent, type TurnTimeline } from '../api';
+import { api, type Chat, type Failure, type Named } from '../api';
 import { useCard } from '../components/Corner';
 import { Dropdown } from '../components/Dropdown';
 import { Face } from '../components/Face';
 import { Page } from './Row';
-import { facts, said, seconds, steps } from './timeline';
+import { facts, said, seconds, steps, type TurnEvent, type TurnTimeline } from './timeline';
 import './diagnostics.css';
 
 const filters = ['All', 'Failed', 'Stopped', 'Completed'] as const;

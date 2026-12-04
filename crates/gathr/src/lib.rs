@@ -55,6 +55,7 @@ pub mod pushes;
 pub mod questions;
 pub mod reactions;
 pub mod redact;
+pub mod remote;
 pub mod replies;
 pub mod room;
 pub mod run;

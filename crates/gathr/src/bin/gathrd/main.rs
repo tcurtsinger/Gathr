@@ -31,6 +31,7 @@ mod pauses;
 mod pc_tools;
 mod projects;
 mod questions;
+mod remote;
 mod routes;
 mod saves;
 mod scheduled;
@@ -242,6 +243,7 @@ async fn serve(
     ));
     let app = Arc::new(app_update::AppUpdates::new(chats.clone()));
     let sign_ins = Arc::new(sign_in::SignIns::default());
+    let remote = remote::Remote::new(chats.clone());
     let state = Arc::new(api::State {
         chats: chats.clone(),
         updates: updates.clone(),
@@ -250,6 +252,7 @@ async fn serve(
         app: app.clone(),
         sign_ins: sign_ins.clone(),
         terminals: chats.terminals.clone(),
+        remote: remote.clone(),
         models: Default::default(),
         stopping: Default::default(),
         writer: writer.clone(),
@@ -288,6 +291,7 @@ async fn serve(
     tokio::spawn(updates::run(antigravity_updates.clone(), chats.clone()));
     app.started(started);
     tokio::spawn(app_update::run(app.clone()));
+    tokio::spawn(remote.clone().start());
 
     let (stopped_tx, stopped_rx) = tokio::sync::oneshot::channel();
     let (stop_state, stop_app) = (state.clone(), app.clone());
@@ -325,7 +329,8 @@ async fn serve(
     tokio::join!(
         chats.close_all(),
         state.models.closed(),
-        chats.browser.stop()
+        chats.browser.stop(),
+        remote.stop()
     );
     writer
         .record_now(

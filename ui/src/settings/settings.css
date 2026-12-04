@@ -375,6 +375,31 @@ html.light :is(.settings-panel, .new-project) {
   overflow-wrap: anywhere;
   user-select: all;
 }
+/* Settings > Remote control's Add a computer: this computer's code on one line, cut, with Copy. */
+.remote-add .tool-form {
+  /* Its one column is the form's width, not the uncut code's: the sentence wraps, the code is cut. */
+  grid-template-columns: minmax(0, 1fr);
+  width: 30rem;
+  padding: 16px;
+}
+.remote-code {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.remote-code code {
+  flex: 1;
+  min-width: 0;
+  min-height: 2.25rem;
+  padding: 7px 12px;
+  border-radius: 7px;
+  background: color-mix(in oklab, var(--text) 5%, transparent);
+  font: 13px / 1.5 var(--font-mono, monospace);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: all;
+}
 .connect-note {
   margin: 14px 0 0;
   color: var(--muted);
