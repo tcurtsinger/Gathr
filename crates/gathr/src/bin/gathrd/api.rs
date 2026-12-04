@@ -148,11 +148,16 @@ async fn guard(Extract(s): Extract<Arc<State>>, mut req: Request, next: Next) ->
             next.run(req).await
         }
     };
-    if method == "GET" && (path == "/mcp" || path.starts_with("/mcp/tools/")) {
+    let stream = method == "GET" && (path == "/mcp" || path.starts_with("/mcp/tools/"));
+    if stream {
         response = crate::tools::until_stop(response, s.stopping.subscribe());
     }
     let status = response.status();
-    if status.is_client_error() || status.is_server_error() {
+    // rmcp ends a tools session idle for 300 seconds, and an engine asking for that session's
+    // stream again is told 404, as the protocol says for a session that ended: not a failure.
+    // Recorded, these were most of the error log.
+    let ended = stream && status == StatusCode::NOT_FOUND;
+    if !ended && (status.is_client_error() || status.is_server_error()) {
         let mut event = Event::point("gathr.api.request")
             .trace(&trace)
             .error(&status.as_u16().to_string())
