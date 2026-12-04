@@ -21,6 +21,71 @@
   margin: 0 8px;
   color: var(--muted-foreground);
 }
+/* One line each: the state's mark, the name cut to fit, the owner's face. Opened, the name wraps over the note. */
+.board-line {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  width: 100%;
+  min-height: 0;
+  padding: 7px 8px;
+  text-align: left;
+}
+.board-line > .face {
+  flex: none;
+}
+.board-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.board-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.board-note {
+  margin-top: 2px;
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+}
+.board section .board-name {
+  color: var(--muted-foreground);
+}
+.board-line[aria-expanded="true"] .board-name {
+  white-space: normal;
+}
+.board-mark {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 20px;
+  color: var(--muted-foreground);
+}
+.board-mark > svg {
+  width: 16px;
+  height: 16px;
+}
+/* The Working ring at the size and stroke of lucide's circles beside it. */
+.board-mark .mark {
+  --mark: 16px;
+}
+.board-mark .mark-arc {
+  stroke-width: 1;
+}
+.board-mark[data-state="in_review"] {
+  color: var(--review);
+}
+/* Done: the tick cut out of a filled disc. */
+.board-mark[data-state="done"] circle {
+  fill: currentColor;
+}
+.board-mark[data-state="done"] path {
+  stroke: var(--frame);
+}
 .board h2 {
   margin: 8px 8px 4px;
   color: var(--muted-foreground);
@@ -42,46 +107,4 @@
 }
 .board h2 [aria-expanded="true"] > svg {
   rotate: 90deg;
-}
-.board-line {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-  padding: 8px;
-}
-.board-line > .face {
-  flex: none;
-  margin-top: 1px;
-}
-.board-line + .board-line {
-  border-top: 1px solid var(--border);
-}
-.board-meta {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  margin-top: 2px;
-  color: var(--muted-foreground);
-  font-size: 12.5px;
-}
-.board-state {
-  display: inline-flex;
-  gap: 5px;
-  align-items: center;
-}
-.board-state::before {
-  content: "";
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: currentColor;
-}
-.board-state.doing {
-  color: var(--attention);
-}
-.board-state.in_review {
-  color: var(--review);
-}
-.board-state.done {
-  color: var(--free);
 }

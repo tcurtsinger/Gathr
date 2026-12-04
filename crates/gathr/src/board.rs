@@ -11,6 +11,8 @@ use crate::Error;
 pub struct Change {
     pub line: Option<i64>,
     pub text: Option<String>,
+    /// Where the work stands; an empty one takes the stored note off.
+    pub note: Option<String>,
     /// An agent's name in the chat; the caller when a new line names none.
     pub owner: Option<String>,
     /// `to_do`, `doing`, `in_review` or `done`; a new line starts at `to_do`.
@@ -24,6 +26,16 @@ pub fn set(conn: &Connection, chat: &str, by: &str, change: Change) -> Result<Va
     if text.as_deref() == Some("") {
         return Err(Error::Refused("a line's text can't be empty.".into()));
     }
+    if text.as_ref().is_some_and(|t| t.chars().count() > 40) {
+        return Err(Error::Refused(
+            "a line's name is at most 40 characters, so the person reads it on one line: shorten it and put the rest in note."
+                .into(),
+        ));
+    }
+    // Some(None) clears the note; None leaves it as it is.
+    let note = change
+        .note
+        .map(|n| Some(n.trim().to_string()).filter(|n| !n.is_empty()));
     let owner = match &change.owner {
         Some(name) => Some(member(conn, chat, name)?),
         None => None,
@@ -34,12 +46,13 @@ pub fn set(conn: &Connection, chat: &str, by: &str, change: Change) -> Result<Va
         }
         let text = text.ok_or_else(|| Error::Refused("a new line needs its text.".into()))?;
         conn.execute(
-            "INSERT INTO board_lines (chat_id, owner, text, state) VALUES (?1, ?2, ?3, ?4)",
+            "INSERT INTO board_lines (chat_id, owner, text, state, note) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![
                 chat,
                 owner.as_deref().unwrap_or(by),
                 text,
-                change.state.unwrap_or("to_do")
+                change.state.unwrap_or("to_do"),
+                note.flatten()
             ],
         )?;
         return lines(conn, chat);
@@ -61,8 +74,15 @@ pub fn set(conn: &Connection, chat: &str, by: &str, change: Change) -> Result<Va
     } else {
         conn.execute(
             "UPDATE board_lines SET text = COALESCE(?2, text), owner = COALESCE(?3, owner),
-             state = COALESCE(?4, state) WHERE id = ?1",
-            params![line, text, owner, change.state],
+             state = COALESCE(?4, state), note = CASE WHEN ?5 THEN ?6 ELSE note END WHERE id = ?1",
+            params![
+                line,
+                text,
+                owner,
+                change.state,
+                note.is_some(),
+                note.flatten()
+            ],
         )?;
     }
     lines(conn, chat)
@@ -71,28 +91,33 @@ pub fn set(conn: &Connection, chat: &str, by: &str, change: Change) -> Result<Va
 /// `chat`'s board, in the order its lines were added, each with its owner's name.
 pub fn lines(conn: &Connection, chat: &str) -> Result<Value, Error> {
     let mut statement = conn.prepare_cached(
-        "SELECT b.id, b.owner, COALESCE(a.name, 'An agent'), b.text, b.state FROM board_lines b
+        "SELECT b.id, b.owner, COALESCE(a.name, 'An agent'), b.text, b.state, b.note FROM board_lines b
          LEFT JOIN agents a ON a.id = b.owner WHERE b.chat_id = ?1 ORDER BY b.id",
     )?;
     let rows = statement.query_map([chat], |r| {
         let (id, owner, name): (i64, String, String) = (r.get(0)?, r.get(1)?, r.get(2)?);
-        let (text, state): (String, String) = (r.get(3)?, r.get(4)?);
-        Ok(json!({ "id": id, "owner": owner, "name": name, "text": text, "state": state }))
+        let (text, state, note): (String, String, Option<String>) = (r.get(3)?, r.get(4)?, r.get(5)?);
+        Ok(json!({ "id": id, "owner": owner, "name": name, "text": text, "state": state, "note": note }))
     })?;
     Ok(Value::Array(rows.collect::<rusqlite::Result<_>>()?))
 }
 
-/// The board as the tool answers it: one line each, "3 · doing · Ann · Column picker".
+/// The board as the tool answers it: one line each, "3 · doing · Ann · Column picker: <note>". A done
+/// line's note is left out, so the answer stays short.
 pub fn said(lines: &Value) -> String {
     let all = lines.as_array().map_or(&[][..], Vec::as_slice);
     if all.is_empty() {
         return "The board is empty.".into();
     }
     let line = |l: &Value| {
+        let state = str(&l["state"]);
+        let note = match l["note"].as_str() {
+            Some(note) if state != "done" => format!(": {note}"),
+            _ => String::new(),
+        };
         format!(
-            "{} · {} · {} · {}",
+            "{} · {state} · {} · {}{note}",
             l["id"],
-            str(&l["state"]),
             str(&l["name"]),
             str(&l["text"])
         )
@@ -147,6 +172,7 @@ mod tests {
         let change = |line, text: Option<&str>, owner: Option<&str>, state, remove| Change {
             line,
             text: text.map(str::to_string),
+            note: None,
             owner: owner.map(str::to_string),
             state,
             remove,
@@ -165,21 +191,29 @@ mod tests {
             change(None, Some("Help line"), Some("bo"), Some("doing"), false),
         )
         .unwrap();
-        set(
-            &conn,
-            "c",
-            "bo",
-            change(Some(1), None, None, Some("in_review"), false),
-        )
-        .unwrap();
+        let noted = |note: &str| Change {
+            note: Some(note.into()),
+            ..change(Some(1), None, None, Some("in_review"), false)
+        };
+        set(&conn, "c", "bo", noted("  PR 12, csv only  ")).unwrap();
         let board = lines(&conn, "c").unwrap();
         assert_eq!(
             board,
             json!([
-                { "id": 1, "owner": "ann", "name": "Ann", "text": "Export", "state": "in_review" },
-                { "id": 2, "owner": "bo", "name": "Bo", "text": "Help line", "state": "doing" },
+                { "id": 1, "owner": "ann", "name": "Ann", "text": "Export", "state": "in_review", "note": "PR 12, csv only" },
+                { "id": 2, "owner": "bo", "name": "Bo", "text": "Help line", "state": "doing", "note": null },
             ])
         );
+        set(&conn, "c", "bo", noted("")).unwrap();
+        assert_eq!(lines(&conn, "c").unwrap()[0]["note"], Value::Null);
+        let long = "x".repeat(41);
+        let refused = set(
+            &conn,
+            "c",
+            "bo",
+            change(Some(1), Some(&long), None, None, false),
+        );
+        assert!(matches!(refused, Err(Error::Refused(_))));
         set(&conn, "c", "bo", change(Some(2), None, None, None, true)).unwrap();
         assert_eq!(lines(&conn, "c").unwrap().as_array().unwrap().len(), 1);
         drop(conn);

@@ -25,8 +25,13 @@ pub enum State {
 pub struct SetBoardLine {
     /// The line's number, to change it or take it off; none adds a new line.
     line: Option<i64>,
-    /// What the piece of work is, in a few words.
+    /// The work's name, for the person, who reads the board as a checklist, one line each. Say it as you would to
+    /// someone who hasn't followed the chat: plain words, no ids, file names or names the team made up. At most
+    /// 40 characters. It stays the same while the state moves.
     text: Option<String>,
+    /// Where the work stands, in a sentence or two, as exact as a teammate needs: ids, files and numbers go here.
+    /// The person sees it when they open the line. An empty note takes it off.
+    note: Option<String>,
     /// The agent in this chat who does it, by name; a new line is yours unless you name another.
     owner: Option<String>,
     /// A new line starts at to_do. in_review means a teammate is looking at it.
@@ -39,8 +44,9 @@ pub struct SetBoardLine {
 #[tool_router(router = board_router, vis = "pub(super)")]
 impl Tools {
     #[tool(
-        description = "Add, change or take off one line of this chat's board: a piece of work, its owner and its \
-                       state (to_do, doing, in_review, done). The board is what the person sees of where the work is."
+        description = "Add, change or take off one line of this chat's board. The board is the person's checklist of \
+                       the work: each line is a plain name, its owner and its state (to_do, doing, in_review, done), \
+                       with a note for where it stands."
     )]
     async fn set_board_line(
         &self,
@@ -56,6 +62,7 @@ impl Tools {
         let change = gathr::board::Change {
             line: ask.line,
             text: ask.text,
+            note: ask.note,
             owner: ask.owner,
             state: ask.state.map(|s| match s {
                 State::ToDo => "to_do",

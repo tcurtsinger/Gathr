@@ -270,10 +270,24 @@ const room: RoomState = {
   background: [],
 };
 const board: BoardLine[] = [
-  { id: 1, owner: 'ann', name: 'Ann', text: 'Export from the service', state: 'done' },
-  { id: 2, owner: 'bo', name: 'Bo', text: 'Export button', state: 'doing' },
-  { id: 3, owner: 'ann', name: 'Ann', text: 'Column picker', state: 'to_do' },
-  { id: 4, owner: 'mira', name: 'Mira', text: 'Help line for the export', state: 'to_do' },
+  {
+    id: 1,
+    owner: 'ann',
+    name: 'Ann',
+    text: 'Export from the service',
+    state: 'done',
+    note: 'Merged in PR 12.',
+  },
+  {
+    id: 2,
+    owner: 'bo',
+    name: 'Bo',
+    text: 'Export button',
+    state: 'doing',
+    note: 'In ExportBar.tsx; csv works, xlsx next.',
+  },
+  { id: 3, owner: 'ann', name: 'Ann', text: 'Column picker', state: 'to_do', note: null },
+  { id: 4, owner: 'mira', name: 'Mira', text: 'Help line for the export', state: 'to_do', note: null },
 ];
 // Ann works Calculator on the computer (#off: computer use is off). Pause flips here.
 const step = (min: number, tool: string, target: string | null, text: string | null = null) => ({

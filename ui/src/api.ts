@@ -238,13 +238,14 @@ export interface Stay {
 
 export type ChatMark = 'needs_you' | 'cant_run' | 'working';
 
-/** A piece of work on a chat's board, set by its agents. `owner` is an agent's id, `name` its name. */
+/** A piece of work on a chat's board, set by its agents. `owner` is an agent's id, `name` its name; `note` is where it stands. */
 export interface BoardLine {
   id: number;
   owner: string;
   name: string;
   text: string;
   state: 'to_do' | 'doing' | 'in_review' | 'done';
+  note: string | null;
 }
 
 /** A folder at the top of a chat's tree: the project's own, Shared, or an agent's for this chat. */
@@ -655,8 +656,7 @@ export const api = {
   saveProject: (id: string, change: ProjectChange) =>
     call<Project>('Save', 'PATCH', `/api/projects/${id}`, change),
   history: (chat: string) => call<History>('Chat', 'GET', `/api/chats/${chat}`),
-  board: (chat: string) =>
-    call<{ lines: BoardLine[]; agents: number }>('Board', 'GET', `/api/chats/${chat}/board`),
+  board: (chat: string) => call<{ lines: BoardLine[] }>('Board', 'GET', `/api/chats/${chat}/board`),
   /** The chat's tree: its top folders. */
   tree: (chat: string) => call<FileTree>('Files', 'GET', `/api/chats/${chat}/files`),
   /** One folder of the chat's tree: folders first, then files. */
