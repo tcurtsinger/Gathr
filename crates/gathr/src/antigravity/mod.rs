@@ -30,8 +30,8 @@ pub fn key(id: &str, sealed: &[u8]) -> Result<String, Error> {
 }
 
 /// Whether agy keeps a Google sign-in in the account's folder: its note of how the folder last signed in, the one
-/// file of agy's Gathr reads. agy 1.5.23 wrote `{"methodId":"gemini-api-key"}` there after a key (run); that a Google
-/// sign-in writes `oauth-personal` is not yet seen on a real sign-in.
+/// file of agy's Gathr reads. agy 1.5.23 writes `{"methodId":"oauth-personal"}` there on a Google sign-in, and its
+/// `logout` deletes the file (run).
 pub fn signed_in(folder: &Path) -> bool {
     let note = folder.join("antigravity-cli/cache/acp-auth-state.json");
     let note: Value = std::fs::read(note)

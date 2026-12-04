@@ -271,8 +271,7 @@ impl Session {
     }
 
     /// What follows `initialize`: a key's `authenticate`, or with none the session at once, as agy signs in at its
-    /// start from the Google sign-in it keeps in the account's folder. That silent sign-in is Google's docs' word and
-    /// agy's log's, not yet seen on a real sign-in.
+    /// start from the Google sign-in it keeps in the account's folder (1.5.23, run).
     fn signing_in(&mut self) -> Option<Value> {
         let Some(key) = self.opening.as_ref().and_then(|o| o.key.clone()) else {
             return self.open_session();
