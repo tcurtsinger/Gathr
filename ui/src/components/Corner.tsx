@@ -104,8 +104,11 @@ export function useModal(ref: RefObject<HTMLDialogElement | null>, open: boolean
   }, [ref, open]);
 }
 
-/** The one place failures show: small cards in the window's bottom-left corner, the newest nearest it. */
-export function Corner({ onReference }: { onReference: (ref: string) => void }) {
+/**
+ * The one place failures show: small cards in the window's bottom-left corner, the newest nearest it. With no
+ * `onReference` (one chat shown alone, with no Settings to open it in) a failure's reference isn't shown.
+ */
+export function Corner({ onReference }: { onReference?: (ref: string) => void }) {
   const shown = useSyncExternalStore(subscribe, () => cards);
   const top = useSyncExternalStore(subscribe, () => modals.at(-1));
   const [host] = useState(() => {
@@ -128,9 +131,9 @@ export function Corner({ onReference }: { onReference: (ref: string) => void }) 
         <div className="corner-words">
           <strong>{failure.error}</strong>
           {failure.why && <span>{failure.why}</span>}
-          {(failure.ref || action) && (
+          {((failure.ref && onReference) || action) && (
             <div className="corner-foot">
-              {failure.ref && <Reference reference={failure.ref} onOpen={onReference} />}
+              {failure.ref && onReference && <Reference reference={failure.ref} onOpen={onReference} />}
               {action && (
                 <Button type="button" variant="outline" size="xs" onClick={action.run}>
                   {action.label}

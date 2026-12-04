@@ -386,6 +386,11 @@
 .room-kept > button:disabled {
   opacity: 0.5;
 }
+/* A line with nowhere to open (one chat shown alone has no Memory, Plugins, Scheduled or Agents) is plain words. */
+.room-kept > .room-kept-line:disabled {
+  opacity: 1;
+  background: none;
+}
 .room-kept-line {
   display: inline-flex;
   align-items: center;

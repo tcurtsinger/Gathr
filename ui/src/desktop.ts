@@ -1,12 +1,15 @@
+import { onlyChat } from './only';
+
 export interface Ipc {
   invoke(cmd: string, args: object): Promise<unknown>;
 }
 
 /**
  * The desktop window's IPC, allowed only what crates/gathr-app/capabilities lists, and only for Gathr's page on
- * 127.0.0.1. None in a browser.
+ * 127.0.0.1. None in a browser, and none for one chat shown alone (`only.ts`): the window around it is another computer's.
  */
 export function desktop(): Ipc | undefined {
+  if (onlyChat !== null) return undefined;
   return (window as { __TAURI_INTERNALS__?: Ipc }).__TAURI_INTERNALS__;
 }
 

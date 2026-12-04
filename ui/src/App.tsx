@@ -25,6 +25,7 @@ import { kept, keep as remember } from './kept';
 import { listen } from './live';
 import { Memory, OpenMemory } from './memory/Memory';
 import { NewProject } from './NewProject';
+import { onlyChat } from './only';
 import { usePauses } from './pauses';
 import { OpenPlugin, type PluginAt, Plugins } from './plugins/Plugins';
 import { type Opened, Rail } from './Rail';
@@ -300,14 +301,17 @@ export function App() {
     );
   };
 
+  // One chat shown alone is only ever the address's: one not there, or deleted, leaves the empty chat area.
   const chat =
-    [...chats, ...archived].find((c) => c.id === selected) ??
-    (fresh && {
-      id: '',
-      title: fresh.assistant ? 'Assistant' : 'New chat',
-      project: fresh.project,
-      assistant: fresh.assistant,
-    });
+    [...chats, ...archived].find((c) => c.id === (onlyChat ?? selected)) ??
+    (fresh && onlyChat === null
+      ? {
+          id: '',
+          title: fresh.assistant ? 'Assistant' : 'New chat',
+          project: fresh.project,
+          assistant: fresh.assistant,
+        }
+      : undefined);
   const openSettings = (page: Page, turn?: string, opener = document.activeElement as HTMLElement) =>
     setSettings({ page, chat: chat?.id, turn, opener });
   const choose = (id: string) => {
@@ -413,6 +417,8 @@ export function App() {
       opener: s?.opener ?? (document.activeElement as HTMLElement),
     }));
 
+  // The rail, the sidebar and what they open: none around one chat shown alone, nor anything in it that leads there.
+  const shell = onlyChat === null;
   const screen = chat && {
     chat,
     agents,
@@ -444,7 +450,7 @@ export function App() {
     onNewProject: () => setNewProject(true),
     onAgents: () => setOpened('agents'),
     signedOut,
-    onSignIn: () => openSettings('engines'),
+    onSignIn: shell ? () => openSettings('engines') : undefined,
     pauses: pauses.pauses,
     onPause: pauses.act,
     onRename: (opener: HTMLElement | null) => setRenaming({ chat, opener }),
@@ -457,108 +463,118 @@ export function App() {
   const anySignedOut = agents.some((a) => signedOut(a.id));
 
   const app = (
-    <div className={nav ? 'app' : 'app nav-closed'}>
-      <NavButtons
-        open={nav}
-        lists={opened === 'home' ? 'chats' : opened}
-        onToggle={() => showNav(!nav)}
-        onBack={back < 0 ? undefined : () => go(back)}
-        onForward={ahead < 0 ? undefined : () => go(ahead)}
-      />
-      <Rail
-        open={opened}
-        onOpen={(open) => {
-          setPluginAt(undefined);
-          setOpened(open);
-        }}
-        onSettings={(opener) => openSettings(anySignedOut ? 'engines' : 'general', undefined, opener)}
-        signedOut={anySignedOut}
-        update={{
-          ready: readyVersion(appUpdate.app),
-          updating: appUpdate.app?.state === 'updating',
-          asking: appUpdate.asking,
-          onUpdate: appUpdate.update,
-        }}
-      />
-      {opened === 'agents' && <Agents at={agentsAt} onAssistant={loadYou} onGoes={chatsGo} />}
-      {opened === 'plugins' && <Plugins at={pluginAt} />}
-      {opened === 'memory' && <Memory at={remembered} onAt={setRemembered} />}
-      {opened === 'scheduled' && (
-        <Scheduled
-          at={scheduledAt}
-          onAt={setScheduledAt}
-          onChat={(chat, message) => {
-            setFound(message ? { chat, message } : undefined);
-            openChat(chat);
-          }}
-        />
-      )}
-      {opened === 'designs' && (
-        <Designs
-          onChat={(chat, design, page) => {
-            openDesign(chat, design.path, design.name, page);
-            showSidebar(true);
-            openChat(chat);
-          }}
-        />
-      )}
-      {/* Kept while another screen shows, hidden: Search and its Ctrl K stay, with the words typed last. */}
-      <Sidebar
-        hidden={opened !== 'home'}
-        chats={chats}
-        archived={archived}
-        projects={projects}
-        onRename={(c, opener) => setRenaming({ chat: c, opener })}
-        onArchive={(c, opener) => setAsking({ verb: 'Archive', chat: c, opener })}
-        onDelete={(c, opener) => setAsking({ verb: 'Delete', chat: c, opener })}
-        onRestore={restore}
-        selected={selected}
-        onSelect={choose}
-        onNew={newChat}
-        assistant={
-          mine && {
-            agent: mine,
-            open: ownChat ? ownChat.id === selected : !!fresh?.assistant,
-            mark: ownChat?.mark ?? (signedOut(mine.id) ? 'cant_run' : null),
-            onOpen: openAssistant,
-          }
-        }
-        onDeleteProject={askDelete}
-        onProjectSettings={(project, opener) =>
-          setSettings({
-            page: 'projects',
-            project,
-            opener: opener ?? (document.activeElement as HTMLElement),
-          })
-        }
-        actions={
-          <SearchFlyout
-            name={name}
-            onShortcut={() => {
-              showNav(true);
-              setOpened('home');
+    <div className={shell ? (nav ? 'app' : 'app nav-closed') : 'app nav-closed only'}>
+      {shell && (
+        <>
+          <NavButtons
+            open={nav}
+            lists={opened === 'home' ? 'chats' : opened}
+            onToggle={() => showNav(!nav)}
+            onBack={back < 0 ? undefined : () => go(back)}
+            onForward={ahead < 0 ? undefined : () => go(ahead)}
+          />
+          <Rail
+            open={opened}
+            onOpen={(open) => {
+              setPluginAt(undefined);
+              setOpened(open);
             }}
-            onOpen={(hit) => {
-              setFound('message' in hit ? { chat: hit.chat, message: hit.message } : undefined);
-              openChat(hit.chat);
+            onSettings={(opener) => openSettings(anySignedOut ? 'engines' : 'general', undefined, opener)}
+            signedOut={anySignedOut}
+            update={{
+              ready: readyVersion(appUpdate.app),
+              updating: appUpdate.app?.state === 'updating',
+              asking: appUpdate.asking,
+              onUpdate: appUpdate.update,
             }}
           />
-        }
-      />
+          {opened === 'agents' && <Agents at={agentsAt} onAssistant={loadYou} onGoes={chatsGo} />}
+          {opened === 'plugins' && <Plugins at={pluginAt} />}
+          {opened === 'memory' && <Memory at={remembered} onAt={setRemembered} />}
+          {opened === 'scheduled' && (
+            <Scheduled
+              at={scheduledAt}
+              onAt={setScheduledAt}
+              onChat={(chat, message) => {
+                setFound(message ? { chat, message } : undefined);
+                openChat(chat);
+              }}
+            />
+          )}
+          {opened === 'designs' && (
+            <Designs
+              onChat={(chat, design, page) => {
+                openDesign(chat, design.path, design.name, page);
+                showSidebar(true);
+                openChat(chat);
+              }}
+            />
+          )}
+          {/* Kept while another screen shows, hidden: Search and its Ctrl K stay, with the words typed last. */}
+          <Sidebar
+            hidden={opened !== 'home'}
+            chats={chats}
+            archived={archived}
+            projects={projects}
+            onRename={(c, opener) => setRenaming({ chat: c, opener })}
+            onArchive={(c, opener) => setAsking({ verb: 'Archive', chat: c, opener })}
+            onDelete={(c, opener) => setAsking({ verb: 'Delete', chat: c, opener })}
+            onRestore={restore}
+            selected={selected}
+            onSelect={choose}
+            onNew={newChat}
+            assistant={
+              mine && {
+                agent: mine,
+                open: ownChat ? ownChat.id === selected : !!fresh?.assistant,
+                mark: ownChat?.mark ?? (signedOut(mine.id) ? 'cant_run' : null),
+                onOpen: openAssistant,
+              }
+            }
+            onDeleteProject={askDelete}
+            onProjectSettings={(project, opener) =>
+              setSettings({
+                page: 'projects',
+                project,
+                opener: opener ?? (document.activeElement as HTMLElement),
+              })
+            }
+            actions={
+              <SearchFlyout
+                name={name}
+                onShortcut={() => {
+                  showNav(true);
+                  setOpened('home');
+                }}
+                onOpen={(hit) => {
+                  setFound('message' in hit ? { chat: hit.chat, message: hit.message } : undefined);
+                  openChat(hit.chat);
+                }}
+              />
+            }
+          />
+        </>
+      )}
       {opened !== 'home' ? null : screen ? (
-        <OpenMemory.Provider value={openMemory}>
-          <OpenPlugin.Provider value={openPlugin}>
-            <OpenScheduled.Provider value={openScheduled}>
+        <OpenMemory.Provider value={shell ? openMemory : undefined}>
+          <OpenPlugin.Provider value={shell ? openPlugin : undefined}>
+            <OpenScheduled.Provider value={shell ? openScheduled : undefined}>
               <ProposalActs.Provider
                 value={{
                   agents,
                   removed: read.agents ? removed : null,
                   projects: read.projects ? projects : null,
-                  change: setProposing,
-                  open: openChat,
-                  toAgents,
-                  toProject: (project) =>
-                    setSettings({ page: 'projects', project, opener: document.activeElement as HTMLElement }),
+                  ...(shell && {
+                    change: setProposing,
+                    open: openChat,
+                    toAgents,
+                    toProject: (project: string) =>
+                      setSettings({
+                        page: 'projects',
+                        project,
+                        opener: document.activeElement as HTMLElement,
+                      }),
+                  }),
                 }}
               >
                 <RoomView
@@ -640,7 +656,7 @@ export function App() {
         onNewProject={() => setNewProject(true)}
         onProjectGoes={goes}
       />
-      <Corner onReference={openReference} />
+      <Corner onReference={shell ? openReference : undefined} />
       <ContextMenu />
     </div>
   );
