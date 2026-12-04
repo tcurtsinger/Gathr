@@ -15,7 +15,7 @@ use axum::{Json, Router};
 use gathr::event::Event;
 use gathr::ids::{now_us, trace_id, utc};
 use gathr::remote::{self, Codes, Computer};
-use iroh::endpoint::{Connection, presets};
+use iroh::endpoint::{Connection, IdleTimeout, QuicTransportConfig, presets};
 use iroh::{Endpoint, EndpointAddr, EndpointId, SecretKey};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -39,6 +39,9 @@ const FIRST_RETRY: Duration = Duration::from_secs(5);
 const LAST_RETRY: Duration = Duration::from_secs(60);
 /// How long a stop waits for the endpoint to tell the other computers it closed.
 const CLOSE_WAIT: Duration = Duration::from_secs(3);
+/// A computer that sleeps or loses its network is seen as gone within 15 s, not iroh's 30 s or more.
+const KEEP_ALIVE: Duration = Duration::from_secs(5);
+const MOST_IDLE: Duration = Duration::from_secs(15);
 
 const WRONG: &str = "That code didn't work. Get a new one on the other computer.";
 const UNREACHED: &str = "Couldn't reach the other computer. Check that Gathr is open there.";
@@ -151,6 +154,12 @@ impl Remote {
             let ep = Endpoint::builder(presets::N0)
                 .secret_key(self.key()?)
                 .alpns(vec![PAIR.to_vec(), REMOTE.to_vec()])
+                .transport_config(
+                    QuicTransportConfig::builder()
+                        .keep_alive_interval(KEEP_ALIVE)
+                        .max_idle_timeout(Some(IdleTimeout::try_from(MOST_IDLE)?))
+                        .build(),
+                )
                 .bind()
                 .await?;
             Fallible::Ok(ep)
