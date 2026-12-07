@@ -196,7 +196,7 @@ fn checked(file: &Path, sha512: &str) -> Result<(), Failure> {
     }
 }
 
-/// A Mac's archive, unpacked, and the file named `agy` in it, wherever it is: what the archive holds is not seen.
+/// A Mac's archive, unpacked, and agy in it, wherever it is: what the archive holds is not seen.
 async fn unpack(
     archive: &Path,
     into: &Path,
@@ -220,9 +220,15 @@ async fn unpack(
         return Err(failed("unpack")(tar.reason().to_string()));
     }
     let found =
-        named(&out, "agy").ok_or_else(|| failed("unpack")("the archive holds no agy".into()))?;
+        program_in(&out).ok_or_else(|| failed("unpack")("the archive holds no agy".into()))?;
     std::fs::create_dir_all(into).map_err(|e| failed("disk")(e.to_string()))?;
     std::fs::rename(found, program).map_err(|e| failed("disk")(e.to_string()))
+}
+
+/// Google's Mac archive holds the program as `antigravity`, which its install script copies to `agy`
+/// (`tar -xzf … antigravity`); an `agy` is taken too, should the archive ever hold that name.
+fn program_in(folder: &Path) -> Option<PathBuf> {
+    named(folder, "antigravity").or_else(|| named(folder, "agy"))
 }
 
 fn named(folder: &Path, name: &str) -> Option<PathBuf> {
@@ -256,5 +262,19 @@ mod tests {
         let refused = checked(&file, &wrong).unwrap_err();
         assert_eq!(refused.kind, "checksum");
         let _ = std::fs::remove_file(&file);
+    }
+
+    /// Google's Mac archive names the program `antigravity`, not `agy`: "the archive holds no agy" was that.
+    #[test]
+    fn the_mac_archives_program_is_found_by_either_name() {
+        let root =
+            std::env::temp_dir().join(format!("gathr-agy-unpacked-{}", crate::ids::span_id()));
+        std::fs::create_dir_all(root.join("inner")).unwrap();
+        assert_eq!(program_in(&root), None);
+        std::fs::write(root.join("inner").join("agy"), b"").unwrap();
+        assert_eq!(program_in(&root), Some(root.join("inner").join("agy")));
+        std::fs::write(root.join("antigravity"), b"").unwrap();
+        assert_eq!(program_in(&root), Some(root.join("antigravity")));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
