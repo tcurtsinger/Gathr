@@ -715,6 +715,9 @@ impl Task {
         }
         self.compaction_ended(&turn.ids.turn);
         self.set_turn(&turn.ids, status, why.as_deref()).await;
+        if turn.stopping && self.driver.dropped_on_stop() {
+            self.requeue_unread().await;
+        }
         let ids = turn.ids;
         let ended = crate::mentions::Ended {
             chat: ids.chat,

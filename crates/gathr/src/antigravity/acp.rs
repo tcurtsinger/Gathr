@@ -129,8 +129,11 @@ pub struct Session {
     stop_pending: bool,
     /// Messages sent before the session was ready: the turn's own.
     held: Vec<String>,
-    /// Messages sent while a prompt ran: the engine reads them as a prompt of their own once it ends.
+    /// Messages sent while a prompt ran: the engine reads them as a prompt of their own once it ends, unless it was
+    /// stopped. Then they are dropped here, and Gathr queues them as turns of their own (`dropped_on_stop`).
     waiting: Vec<String>,
+    /// Stop cancelled the prompt under way.
+    cancelled: bool,
     /// Lines to write with the next read: what a Stop owes the asks still open.
     owed: Vec<Value>,
     /// Permission requests the engine waits on, by the id Gathr shows: their JSON-RPC id and options.
@@ -180,6 +183,7 @@ impl Session {
 
     fn prompt(&mut self, text: &str) -> Value {
         self.prompting = true;
+        self.cancelled = false;
         self.replied = false;
         self.failure = None;
         let session = self.session.clone().unwrap_or_default();
@@ -194,6 +198,7 @@ impl Session {
             self.stop_pending = true;
             return Vec::new();
         };
+        self.cancelled = true;
         let cancel = json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": session } });
         let asks = std::mem::take(&mut self.approvals).into_values();
         let cancelled = asks.map(|(id, _)| answer(&id, json!({ "outcome": "cancelled" })));
@@ -386,9 +391,9 @@ impl Session {
         };
         self.stop_pending = false;
         read.frames.push(Frame::TurnEnd(end));
-        // What came while it ran is read now, as a prompt of its own, said read once it's sent.
+        // What came while it ran is read now, as a prompt of its own, said read once it's sent; never after a Stop.
         let waiting = std::mem::take(&mut self.waiting);
-        if !waiting.is_empty() {
+        if !waiting.is_empty() && !std::mem::take(&mut self.cancelled) {
             let text = waiting.join("\n");
             read.send.push(self.prompt(&text));
             read.frames.push(Frame::Read(text));

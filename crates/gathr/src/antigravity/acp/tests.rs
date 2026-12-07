@@ -349,3 +349,24 @@ fn stop_cancels_and_a_permission_is_answered_with_an_offered_option() {
             .any(|f| matches!(f, Frame::ApprovalAsked { .. }))
     );
 }
+
+/// The audit's case (2026-12-07): a message sent into a prompt that Stop cancelled went to agy as a prompt of its own.
+#[test]
+fn a_message_sent_into_a_stopped_prompt_is_not_sent_after_it() {
+    let (mut session, id) = prompting(opening());
+    assert!(session.user("one more").is_none());
+    let stopped = session.interrupt();
+    assert_eq!(stopped[0]["method"], "session/cancel");
+    let read = session
+        .read(&json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "cancelled" } }));
+    assert!(
+        matches!(&read.frames[0], Frame::TurnEnd(end) if end.subtype == "interrupted"),
+        "{:?}",
+        read.frames
+    );
+    assert!(read.send.is_empty(), "{:?}", read.send);
+    assert!(!read.frames.iter().any(|f| matches!(f, Frame::Read(_))));
+    // The next message is a prompt of its own, without the dropped one.
+    let next = session.user("next").expect("ready");
+    assert_eq!(next["params"]["prompt"][0]["text"], "next");
+}

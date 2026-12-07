@@ -54,6 +54,11 @@ impl Driver {
             Self::Antigravity(session) => session.interrupt(),
         }
     }
+    /// Whether the engine drops the messages sent into a turn that Stop ended: Antigravity's driver does, so Gathr
+    /// queues them as turns of their own. Claude Code and Codex are left to read them as they do.
+    pub fn dropped_on_stop(&self) -> bool {
+        matches!(self, Self::Antigravity(_))
+    }
     pub fn approval(&mut self, id: &str, allow: bool, input: &Value) -> Option<Value> {
         match self {
             Self::Claude => Some(frames::approval(id, allow, input)),
