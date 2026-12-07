@@ -420,12 +420,14 @@ fn messages_keep_everything_through_the_blocks_rebuild() {
         rows.map(Result::unwrap).collect()
     };
     let (before, mut names) = (rows(&conn), schema(&conn));
-    // 0088 puts one index of a turn's every message in place of its openings' alone.
+    // 0088 puts one index of a turn's every message in place of its openings' alone; 0100 adds one of the unread.
     for name in &mut names {
         if name == "messages_opening" {
             *name = "messages_by_turn".into();
         }
     }
+    names.push("messages_unread".into());
+    names.sort();
     assert_eq!(found(&conn), [2, 4]);
     drop(conn);
 
