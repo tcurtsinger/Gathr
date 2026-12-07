@@ -113,6 +113,12 @@ impl Copies {
         self.root.join(format!("gathr.db.before-{version}"))
     }
 
+    /// The database `version` wrote on a trial that died after moving its schema on: kept when
+    /// the one from before the update comes back.
+    fn newer_db(&self, version: &str) -> PathBuf {
+        self.root.join(format!("gathr.db.from-{version}"))
+    }
+
     /// Keeps the database as it is before `version` starts. Through SQLite, not a file copy: a
     /// service that died without its checkpoint left its last writes in the WAL beside it.
     fn keep_db(&self, version: &str) -> io::Result<()> {
@@ -266,8 +272,8 @@ impl Copies {
 
     /// After the copy on trial failed to start or died: back to the one before it. The database
     /// goes back to how it was before the update only when the new copy moved its schema on, which
-    /// the one before can't open; else what was written since stays. The copy to start then, or
-    /// `None` when nothing was on trial.
+    /// the one before can't open, and the newer one is kept as `newer_db`; else what was written
+    /// since stays. The copy to start then, or `None` when nothing was on trial.
     pub fn roll_back(&self, why: &str) -> io::Result<Option<PathBuf>> {
         let Some(current) = self.current().filter(|c| c.trial) else {
             return Ok(None);
@@ -281,10 +287,14 @@ impl Copies {
             if before.is_some() && before == schema(&self.db) {
                 std::fs::remove_file(&kept)?;
             } else {
-                for end in ["-wal", "-shm"] {
+                // What the trial wrote is kept beside, its WAL with it, to recover from by hand.
+                let newer = self.newer_db(&current.version);
+                for end in ["", "-wal", "-shm"] {
                     let file = PathBuf::from(format!("{}{end}", self.db.display()));
+                    let to = PathBuf::from(format!("{}{end}", newer.display()));
+                    let _ = std::fs::remove_file(&to);
                     if file.exists() {
-                        std::fs::remove_file(file)?;
+                        std::fs::rename(file, to)?;
                     }
                 }
                 std::fs::rename(&kept, &self.db)?;

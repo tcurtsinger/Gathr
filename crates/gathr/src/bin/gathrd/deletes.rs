@@ -65,10 +65,10 @@ pub async fn project(
 
 /// The project's rows, once its chats are gone, then its own folders: what couldn't be removed.
 async fn finish_project(s: &Arc<State>, t: &Trace, id: &str) -> Result<Vec<String>, Fail> {
-    let (key, data, trace) = (id.to_string(), s.data.path().to_path_buf(), t.0.clone());
+    let (key, trace) = (id.to_string(), t.0.clone());
     let deleted = s
         .writer
-        .call(move |c| deleting::delete_project(c, &key, &data, &trace));
+        .call(move |c| deleting::delete_project(c, &key, &trace));
     let parts = written(t, deleted.await, ERROR)?;
     let left = crate::cleanup::sweep_paths(&s.chats, parts).await;
     let event = Event::point("gathr.project.files")

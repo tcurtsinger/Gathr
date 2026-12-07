@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use crate::Error;
 use crate::event::Event;
-use crate::folders::{self, SHARED};
+use crate::folders;
 use crate::team::{Member, Role};
 
 /// Why a deleted agent's turns ended.
@@ -243,13 +243,12 @@ pub fn remove_agent(conn: &mut Connection, agent: &str) -> Result<Removed, Error
 }
 
 /// Deletes the project's rows once its chats are gone (0069), in one transaction, and records its
-/// own folders as due for the sweep: each agent's folder, its checks checkout and caches, never
-/// Shared, the project's folder itself or a path that is or holds the person's checkout. Answers
-/// those folders.
+/// own folders as due for the sweep: each agent's folder Gathr made, never Shared, the project's
+/// folder itself, a folder that was there before Gathr's, or a path that is or holds the person's
+/// checkout. Answers those folders.
 pub fn delete_project(
     conn: &mut Connection,
     project: &str,
-    data: &Path,
     trace: &str,
 ) -> Result<Vec<PathBuf>, Error> {
     let tx = conn.transaction()?;
@@ -274,23 +273,14 @@ pub fn delete_project(
         ));
     }
     let parts = match folder_name {
-        Some(name) => parts(
-            &tx,
-            &folders::real(&folders::root(&tx, data)?).join(name),
-            &checkout,
-        )?,
+        Some(name) => parts(&tx, &name, &checkout)?,
         None => Vec::new(),
     };
     let now = crate::ids::now_us();
-    for (path, kind) in &parts {
-        let repo = (*kind == "worktree").then_some(checkout.as_str());
+    for path in &parts {
         tx.execute(
-            "INSERT INTO agent_folders (path, kind, chat_id, agent_id, project, made_ts, due_ts)
-             VALUES (?1, ?2, NULL, NULL, ?3, ?4, ?4)
-             ON CONFLICT (path) DO UPDATE SET kind = excluded.kind, chat_id = NULL, agent_id = NULL,
-               project = excluded.project, due_ts = excluded.due_ts, trace = NULL, skipped = NULL,
-               removed_ts = NULL",
-            params![path.to_string_lossy(), kind, repo, now],
+            "UPDATE agent_folders SET due_ts = ?2 WHERE path = ?1",
+            params![path.to_string_lossy(), now],
         )?;
     }
     for sql in [
@@ -307,34 +297,17 @@ pub fn delete_project(
         .attr("gathr.folder.due", parts.len())
         .insert(&tx)?;
     tx.commit()?;
-    Ok(parts.into_iter().map(|(path, _)| path).collect())
+    Ok(parts)
 }
 
-/// The project's own folders under `place` that are there: its checks checkout (a worktree of the
-/// person's checkout), its caches, and the folder of each agent, removed ones too.
-fn parts(
-    conn: &Connection,
-    place: &Path,
-    checkout: &str,
-) -> Result<Vec<(PathBuf, &'static str)>, Error> {
-    let mut named = vec![
-        ("checks".to_string(), "worktree"),
-        ("caches".to_string(), "folder"),
-    ];
-    let mut stmt = conn.prepare(
-        "SELECT folder_name FROM agents WHERE folder_name IS NOT NULL ORDER BY folder_name",
-    )?;
-    for agent in stmt.query_map([], |r| r.get(0))? {
-        named.push((agent?, "folder"));
-    }
+/// The project's own folders that are there: each agent's folder Gathr made in it, recorded when
+/// made (`folders::made_own`), never one that holds or is in the person's checkout.
+fn parts(conn: &Connection, part: &str, checkout: &str) -> Result<Vec<PathBuf>, Error> {
     let checkout = folders::real(Path::new(checkout));
-    let parts = named
+    Ok(folders::own_of(conn, part)?
         .into_iter()
-        .filter(|(name, _)| !name.eq_ignore_ascii_case(SHARED));
-    let parts = parts.map(|(name, kind)| (place.join(name), kind));
-    Ok(parts
-        .filter(|(path, _)| path.symlink_metadata().is_ok())
-        .filter(|(path, _)| !crate::approvals::overlaps(path, &checkout))
+        .filter(|path| path.symlink_metadata().is_ok())
+        .filter(|path| !crate::approvals::overlaps(path, &checkout))
         .collect())
 }
 

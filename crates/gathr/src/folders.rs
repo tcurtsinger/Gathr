@@ -346,6 +346,37 @@ pub fn made(conn: &Connection, m: &Made) -> Result<(), Error> {
     Ok(())
 }
 
+/// Records an agent's own folder in a project, `<Project>/<Agent>`, before Gathr makes it: the
+/// project's delete removes only the ones recorded so (0069), never a folder that was there
+/// before, as one is when the agent folder moved to where the same names were taken. No chat's.
+pub fn made_own(conn: &Connection, path: &Path, agent: &str) -> Result<(), Error> {
+    conn.execute(
+        "INSERT INTO agent_folders (path, kind, chat_id, agent_id, project, made_ts)
+         VALUES (?1, 'folder', NULL, ?2, NULL, ?3)
+         ON CONFLICT (path) DO UPDATE SET chat_id = NULL, agent_id = excluded.agent_id,
+           made_ts = excluded.made_ts, due_ts = NULL, trace = NULL, skipped = NULL, removed_ts = NULL",
+        params![path.to_string_lossy(), agent, crate::ids::now_us()],
+    )?;
+    Ok(())
+}
+
+/// The agents' own folders Gathr made in the project whose folder is named `part`, wherever the
+/// agent folder was then: open, not yet due.
+pub fn own_of(conn: &Connection, part: &str) -> Result<Vec<PathBuf>, Error> {
+    let mut stmt = conn.prepare(
+        "SELECT path FROM agent_folders
+         WHERE chat_id IS NULL AND kind = 'folder' AND due_ts IS NULL AND removed_ts IS NULL",
+    )?;
+    let paths = stmt.query_map([], |r| r.get::<_, String>(0))?;
+    let paths: Vec<PathBuf> = paths
+        .map(|p| p.map(PathBuf::from))
+        .collect::<Result<_, _>>()?;
+    Ok(paths
+        .into_iter()
+        .filter(|p| p.parent().and_then(Path::file_name) == Some(part.as_ref()))
+        .collect())
+}
+
 /// Whether `path` is where Gathr put `agent`'s work in `chat` before the agent folder (0034):
 /// `<data>/worktrees/<chat>/<agent>` or `<data>/chats/<chat>`, the one place in the data folder an
 /// engine may write. Never one made since: the agent folder can't be in the data folder.

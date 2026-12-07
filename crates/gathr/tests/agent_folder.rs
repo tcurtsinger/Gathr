@@ -275,6 +275,30 @@ fn archiving_removes_a_worktree_once_nothing_runs_in_it_and_nothing_is_left_unco
     assert_eq!(git(&worktree, &["log", "-1", "--format=%s"]), "kept");
 }
 
+/// A worktree's commit on no branch (its HEAD detached) would go with the worktree's HEAD and
+/// reflog: archiving keeps it on a branch of its own.
+#[test]
+fn archiving_keeps_a_commit_made_on_no_branch() {
+    let s = started();
+    let worktree = PathBuf::from(s.started["cwd"].as_str().unwrap());
+    git(&worktree, &["checkout", "-q", "--detach"]);
+    std::fs::write(worktree.join("loose.md"), "on no branch").unwrap();
+    git(&worktree, &["add", "loose.md"]);
+    git(&worktree, &["commit", "-q", "-m", "loose"]);
+    let head = git(&worktree, &["rev-parse", "HEAD"]);
+    std::fs::write(s.data.0.join("go"), "").unwrap();
+    let archived = s
+        .service
+        .call("POST", &format!("/api/chats/{}/archive", s.chat));
+    assert_eq!(archived.status, 200, "{}", archived.body);
+    until(20, "the worktree removed", || {
+        (!worktree.exists()).then_some(())
+    });
+    let repo = s.data.0.join("repo").join("project");
+    let held = ["branch", "--contains", &head, "--format=%(refname:short)"];
+    assert_eq!(git(&repo, &held), format!("gathr/detached-{}", &head[..12]));
+}
+
 #[test]
 fn a_chats_own_folder_outside_a_project_stays_until_the_chat_is_deleted() {
     let data = TempDir::new();

@@ -150,20 +150,9 @@ fn a_project_goes_with_its_chats_and_folders_and_shared_and_the_persons_checkout
     let shared = place.join("Shared");
     std::fs::create_dir_all(&shared).unwrap();
     std::fs::write(shared.join("plan.md"), "the team's plan").unwrap();
-    // Its checks checkout and caches, as a checks run leaves them.
-    let checks = place.join("checks");
-    git(
-        &folder,
-        &[
-            "worktree",
-            "add",
-            "--detach",
-            &checks.display().to_string(),
-            "HEAD",
-        ],
-    );
-    std::fs::create_dir_all(place.join("caches").join("npm")).unwrap();
-    std::fs::write(place.join("caches").join("npm").join("index"), "cached").unwrap();
+    // A folder of the person's there that Gathr never made: a project's delete leaves it.
+    std::fs::create_dir_all(place.join("caches")).unwrap();
+    std::fs::write(place.join("caches").join("index"), "the person's").unwrap();
     // The person's own checkout, with work not committed.
     let head = git(&folder, &["rev-parse", "HEAD"]);
     std::fs::write(folder.join("mine.md"), "not committed").unwrap();
@@ -190,9 +179,9 @@ fn a_project_goes_with_its_chats_and_folders_and_shared_and_the_persons_checkout
     for chat in [&working, &open, &put_away] {
         assert!(gone(&service, chat), "{chat} is still there");
     }
-    for part in ["Ann", "checks", "caches"] {
-        assert!(!place.join(part).exists(), "{part} is still there");
-    }
+    assert!(!place.join("Ann").exists(), "Ann's folder is still there");
+    let caches = std::fs::read_to_string(place.join("caches").join("index")).unwrap();
+    assert_eq!(caches, "the person's", "a folder Gathr never made stays");
     let plan = std::fs::read_to_string(shared.join("plan.md")).unwrap();
     assert_eq!(plan, "the team's plan", "Shared stays");
     assert_eq!(git(&folder, &["rev-parse", "HEAD"]), head);
@@ -326,4 +315,58 @@ fn a_removed_agents_name_is_free_and_it_is_in_no_list() {
         "a removed agent seated: {}",
         seated.body
     );
+}
+
+/// The agent folder moved where the project's and its agent's names were taken already: deleting the
+/// project removes the agent's folder Gathr made, where it made it, and nothing of the person's.
+#[test]
+fn a_project_deleted_after_the_agent_folder_moved_leaves_what_gathr_never_made() {
+    let data = TempDir::new();
+    let (held, go, env) = (
+        held_recording(&data.0, "signed_in"),
+        data.0.join("go"),
+        data.0.join("env.jsonl"),
+    );
+    std::fs::write(&go, "").unwrap();
+    let service = TestService::with_engine(
+        &data.0,
+        &[
+            ("GATHR_REPLAY", &held),
+            ("GATHR_REPLAY_HOLD", &go),
+            ("GATHR_REPLAY_ENV", &env),
+        ],
+    );
+    let account = service.signed_in(&data.0);
+    let ann = agent(&service, &account, "Ann");
+    let (folder, _) = common::project(&data.0.join("repo"));
+    let larder = new_project(
+        &service,
+        "Larder",
+        &folder,
+        json!([member(&ann, "supervisor")]),
+    );
+    let chat = chat_in(&service, &larder);
+    send(&service, &chat, json!({ "text": "Hi", "agent": ann }));
+    service.wait_for(&chat, 20, "the turn", |h| h["turns"][0]["status"] == "done");
+    let made = real(&beside(&data.0)).join("Larder").join("Ann");
+    assert!(made.is_dir(), "{}", made.display());
+
+    let elsewhere = TempDir::new();
+    let moved = real(&elsewhere.0);
+    let theirs = moved.join("Larder");
+    for part in ["Ann", "caches"] {
+        std::fs::create_dir_all(theirs.join(part)).unwrap();
+        std::fs::write(theirs.join(part).join("mine.md"), "the person's").unwrap();
+    }
+    let body = json!({ "agent_folder": moved });
+    let saved = service.send("PATCH", "/api/settings", body);
+    assert_eq!(saved.status, 200, "{}", saved.body);
+
+    let answer = delete(&service, &format!("/api/projects/{larder}"));
+    assert_eq!(answer["left"], json!([]), "{answer}");
+    assert!(!made.exists(), "the folder Gathr made is still there");
+    for part in ["Ann", "caches"] {
+        let mine = std::fs::read_to_string(theirs.join(part).join("mine.md")).unwrap();
+        assert_eq!(mine, "the person's", "{part}");
+    }
 }

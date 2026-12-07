@@ -191,3 +191,33 @@ fn a_folder_outside_git_is_made_a_repository_when_new_project_asks() {
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&files.stdout).trim(), "art/map.txt");
 }
+
+/// A repository git won't read (another owner's, which its ownership check turns down) is never set up again: the
+/// rollback of a failed first commit took its `.git`, history and all. Here a `.git` with no HEAD stands in for one
+/// git refuses, and a held index lock makes a first commit fail.
+#[test]
+fn set_up_git_never_takes_a_git_folder_that_was_there() {
+    let data = TempDir::new();
+    let folders = TempDir::new();
+    let folder = folders.0.join("Kept");
+    let git_dir = folder.join(".git");
+    std::fs::create_dir_all(&git_dir).unwrap();
+    std::fs::write(git_dir.join("index.lock"), "").unwrap();
+    std::fs::write(git_dir.join("history"), "unpushed work").unwrap();
+    std::fs::write(folder.join("notes.txt"), "mine").unwrap();
+    let service = TestService::start(&data.0);
+    let ids = agents(&service, &data.0, &["Orin"]);
+
+    let checked = service.send("POST", "/api/projects/check", json!({ "folder": folder }));
+    assert_eq!(checked.json()["repo"], true, "{}", checked.body);
+    let body = json!({
+        "name": "Kept",
+        "folder": folder,
+        "members": [member(&ids[0], "supervisor")],
+        "init": true,
+    });
+    let refused = service.send("POST", "/api/projects", body);
+    assert_eq!(refused.status, 400, "{}", refused.body);
+    let kept = std::fs::read_to_string(git_dir.join("history")).unwrap();
+    assert_eq!(kept, "unpushed work");
+}
