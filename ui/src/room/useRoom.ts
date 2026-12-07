@@ -63,6 +63,8 @@ export function fromHistory(h: History): RoomState {
       input: a.input,
       why: a.why,
       site: a.site,
+      by: a.by,
+      mode: a.mode,
     })),
     questions: h.questions ?? [],
     background: h.background ?? [],
@@ -123,6 +125,8 @@ export function apply(s: RoomState, e: LiveEvent): RoomState {
         input: e.input,
         why: e.why,
         site: e.site,
+        by: e.by,
+        mode: e.mode,
       };
       // The history may hold it already.
       return { ...s, approvals: [...s.approvals.filter((a) => a.request !== e.request_id), asked] };

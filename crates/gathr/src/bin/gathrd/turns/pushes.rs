@@ -112,7 +112,7 @@ impl Task {
         self.publish(
             &ids.chat,
             json!({ "type": "approval", "turn": ids.turn, "request_id": request_id,
-            "tool": tool, "input": input, "why": why }),
+            "tool": tool, "input": input, "by": "Gathr", "why": why }),
         );
         self.chat_state(&ids).await;
         Some(request_id)

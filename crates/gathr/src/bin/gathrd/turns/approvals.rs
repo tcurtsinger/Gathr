@@ -136,7 +136,8 @@ impl Task {
         });
         let open = open.map(|(request_id, (tool, input, why, site))| {
             json!({ "turn": turn.ids.turn, "request_id": request_id, "tool": tool, "input": input,
-                "why": why, "site": site, "agent": turn.ids.agent })
+                "by": self.asked_by(why.as_deref()), "mode": self.mode_note(), "why": why,
+                "site": site, "agent": turn.ids.agent })
         });
         open.collect()
     }
@@ -145,6 +146,24 @@ impl Task {
     pub(super) async fn approvals_changed(&self) {
         if let Some(ids) = self.turn.as_ref().map(|t| t.ids.clone()) {
             self.chat_state(&ids).await;
+        }
+    }
+
+    /// Who asks: Gathr, for its own asks, else the engine.
+    pub(super) fn asked_by(&self, why: Option<&str>) -> &str {
+        match why.is_some_and(|w| w.starts_with(gathr::approvals::GATHR_ASKS)) {
+            true => "Gathr",
+            false => self.engine_label(),
+        }
+    }
+
+    /// The engine's approvals and the agent's, while they differ: `{running, set}`.
+    pub(super) fn mode_note(&self) -> Value {
+        match (self.running_as, self.assigned.as_ref()) {
+            (Some(running), Some(a)) if running != a.approvals => {
+                json!({ "running": running.as_str(), "set": a.approvals.as_str() })
+            }
+            _ => Value::Null,
         }
     }
 }

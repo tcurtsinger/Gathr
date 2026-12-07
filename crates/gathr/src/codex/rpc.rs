@@ -224,11 +224,14 @@ impl Session {
                 self.thread = Some(thread.clone());
                 let sandbox = result["sandbox"]["type"].as_str().unwrap_or("");
                 let policy = result["approvalPolicy"].as_str().unwrap_or("");
+                // Who answers Codex's asks: `auto_review` is Auto's reviewer (0.167.0 returns it).
+                let reviewer = result["approvalsReviewer"].as_str();
+                let mode = [Some(sandbox), Some(policy), reviewer];
                 read.frames.push(Frame::Init {
                     session_id: thread,
                     model: result["model"].as_str().unwrap_or("").to_string(),
                     tools: Vec::new(),
-                    permission_mode: format!("{sandbox} {policy}"),
+                    permission_mode: mode.into_iter().flatten().collect::<Vec<_>>().join(" "),
                 });
                 if self.stop_pending {
                     self.stop_pending = false;
@@ -727,12 +730,16 @@ mod tests {
         assert_eq!(sent[2]["params"]["approvalsReviewer"], "auto_review");
         assert_eq!(sent[2]["params"]["developerInstructions"], "briefing");
         assert_eq!(session.version.as_deref(), Some("0.166.0"));
-        let Some(Frame::Init { session_id, .. }) =
-            frames.iter().find(|f| matches!(f, Frame::Init { .. }))
+        let Some(Frame::Init {
+            session_id,
+            permission_mode,
+            ..
+        }) = frames.iter().find(|f| matches!(f, Frame::Init { .. }))
         else {
             panic!("no Init in {frames:?}");
         };
         assert_eq!(session_id, "01a1c2f5-7809-7c93-ba52-0dd1f94afa99");
+        assert_eq!(permission_mode, "workspaceWrite on-request auto_review");
         assert!(frames.contains(&Frame::Read("Say hi.".into())));
         let retried = frames
             .iter()

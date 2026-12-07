@@ -395,6 +395,11 @@ export type AgentDraft = Omit<Agent, 'id' | 'shape' | 'eyes' | 'colour'> &
 export type Named = Pick<Agent, 'id' | 'name' | 'shape' | 'eyes' | 'colour'>;
 
 export type Approvals = 'ask' | 'edits' | 'auto' | 'full';
+/** The approvals an engine's own mode amounts to, and its agent's, while they differ. */
+export interface AskedMode {
+  running: Approvals;
+  set: Approvals;
+}
 
 /** A model as the account's engine lists it (0025), in the engine's order. */
 export interface Model {
@@ -420,6 +425,8 @@ export interface History {
     input?: unknown;
     why?: string | null;
     site?: string | null;
+    by?: string | null;
+    mode?: AskedMode | null;
   }[];
   /** The chat's agents and their roles (0028); empty for a chat nobody joined yet. */
   members: Member[];

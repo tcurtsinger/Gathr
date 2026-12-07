@@ -198,6 +198,8 @@ struct Task {
     program: Option<PathBuf>,
     /// What the engine runs as, while it runs.
     assigned: Option<Assignment>,
+    /// The approvals the engine's own mode amounts to, as it said when it started.
+    running_as: Option<gathr::agents::Approvals>,
     lines: Option<mpsc::UnboundedReceiver<Line>>,
     /// The engine's last stderr line: when it exits mid-turn, that's usually why (0019).
     last_stderr: Option<String>,
@@ -259,6 +261,7 @@ pub async fn run(
         pass: None,
         program: None,
         assigned: None,
+        running_as: None,
         lines: None,
         last_stderr: None,
         turn: None,

@@ -755,3 +755,7 @@
     background: color-mix(in srgb, var(--attention) 16%, var(--background));
   }
 }
+/* Its line: why it's asked, and the engine's mode on a line of its own. */
+.room-asks [data-slot="approval-card"] > p {
+  white-space: pre-line;
+}

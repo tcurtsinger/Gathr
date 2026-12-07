@@ -2,7 +2,8 @@ import { ChevronDown, FilePen, FilePlus, Globe } from 'lucide-react';
 import { type CSSProperties, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ApprovalCard } from '@/components/assistant-ui/elements/approval-card';
-import type { Failure } from '../api';
+import { modes } from '../agents/AgentPage';
+import type { AskedMode, Failure } from '../api';
 import { Totals } from '../room/Changes';
 import { folderName } from '../room/Terminal';
 import { openTerminal } from '../room/terminals';
@@ -17,6 +18,10 @@ export interface Approval {
   why?: string | null;
   /** The site an agent's browser step is on: one Allow covers it for that agent in this chat. */
   site?: string | null;
+  /** Who asks: Gathr, or the engine by its name. */
+  by?: string | null;
+  /** The engine's own mode, while it isn't the agent's. */
+  mode?: AskedMode | null;
   /** The person's answer, until the service takes it; with its failure if it was refused. */
   answer?: { allow: boolean; failure?: Failure };
 }
@@ -100,9 +105,9 @@ export function AskApproval({
         icon={Icon && <Icon className="size-4" />}
         command={change ? undefined : command}
         data-approval={a.request}
-        description={a.site ? 'Allow covers this site in this chat.' : gathrsWhy(a.why)}
+        description={description(a)}
         style={{ overflowWrap: 'anywhere' }}
-        subtitle={agent}
+        subtitle={a.by ? `${agent} · ${a.by} asks` : agent}
         allowOnceLabel="Allow"
         denyLabel="Deny"
         onAllowOnce={() => actions.approve(a.request, true)}
@@ -221,6 +226,19 @@ const ADDS: Record<string, [string, 'command' | 'folder']> = {
   mcp__gathr__add_tool: ['adding a tool', 'command'],
   mcp__gathr__add_skill: ['adding a skill', 'folder'],
 };
+
+/** Mode words as the agent page names them: `auto` is Auto. */
+const modeName = (m: string) => modes.find(([v]) => v === m)?.[1] ?? m;
+
+/**
+ * The card's line: why it's asked, Gathr's or the engine's own words, then, on a line of its own, the engine's mode
+ * when it isn't the agent's. A site's ask says what Allow covers.
+ */
+function description(a: Approval) {
+  const why = a.site ? 'Allow covers this site in this chat.' : (gathrsWhy(a.why) ?? a.why ?? undefined);
+  const mode = a.mode && `Running in ${modeName(a.mode.running)}, not ${modeName(a.mode.set)}.`;
+  return [why, mode].filter(Boolean).join('\n') || undefined;
+}
 
 /**
  * Why Gathr itself asks, as a short line: `Writes outside the agent's folders.`, with what Allow covers when the
