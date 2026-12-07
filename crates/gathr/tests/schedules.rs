@@ -209,3 +209,44 @@ fn a_schedule_of_an_agent_that_left_its_chat_queues_no_turn() {
     let shown = service.call("GET", &path).json();
     assert!(shown["runs"].as_array().unwrap().is_empty(), "{shown}");
 }
+
+/// The audit's case (2026-12-07): a scheduled run a pause held started at the next start, read as the person's message.
+#[test]
+fn a_scheduled_run_a_pause_holds_stays_held_after_a_restart() {
+    let data = TempDir::new();
+    let replay = recording("signed_in");
+    let start = || TestService::with_engine(&data.0, &[("GATHR_REPLAY", &replay)]);
+    let service = start();
+    let account = service.add_account("Garden");
+    sign_in_account(&data.0, &account);
+    let ann = agent(&service, "Ann", &account);
+    let chat = chat_of(&service, &[&ann]);
+    let pause = json!({ "scope": "chat", "target": chat });
+    assert_eq!(
+        service.send("POST", "/api/pauses", pause.clone()).status,
+        200
+    );
+    assert!(service.stop().success());
+    let kept = ("Water the trays", "Remind me to water the seed trays");
+    due_now(&data.0, &chat, &ann, kept, false);
+    let service = start();
+    service.wait_for(&chat, 20, "the run held by the pause", |h| {
+        scheduled(h).iter().any(|t| t["held"] == "pause")
+    });
+    assert!(service.stop().success());
+
+    let service = start();
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    let history = service.call("GET", &format!("/api/chats/{chat}")).json();
+    let turns = scheduled(&history);
+    assert_eq!(turns.len(), 1, "{history}");
+    assert_eq!(turns[0]["status"], "queued", "{history}");
+    assert_eq!(turns[0]["held"], "pause", "{history}");
+    assert_eq!(
+        service.send("POST", "/api/pauses/resume", pause).status,
+        200
+    );
+    service.wait_for(&chat, 20, "the run after Resume", |h| {
+        scheduled(h).iter().any(|t| t["status"] == "done")
+    });
+}
