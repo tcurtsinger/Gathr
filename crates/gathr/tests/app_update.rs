@@ -462,6 +462,15 @@ fn dies_on_trial(migrated: bool, resigned: bool) {
     let path = format!("/api/chats/{chat}");
     let kept = http::call(back.port, &back.token, "GET", &path).unwrap();
     assert_eq!(kept.status == 200, !migrated, "{}", kept.body);
+    // What the trial wrote stays beside, to recover from.
+    let newer = data.join("app").join(format!("gathr.db.from-{VERSION}"));
+    assert_eq!(newer.is_file(), migrated);
+    if migrated {
+        let newer = rusqlite::Connection::open(newer).unwrap();
+        let sql = "SELECT count(*) FROM chats WHERE id = ?1";
+        let found: i64 = newer.query_row(sql, [&chat], |r| r.get(0)).unwrap();
+        assert_eq!(found, 1, "the chat made on trial");
+    }
 }
 
 #[test]
@@ -517,6 +526,16 @@ fn a_newer_installed_copy_that_dies_after_moving_the_database_on_rolls_back_with
     assert_eq!(get(&back, "/api/app")["version"], "0.0.1");
     let kept = http::call(back.port, &back.token, "GET", &format!("/api/chats/{chat}")).unwrap();
     assert_eq!(kept.status, 200, "{}", kept.body);
+    let newer = data.join("app").join(format!("gathr.db.from-{VERSION}"));
+    let newer = rusqlite::Connection::open(newer).unwrap();
+    let schema: i64 = newer
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        schema,
+        gathr::db::SCHEMA_VERSION + 1,
+        "the trial's database is kept"
+    );
 }
 
 /// 0.1.38's hand-over to 0.1.39 hung here: an engine killed at shutdown left children holding its

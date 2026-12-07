@@ -62,12 +62,15 @@ pub async fn top_level(dir: &Path, env: &Vars) -> Result<PathBuf, String> {
     Ok(PathBuf::from(top))
 }
 
-/// Whether `dir` is a folder in a git repository.
+/// Whether `dir` is a folder in a git repository: one git reads, or one with a `.git` in it or above that git refuses
+/// (another owner's, which git's ownership check turns down). Such a folder is never set up again: `git init` there
+/// and the rollback of a failed first commit would take its history.
 pub async fn in_repo(dir: &Path, env: &Vars) -> bool {
     dir.is_dir()
-        && git(env, dir, &["rev-parse", "--show-toplevel"], LOCAL_LIMIT)
-            .await
-            .is_ok()
+        && (dir.ancestors().any(|d| d.join(".git").exists())
+            || git(env, dir, &["rev-parse", "--show-toplevel"], LOCAL_LIMIT)
+                .await
+                .is_ok())
 }
 
 /// Makes `dir` a git repository with its files as they are as the first commit, so worktrees have a
@@ -80,12 +83,13 @@ pub async fn init(dir: &Path, env: &Vars) -> Result<(), String> {
     if in_repo(dir, env).await {
         return Ok(());
     }
+    let git_dir = dir.join(".git");
     git(env, dir, &["init", "--quiet"], LOCAL_LIMIT).await?;
     let made = first_commit(dir, env).await;
     if made.is_err() {
         // A repository left without its first commit would pass for set up the next time, and no worktree can start
-        // from it.
-        unmake(&dir.join(".git")).await;
+        // from it. `in_repo` above found no `.git`: this one is the call's own.
+        unmake(&git_dir).await;
     }
     made
 }
@@ -215,10 +219,12 @@ pub async fn remove_chat(
 }
 
 /// Removes the worktree at `folder` of `project`, with what wasn't committed in it; its branch
-/// stays. Fails only when the folder is left behind.
+/// stays, and so does a commit no branch holds (`keep_detached`). Fails when the folder is left
+/// behind, or when such a commit couldn't be kept: the folder then stays too.
 pub async fn remove(project: Option<&Path>, folder: &Path, env: &Vars) -> Result<(), String> {
     let project = project.filter(|p| p.is_dir());
     if let Some(project) = project {
+        keep_detached(project, folder, env).await?;
         // Unregistered by git if it can; the folder goes below either way.
         let path = folder.to_string_lossy();
         let remove = ["worktree", "remove", "--force", &path];
@@ -229,6 +235,56 @@ pub async fn remove(project: Option<&Path>, folder: &Path, env: &Vars) -> Result
         let _ = git(env, project, &["worktree", "prune"], LOCAL_LIMIT).await;
     }
     removed
+}
+
+/// A worktree on no branch (its HEAD detached) loses its HEAD and reflog with it: a commit made
+/// there that no branch or tag holds, here or fetched, is kept on a branch of its own, `gathr/detached-<commit>`.
+async fn keep_detached(project: &Path, folder: &Path, env: &Vars) -> Result<(), String> {
+    if !folder.join(".git").exists() {
+        return Ok(());
+    }
+    let on_branch = git(
+        env,
+        folder,
+        &["symbolic-ref", "--quiet", "HEAD"],
+        LOCAL_LIMIT,
+    )
+    .await;
+    let head = git(
+        env,
+        folder,
+        &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+        LOCAL_LIMIT,
+    )
+    .await;
+    let (Err(_), Ok(head)) = (on_branch, head) else {
+        // On a branch, or no commit to keep.
+        return Ok(());
+    };
+    let held = [
+        "for-each-ref",
+        "--count=1",
+        "--contains",
+        &head,
+        "refs/heads",
+        "refs/tags",
+        "refs/remotes",
+    ];
+    let held = git(env, project, &held, LOCAL_LIMIT).await;
+    if held.as_deref().is_ok_and(|refs| !refs.is_empty()) {
+        return Ok(());
+    }
+    let short: String = head.chars().take(12).collect();
+    let branch = format!("refs/heads/gathr/detached-{short}");
+    git(env, project, &["update-ref", &branch, &head], LOCAL_LIMIT)
+        .await
+        .map(drop)
+        .map_err(|why| {
+            format!(
+                "{}'s commit {short} on no branch wasn't kept: {why}",
+                folder.display()
+            )
+        })
 }
 
 fn remove_dir(folder: &Path) -> Result<(), String> {

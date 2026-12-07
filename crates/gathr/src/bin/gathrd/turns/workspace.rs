@@ -170,7 +170,10 @@ impl Task {
         };
         let made = [(cwd.as_path(), kind), (&scratch, "scratch")];
         let project = found.project.as_deref();
-        self.record_made(&made, (&chat, &agent), project).await?;
+        // The agent's own folder in a project is the project's delete's to remove only when Gathr makes it here.
+        let own = (project.is_some() && !place.agent.exists()).then_some(place.agent.as_path());
+        self.record_made(&made, own, (&chat, &agent), project)
+            .await?;
         // Shared and Designs aren't recorded: they stay when the chat goes.
         let mut dirs = vec![&place.agent, &place.shared, &place.designs, &scratch];
         if project.is_none() {
@@ -227,6 +230,7 @@ impl Task {
     async fn record_made(
         &self,
         made: &[(&Path, &'static str)],
+        own: Option<&Path>,
         (chat, agent): (&str, &str),
         project: Option<&str>,
     ) -> Result<(), String> {
@@ -236,10 +240,14 @@ impl Task {
             .collect();
         let (chat, agent) = (chat.to_string(), agent.to_string());
         let project = project.map(String::from);
+        let own = own.map(Path::to_path_buf);
         let saved = self
             .chats
             .writer
             .call(move |conn| {
+                if let Some(own) = &own {
+                    folders::made_own(conn, own, &agent)?;
+                }
                 for (path, kind) in &rows {
                     let row = Made {
                         path,
