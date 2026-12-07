@@ -228,6 +228,8 @@ pub fn recover(conn: &mut Connection, terminals: &[Info]) -> Result<usize, Error
         left.into_iter()
             .map(|(p, named, turn)| (p, turn, false, named)),
     );
+    // What was sent into a turn and never read goes first, as when an engine exits (`requeue_unread`).
+    crate::unread::requeue(&tx)?;
     for (place, turn, running, named) in &each {
         // Each in its own savepoint: one that fails leaves nothing, and is recorded.
         let saved = {

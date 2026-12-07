@@ -273,6 +273,17 @@ impl Task {
                 if read.is_empty() && reading != Some(false) {
                     read = std::mem::take(&mut self.unread);
                 }
+                if !read.is_empty() {
+                    let ids: Vec<String> = read.iter().map(|(m, ..)| m.clone()).collect();
+                    let saved = self
+                        .chats
+                        .writer
+                        .call(move |c| gathr::unread::read(c, &ids));
+                    if let Some(Err(e)) = saved.await {
+                        let event = Event::point("gathr.turn.unread").error("sqlite");
+                        self.record(event.attr("why", e.to_string()));
+                    }
+                }
                 // Read inside the turn: part of what it was given (0020), recorded now, so the
                 // turn keeps it however it ends.
                 if let (false, Some(turn)) = (read.is_empty(), self.turn.as_ref()) {

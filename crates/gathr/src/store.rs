@@ -485,7 +485,7 @@ pub fn set_message_body(conn: &Connection, id: &str, body: &str) -> Result<(), E
 /// Moves a message to another turn: one sent into a turn that the engine answered after it.
 /// The message as it is now, for the live socket.
 pub fn move_message(conn: &Connection, id: &str, turn: &str) -> Result<Value, Error> {
-    conn.prepare_cached("UPDATE messages SET turn_id = ?2 WHERE id = ?1")?
+    conn.prepare_cached("UPDATE messages SET turn_id = ?2, unread = NULL WHERE id = ?1")?
         .execute(params![id, turn])?;
     message(conn, id)
 }
