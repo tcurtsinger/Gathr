@@ -73,12 +73,20 @@ struct Listed {
 async fn list(
     Extract(s): Extract<Arc<State>>,
     Extension(t): Extension<Trace>,
+    paired: Option<Extension<crate::api::Paired>>,
     Query(q): Query<Listed>,
 ) -> Answer {
     let listed = db(&s, &t, "Chats failed", move |conn| {
         store::chats(conn, q.archived)
     });
     let Json(mut chats) = listed.await?;
+    // A paired computer is told only the chats it may open.
+    if paired.is_some() {
+        let reachable = crate::paired::reachable(&s).await;
+        if let Some(list) = chats.as_array_mut() {
+            list.retain(|c| c["id"].as_str().is_some_and(|id| reachable.contains(id)));
+        }
+    }
     s.chats.states.on_list(&mut chats);
     Ok(Json(chats))
 }
@@ -469,12 +477,25 @@ async fn update_engine(Extract(s): Extract<Arc<State>>, Extension(t): Extension<
 }
 
 /// Everything live, as JSON messages: deltas, messages, tools, turns and approvals.
-async fn live(Extract(s): Extract<Arc<State>>, upgrade: WebSocketUpgrade) -> Response {
+async fn live(
+    Extract(s): Extract<Arc<State>>,
+    paired: Option<Extension<crate::api::Paired>>,
+    upgrade: WebSocketUpgrade,
+) -> Response {
     let events = s.chats.live.subscribe();
-    upgrade.on_upgrade(move |socket| forward(socket, events))
+    let paired = match paired {
+        Some(_) => Some((s.clone(), crate::paired::reachable(&s).await)),
+        None => None,
+    };
+    upgrade.on_upgrade(move |socket| forward(socket, events, paired))
 }
 
-async fn forward(mut socket: WebSocket, mut events: tokio::sync::broadcast::Receiver<Value>) {
+/// The live events to a window; to a paired computer's, only those `paired::told` lets through.
+async fn forward(
+    mut socket: WebSocket,
+    mut events: tokio::sync::broadcast::Receiver<Value>,
+    mut paired: Option<(Arc<State>, std::collections::HashSet<String>)>,
+) {
     use tokio::sync::broadcast::error::RecvError;
     loop {
         let next = tokio::select! {
@@ -496,6 +517,11 @@ async fn forward(mut socket: WebSocket, mut events: tokio::sync::broadcast::Rece
             Err(RecvError::Lagged(missed)) => json!({ "type": "lagged", "missed": missed }),
             Err(RecvError::Closed) => return,
         };
+        if let Some((s, reachable)) = paired.as_mut()
+            && !crate::paired::told(s, &event, reachable).await
+        {
+            continue;
+        }
         if socket
             .send(Message::Text(event.to_string().into()))
             .await

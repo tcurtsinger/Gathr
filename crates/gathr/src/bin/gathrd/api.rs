@@ -137,7 +137,12 @@ async fn guard(Extract(s): Extract<Arc<State>>, mut req: Request, next: Next) ->
     let trace = traceparent(req.headers()).unwrap_or_else(ids::trace_id);
     let (method, path) = (req.method().to_string(), req.uri().path().to_string());
     let paired = req.extensions().get::<Paired>().map(|p| p.0.clone());
-    let admitted = admit(&s, &req);
+    let admitted = match (admit(&s, &req), &paired) {
+        (Ok(caller), Some(_)) => crate::paired::reaches(&s, req.method(), &path)
+            .await
+            .map(|()| caller),
+        (admitted, _) => admitted,
+    };
     req.extensions_mut().insert(Trace(trace.clone()));
     let mut response = match admitted {
         Err((status, why)) => failure(status, "Request failed", Some(why), &trace),
@@ -213,8 +218,8 @@ fn admit(
     }
 }
 
-/// A paired computer's request: the iroh handshake proved who calls, so no Host, Origin, token or cookie is asked, and
-/// it reaches the whole API but pairing and unpairing, which stay this computer's. Gathr's tools still take only an
+/// A paired computer's request: the iroh handshake proved who calls, so no Host, Origin, token or cookie is asked;
+/// what it reaches is `paired::reaches`, never pairing and unpairing, which stay this computer's. Gathr's tools still take only an
 /// engine's token (none here: go on to it).
 fn by_paired(
     method: &Method,

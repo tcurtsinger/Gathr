@@ -98,6 +98,7 @@ function AddComputer({ opener, onClose }: { opener: HTMLElement | null; onClose:
   return (
     <Dialog open title="Add a computer" onClose={onClose} opener={opener} className="remote-add">
       <form className="tool-form" onSubmit={pair}>
+        <p className="muted">It opens only the chats you turn Remote control on for.</p>
         <div className="agent-field">
           This computer’s code
           <div className="remote-code">
