@@ -293,11 +293,14 @@ export function App() {
     setOpened('home');
   }, []);
   const keep = (chat: string, f: Unsent) => setUnsent((u) => ({ ...u, [chat]: [...(u[chat] ?? []), f] }));
+  // One draft makes one chat: a message sent before the service has made it waits for it, and goes after the ones
+  // before it.
+  const making = useRef<{ draft: typeof fresh; chat: Promise<Chat>; last: Promise<unknown> } | null>(null);
   const start = (text: string, agent?: string, picks?: PickedName[], files?: readonly File[]) => {
     const failed = (e: Failure) => ({ id: crypto.randomUUID(), text, agent, picks, files, failure: e });
     const draft = fresh;
-    api.createChat(draft?.project, draft?.assistant).then(
-      (made) => {
+    if (making.current?.draft !== draft) {
+      const chat = api.createChat(draft?.project, draft?.assistant).then((made) => {
         // The live "created" may have reloaded the list with it already.
         setChats((list) => [made, ...list.filter((c) => c.id !== made.id)]);
         // Only while the person is still on this draft: another chat, or a newer draft, stays open.
@@ -305,13 +308,25 @@ export function App() {
           setFresh(null);
           setSelected(made.id);
         }
-        api.send(made.id, text, agent, picks, files).then(
-          () => loadChats().then(setChats, quiet),
-          (e: Failure) => keep(made.id, failed(e)),
-        );
-      },
-      (e: Failure) => keep('', failed(e)),
-    );
+        return made;
+      });
+      // One that wasn't made is tried again at the next message.
+      chat.catch(() => {
+        if (making.current?.chat === chat) making.current = null;
+      });
+      making.current = { draft, chat, last: chat };
+    }
+    const m = making.current;
+    m.last = m.last
+      .then(() => m.chat)
+      .then(
+        (made) =>
+          api.send(made.id, text, agent, picks, files).then(
+            () => loadChats().then(setChats, quiet),
+            (e: Failure) => keep(made.id, failed(e)),
+          ),
+        (e: Failure) => keep('', failed(e)),
+      );
   };
 
   // One chat shown alone is only ever the address's: one not there, or deleted, leaves the empty chat area.
