@@ -27,6 +27,7 @@ mod memory;
 mod mentions;
 mod models;
 mod naming;
+mod paired;
 mod pauses;
 mod pc_tools;
 mod projects;

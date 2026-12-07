@@ -2,7 +2,7 @@
 //! made on one and pasted on the other. Here: the code, the paired computers as stored, and this computer's name and
 //! system. The service's endpoint that carries them is `gathrd`'s `remote`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
@@ -158,6 +158,14 @@ pub fn share(conn: &Connection, chat: &str, on: bool) -> Result<(), Error> {
         params![chat, on],
     )?;
     Ok(())
+}
+
+/// The chats a paired computer may open: each not archived with its switch on (the owner's pick, 2026-12-07).
+pub fn reachable(conn: &Connection) -> Result<HashSet<String>, Error> {
+    let mut stmt =
+        conn.prepare_cached("SELECT id FROM chats WHERE remote = 1 AND archived_ts IS NULL")?;
+    let ids = stmt.query_map([], |r| r.get(0))?;
+    Ok(ids.collect::<Result<_, _>>()?)
 }
 
 /// What the paired computers list, from the chat list's rows (`store::chats`, newest first): each with its switch on, as
