@@ -6,6 +6,7 @@
 //! completions, and nothing the tool would ask the engine (sampling, elicitation, roots).
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::http::request::Parts;
@@ -25,12 +26,15 @@ use crate::api::State;
 const SIGN_IN_AGAIN: &str = "This tool needs to be signed in again, in Gathr's Plugins.";
 /// What an agent's call to an action of an app switched off is told.
 const APP_OFF: &str = "This app is disabled";
+const DISABLED: &str = "This tool is disabled";
 
 /// Where each tool is served, `{id}` its id.
 pub const PATH: &str = "/mcp/tools/{id}";
 
 /// Each tool connected since it last changed, by id.
 static REMOTES: Mutex<Option<HashMap<String, Arc<Remote>>>> = Mutex::new(None);
+/// Counts the connections dropped, so one that opened while its tool changed isn't kept.
+static DROPS: AtomicU64 = AtomicU64::new(0);
 
 /// The service for `PATH`, set up as Gathr's own `/mcp`.
 pub fn service(state: Arc<State>) -> StreamableHttpService<Relay, LocalSessionManager> {
@@ -50,6 +54,7 @@ pub fn forget(id: &str) {
 
 fn disconnect(id: &str) {
     let mut remotes = REMOTES.lock().unwrap_or_else(|e| e.into_inner());
+    DROPS.fetch_add(1, Ordering::SeqCst);
     if let Some(remotes) = remotes.as_mut() {
         remotes.remove(id);
     }
@@ -71,19 +76,22 @@ fn off(action: &str, apps_off: &[String]) -> bool {
 pub struct Relay(Arc<State>);
 
 impl Relay {
-    /// The apps switched off in the tool the request's path names: read at each request, so a switch
-    /// counts at once.
+    /// The apps switched off in the tool the request's path names: read at each request, as is
+    /// whether the tool is enabled, so a switch counts at once.
     async fn apps_off(
         &self,
         context: &RequestContext<RoleServer>,
     ) -> Result<Vec<String>, ErrorData> {
         let id = tool_id(context).to_string();
-        let read = self
-            .0
-            .writer
-            .call(move |conn| web_tools::apps_off(conn, &id));
+        let read = self.0.writer.call(move |conn| {
+            Ok::<_, gathr::Error>((
+                web_tools::get(conn, &id)?.enabled,
+                web_tools::apps_off(conn, &id)?,
+            ))
+        });
         match read.await {
-            Some(Ok(off)) => Ok(off),
+            Some(Ok((false, _))) => Err(ErrorData::invalid_request(DISABLED, None)),
+            Some(Ok((true, off))) => Ok(off),
             _ => Err(ErrorData::invalid_request("There's no such tool", None)),
         }
     }
@@ -98,6 +106,7 @@ impl Relay {
         if let Some(remote) = known {
             return Ok(remote);
         }
+        let drops = DROPS.load(Ordering::SeqCst);
         let find = id.clone();
         let saved = self
             .0
@@ -116,7 +125,7 @@ impl Relay {
             Err(e) => Err(e),
         };
         if !tool.enabled {
-            return Err(ErrorData::invalid_request("This tool is disabled", None));
+            return Err(ErrorData::invalid_request(DISABLED, None));
         }
         if tool.kind == "pc" {
             return crate::pc_tools::remote(&self.0, &id).await;
@@ -132,9 +141,11 @@ impl Relay {
         })?;
         let remote = Arc::new(remote);
         let mut known = REMOTES.lock().unwrap_or_else(|e| e.into_inner());
-        known
-            .get_or_insert_with(HashMap::new)
-            .insert(id, remote.clone());
+        if DROPS.load(Ordering::SeqCst) == drops {
+            known
+                .get_or_insert_with(HashMap::new)
+                .insert(id, remote.clone());
+        }
         Ok(remote)
     }
 }
