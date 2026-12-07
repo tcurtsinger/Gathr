@@ -265,7 +265,15 @@ const room: RoomState = {
     { message: words(merged), agent: 'bo', time: at(21) },
   ],
   approvals: [
-    { turn: bo, request: 'r1', tool: 'Bash', input: { command: 'npm run e2e -- orders --rows 40000' } },
+    {
+      turn: bo,
+      request: 'r1',
+      tool: 'Bash',
+      input: { command: 'npm run e2e -- orders --rows 40000' },
+      by: 'Claude Code',
+      why: 'Runs the browser tests.',
+      mode: { running: 'ask', set: 'auto' },
+    },
   ],
   questions,
   background: [],

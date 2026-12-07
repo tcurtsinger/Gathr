@@ -139,7 +139,8 @@ export function AgentPage(props: Props) {
   const offered = efforts(list, draft.model);
   const exact = choices(list).map((c) => ({ value: c.id, label: c.label }));
   // Codex's sandbox keeps commands' writes in the worktree (0033).
-  const claude = accounts.find((a) => a.id === account)?.engine === 'claude';
+  const engine = accounts.find((a) => a.id === account)?.engine;
+  const claude = engine === 'claude';
   const mode = modes.find(([m]) => m === approvals);
 
   const pickAccount = (id: string) => edit({ account: id, model: undefined, effort: null });
@@ -295,8 +296,11 @@ export function AgentPage(props: Props) {
           name="Approvals"
           id={`${id}approvals`}
           line={
-            mode &&
-            `${mode[2]}${claude && approvals === 'auto' ? ' Shell commands can run outside the worktree.' : ''}`
+            // Antigravity's own auto needs its sandbox, refused on a key: Gathr runs its Auto as Edits.
+            engine === 'antigravity' && approvals === 'auto'
+              ? 'Same as Edits on Antigravity.'
+              : mode &&
+                `${mode[2]}${claude && approvals === 'auto' ? ' Shell commands can run outside the worktree.' : ''}`
           }
         >
           <Dropdown

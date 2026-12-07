@@ -1,5 +1,6 @@
 import type {
   AppState,
+  AskedMode,
   Background,
   BoardLine,
   ChatMark,
@@ -59,6 +60,8 @@ export type LiveEvent =
       input: unknown;
       why?: string | null;
       site?: string | null;
+      by?: string | null;
+      mode?: AskedMode | null;
     }
   | { type: 'read'; chat: string; turn: string | null; text: string }
   // A chat was made, archived, restored (unarchived) or deleted.

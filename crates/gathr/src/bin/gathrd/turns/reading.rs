@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use gathr::agents::Approvals;
 use gathr::claude::command;
 use gathr::claude::engine::Line;
 use gathr::claude::frames::{Frame, TurnEnd};
@@ -334,13 +335,19 @@ impl Task {
                 let Some(turn) = self.turn.as_mut() else {
                     return;
                 };
+                // The engine's own reason, as it gave it but for secrets; Gathr's own as written.
+                let why = why.map(|w| match w.starts_with(gathr::approvals::GATHR_ASKS) {
+                    true => w,
+                    false => gathr::redact::redact(&w),
+                });
                 let asked = (tool.clone(), input.clone(), why.clone(), site.clone());
                 turn.approvals.insert(request_id.clone(), asked);
                 let ids = turn.ids.clone();
                 self.publish(
                     &ids.chat,
                     json!({ "type": "approval", "turn": ids.turn, "request_id": request_id,
-                    "tool": tool, "input": input, "why": why, "site": site }),
+                    "tool": tool, "input": input, "by": self.asked_by(why.as_deref()),
+                    "mode": self.mode_note(), "why": why, "site": site }),
                 );
                 self.chat_state(&ids).await;
             }
@@ -457,25 +464,34 @@ impl Task {
     }
 
     /// Records an engine that runs in another permission mode than its agent's approvals: Claude
-    /// Code starts in Manual when auto mode isn't offered for the account or model (0029).
-    fn check_mode(&self, running: &str) {
+    /// Code starts in Manual when auto mode isn't offered for the account or model (0029). What it
+    /// amounts to is kept, for the approval cards to say.
+    fn check_mode(&mut self, running: &str) {
         let Some(assigned) = self.assigned.as_ref() else {
             return;
         };
+        let set = assigned.approvals;
+        // Antigravity's Full accepts edits and Gathr allows every ask itself.
+        let full = assigned.engine == "antigravity" && set == Approvals::Full;
+        self.running_as = running_as(&assigned.engine, running).map(|r| if full { set } else { r });
         let expected;
         let given = if assigned.engine == "codex" {
-            let (sandbox, policy, _) = gathr::codex::command::policy(assigned.approvals);
+            let (sandbox, policy, reviewer) = gathr::codex::command::policy(set);
             let sandbox = match sandbox {
                 "read-only" => "readOnly",
                 "workspace-write" => "workspaceWrite",
                 _ => "dangerFullAccess",
             };
-            expected = format!("{sandbox} {policy}");
+            // A Codex that doesn't say who reviews is compared on the other two.
+            expected = match running.split(' ').count() {
+                2 => format!("{sandbox} {policy}"),
+                _ => format!("{sandbox} {policy} {reviewer}"),
+            };
             expected.as_str()
         } else if assigned.engine == "antigravity" {
-            gathr::antigravity::acp::mode(assigned.approvals)
+            gathr::antigravity::acp::mode(set)
         } else {
-            command::mode(assigned.approvals)
+            command::mode(set)
         };
         if running == given {
             return;
@@ -485,7 +501,7 @@ impl Task {
             .trace(&trace.unwrap_or_else(gathr::ids::trace_id))
             .chat(&assigned.chat)
             .error("other_mode")
-            .attr("gathr.approvals", assigned.approvals.as_str())
+            .attr("gathr.approvals", set.as_str())
             .attr("given", given)
             .attr("running", running.to_string());
         self.record(event);
@@ -767,5 +783,56 @@ impl Task {
             .await
             .and_then(Result::ok)
             .unwrap_or_default()
+    }
+}
+
+/// The approvals an engine's own mode amounts to, when it's one Gathr knows.
+fn running_as(engine: &str, running: &str) -> Option<Approvals> {
+    use Approvals::{Ask, Auto, Edits, Full};
+    Some(match engine {
+        "codex" => match running.split(' ').collect::<Vec<_>>()[..] {
+            ["readOnly", ..] => Ask,
+            ["dangerFullAccess", ..] => Full,
+            ["workspaceWrite", _, "auto_review"] => Auto,
+            ["workspaceWrite", _, _] => Edits,
+            _ => return None,
+        },
+        "antigravity" => match running {
+            "default" => Ask,
+            "accept-edits" => Edits,
+            _ => return None,
+        },
+        _ => match running {
+            "default" => Ask,
+            "acceptEdits" => Edits,
+            "auto" => Auto,
+            "bypassPermissions" => Full,
+            _ => return None,
+        },
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_engines_mode_reads_as_approvals() {
+        let codex = |m| running_as("codex", m);
+        assert_eq!(
+            codex("workspaceWrite on-request auto_review"),
+            Some(Approvals::Auto)
+        );
+        assert_eq!(
+            codex("workspaceWrite on-request user"),
+            Some(Approvals::Edits)
+        );
+        assert_eq!(codex("workspaceWrite on-request"), None);
+        assert_eq!(
+            running_as("antigravity", "accept-edits"),
+            Some(Approvals::Edits)
+        );
+        assert_eq!(running_as("claude", "default"), Some(Approvals::Ask));
+        assert_eq!(running_as("claude", "plan"), None);
     }
 }
