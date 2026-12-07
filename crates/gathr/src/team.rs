@@ -99,7 +99,21 @@ pub fn replace(conn: &Connection, chat: &str, team: &[(String, Role)]) -> Result
         "DELETE FROM chat_members WHERE chat_id = ?1 AND agent_id NOT IN (SELECT value FROM json_each(?2))",
         params![chat, kept],
     )?;
+    // An agent that left stops running its schedules here, as archiving the chat stops them.
+    conn.execute(
+        "UPDATE schedules SET next_ts = NULL WHERE chat_id = ?1 AND agent_id NOT IN (SELECT value FROM json_each(?2))",
+        params![chat, kept],
+    )?;
     put(conn, chat, team)
+}
+
+/// Whether `agent` is one of the chat's agents.
+pub fn has(conn: &Connection, chat: &str, agent: &str) -> Result<bool, Error> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM chat_members WHERE chat_id = ?1 AND agent_id = ?2)",
+        )?
+        .query_row([chat, agent], |r| r.get(0))?)
 }
 
 fn put(conn: &Connection, chat: &str, team: &[(String, Role)]) -> Result<(), Error> {

@@ -215,6 +215,8 @@ fn changed_to(
     record(s, t, chat, seats);
     s.chats
         .publish(json!({ "type": "members", "chat": chat, "members": members }));
+    // An agent that left has its schedules here disabled.
+    s.chats.publish(json!({ "type": "schedules" }));
 }
 
 /// Each member's worktree folder, once it has one: as recorded when it was made (0034), else
