@@ -126,3 +126,45 @@ fn a_message_read_back_in_other_words_gets_its_turn_and_the_next_one_runs() {
 fn a_message_answered_with_no_word_that_it_was_read_gets_its_turn_and_the_next_one_runs() {
     answered_once_and_next_runs(None);
 }
+
+/// The audit's case (2026-12-07): a message sent into a turn under way, still unread when the service crashed, was in
+/// the chat but never reached the agent. The next start queues it as a turn of its own.
+#[test]
+fn a_message_unread_at_a_crash_gets_its_own_turn_at_the_next_start() {
+    let data = TempDir::new();
+    let go = data.0.join("go");
+    let held = common::held_recording(&data.0, "signed_in");
+    let service = TestService::with_engine(
+        &data.0,
+        &[("GATHR_REPLAY", &held), ("GATHR_REPLAY_HOLD", &go)],
+    );
+    service.signed_in(&data.0);
+    let chat = service.new_chat();
+    let path = format!("/api/chats/{chat}/messages");
+    let first = service.send("POST", &path, json!({ "text": FIRST }));
+    assert_eq!(first.json()["status"], "running", "{}", first.body);
+    let steer = service.send("POST", &path, json!({ "text": STEER }));
+    assert_eq!(steer.json()["steered"], true, "{}", steer.body);
+    common::kill(&service.info.pid.to_string());
+    let mut service = service;
+    let _ = service.child.wait();
+
+    let answers = recording("signed_in");
+    let service = TestService::with_engine(&data.0, &[("GATHR_REPLAY", &answers)]);
+    let history = service.wait_for(&chat, 20, "the steer's own turn, done", |h| {
+        let messages = h["messages"].as_array().cloned().unwrap_or_default();
+        let turn = messages
+            .iter()
+            .find(|m| m["body"] == STEER)
+            .map(|m| m["turn"].clone());
+        let turns = h["turns"].as_array().cloned().unwrap_or_default();
+        turns
+            .iter()
+            .any(|t| Some(&t["id"]) == turn.as_ref() && t["status"] == "done")
+    });
+    let messages = history["messages"].as_array().unwrap();
+    let turn_of = |body: &str| messages.iter().find(|m| m["body"] == body).unwrap()["turn"].clone();
+    assert_ne!(turn_of(STEER), turn_of(FIRST), "{history}");
+    let opened = common::opened(&data.0, &turn_of(STEER));
+    assert_eq!(opened, (json!("person"), Value::Null), "{history}");
+}

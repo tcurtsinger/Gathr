@@ -13,6 +13,20 @@ use super::{Ids, Queued, Task};
 use crate::chats::Failed;
 
 impl Task {
+    /// A message sent into the turn under way: unread, in memory and saved, until the engine says it read it.
+    pub(super) async fn steered(&mut self, message: String, read: String, opened: Opened) {
+        let id = message.clone();
+        let saved = self
+            .chats
+            .writer
+            .call(move |c| gathr::unread::sent(c, &id, opened));
+        if let Some(Err(e)) = saved.await {
+            let event = Event::point("gathr.turn.unread").error("sqlite");
+            self.record(event.attr("why", e.to_string()));
+        }
+        self.unread.push((message, read, opened));
+    }
+
     pub(super) async fn send(
         &mut self,
         chat: String,
@@ -38,7 +52,7 @@ impl Task {
                 return Err(self.fail_send(&ids, format!("Claude Code didn't take it: {e}")));
             }
             let id = message["id"].as_str().unwrap_or_default().to_string();
-            self.unread.push((id.clone(), read, opened));
+            self.steered(id.clone(), read, opened).await;
             self.publish(&ids.chat, json!({ "type": "message", "message": message }));
             let steer = Event::point("gathr.turn.steer").trace(&ids.trace);
             self.record(steer.chat(&ids.chat).ok());

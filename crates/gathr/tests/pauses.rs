@@ -96,6 +96,40 @@ fn a_turn_held_by_a_pause_that_is_gone_starts_at_the_next_start() {
     });
 }
 
+/// The audit's case (2026-12-07): the person's message that Stop now held, as saved at a stop, started at the next
+/// start, as if they had just sent it.
+#[test]
+fn a_message_stop_now_held_still_waits_for_resume_after_a_restart() {
+    let data = TempDir::new();
+    let answers = recording("signed_in");
+    let start = || TestService::with_engine(&data.0, &[("GATHR_REPLAY", &answers)]);
+    let service = start();
+    let account = service.add_account("Main");
+    sign_in_account(&data.0, &account);
+    let chat = service.new_chat();
+    pause(&service, "/api/pauses/stop", &chat);
+    assert!(service.stop().success());
+    let db = ::gathr::db::open(&data.0.join("gathr.db")).unwrap();
+    let turn = ::gathr::ids::ulid(::gathr::ids::now_us());
+    let trace = ::gathr::ids::trace_id();
+    let person = ::gathr::words::Opened::Person;
+    ::gathr::store::add_turn(&db, &chat, &turn, &trace, (None, None), person).unwrap();
+    ::gathr::store::add_person_message(&db, &chat, &turn, "Write 2,000 words on rivers", None)
+        .unwrap();
+    ::gathr::store::set_held(&db, &turn, Some("pause"), Some("paused")).unwrap();
+    drop(db);
+
+    let service = start();
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    let history = service.call("GET", &format!("/api/chats/{chat}")).json();
+    assert_eq!(history["turns"][0]["status"], "queued", "{history}");
+    assert_eq!(history["turns"][0]["held"], "pause", "{history}");
+    pause(&service, "/api/pauses/resume", &chat);
+    service.wait_for(&chat, 20, "the turn after Resume", |h| {
+        h["turns"][0]["status"] == "done"
+    });
+}
+
 #[test]
 fn an_engine_that_closed_leaves_no_background_command_behind() {
     let data = TempDir::new();

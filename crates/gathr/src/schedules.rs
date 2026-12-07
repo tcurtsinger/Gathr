@@ -151,6 +151,12 @@ pub fn due(conn: &mut Connection, now: i64) -> Result<(Vec<Start>, bool), Error>
         let Some(next) = s.next.filter(|n| *n <= now) else {
             continue;
         };
+        // Its agent left the chat: it stays, disabled, and never queues a turn for an agent no longer there.
+        if !crate::team::has(&tx, &s.chat, &s.agent)? {
+            tx.execute("UPDATE schedules SET next_ts = NULL WHERE id = ?1", [&s.id])?;
+            tx.commit()?;
+            continue;
+        }
         let once = matches!(s.when, When::Once(_));
         let ran = match s.when.due(&tx, next, now)? {
             Due::Run { due, late } => {
@@ -184,10 +190,19 @@ pub fn run_now(conn: &mut Connection, id: &str) -> Result<Start, Error> {
     let tx = conn.transaction()?;
     let s = one(&tx, id)?;
     crate::archive::refuse_archived(&tx, &s.chat)?;
+    refuse_left(&tx, &s)?;
     let now = now_us();
     let start = queue_run(&tx, &s, (now, now), "now")?;
     tx.commit()?;
     Ok(start)
+}
+
+/// A schedule whose agent left its chat neither runs nor is enabled again.
+fn refuse_left(conn: &Connection, s: &Row) -> Result<(), Error> {
+    match crate::team::has(conn, &s.chat, &s.agent)? {
+        true => Ok(()),
+        false => Err(Error::Refused("its agent left the chat".into())),
+    }
 }
 
 /// The run's turn and its message, the schedule's words as the person's, and the run that names both.
@@ -372,6 +387,7 @@ pub fn set_enabled(conn: &Connection, id: &str, on: bool, now: i64) -> Result<Va
         (true, Some(next)) => Some(next),
         (true, None) => {
             crate::archive::refuse_archived(conn, &s.chat)?;
+            refuse_left(conn, &s)?;
             let next = s.when.next_after(conn, now)?;
             Some(next.ok_or_else(|| {
                 Error::Refused("Its time has passed. Ask the agent again.".into())

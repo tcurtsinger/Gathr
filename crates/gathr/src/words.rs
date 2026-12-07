@@ -75,6 +75,16 @@ impl Opened {
         }
     }
 
+    /// The kind `as_str` names.
+    pub fn named(text: &str) -> Option<Opened> {
+        use Opened::*;
+        let all = [
+            CarryOn, Check, LastWord, Picked, Scheduled, Brief, App, Nudge, Terminal, Wait, Person,
+            Teammate, Compaction, Engine,
+        ];
+        all.into_iter().find(|o| o.as_str() == text)
+    }
+
     /// The version of the kind's fixed text; none for a kind whose text isn't Gathr's.
     pub fn version(self) -> Option<i64> {
         match self {

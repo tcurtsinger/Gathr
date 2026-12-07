@@ -48,7 +48,7 @@ impl Task {
                 return Err(self.fail_send(&ids, why));
             }
             let id = message["id"].as_str().unwrap_or_default().to_string();
-            self.unread.push((id, line, opened));
+            self.steered(id, line, opened).await;
             self.publish(&ids.chat, json!({ "type": "message", "message": message }));
             self.record(
                 Event::point("gathr.turn.steer")

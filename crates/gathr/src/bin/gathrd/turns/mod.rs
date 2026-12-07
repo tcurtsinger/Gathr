@@ -12,6 +12,7 @@ use gathr::claude::engine::{Engine, Line};
 use gathr::claude::login::{self, Login};
 use gathr::event::Event;
 use gathr::ids::{now_us, ulid};
+use gathr::pauses;
 use gathr::store;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -730,19 +731,24 @@ impl Task {
     }
 
     /// Messages sent into a turn that the engine will now never read become the chat's next
-    /// turns, first in the queue, so each still gets its answer.
+    /// turns, first in the queue, so each still gets its answer. Sent before Stop now, they wait for
+    /// Resume, as the person's messages queued then do (`stop_now`).
     pub(super) async fn requeue_unread(&mut self) {
         let Some(chat) = self.assigned.as_ref().map(|a| a.chat.clone()) else {
             return;
         };
-        for (at, (message, text, by)) in std::mem::take(&mut self.unread).into_iter().enumerate() {
+        let pauses = self.chats.pauses();
+        let stopped = pauses::holding(&pauses, &chat).is_some_and(|p| p.stopped);
+        let unread = std::mem::take(&mut self.unread);
+        let requeued = !unread.is_empty();
+        for (at, (message, text, by)) in unread.into_iter().enumerate() {
             let ids = Ids {
                 chat: chat.clone(),
                 turn: ulid(now_us()),
                 trace: gathr::ids::trace_id(),
                 agent: self.agent.clone(),
                 answers: None,
-                person: true,
+                person: !stopped,
             };
             let row = ids.clone();
             let saved = self
@@ -776,6 +782,10 @@ impl Task {
                 },
             );
             self.set_turn(&ids, "queued", None).await;
+        }
+        // Held by a Stop now pause: saved so, so a restart still holds them.
+        if requeued && stopped {
+            self.mark_holds().await;
         }
     }
 

@@ -34,7 +34,7 @@ impl Task {
                 return "failed";
             }
             let id = message["id"].as_str().unwrap_or_default().to_string();
-            self.unread.push((id, ask, Opened::Teammate));
+            self.steered(id, ask, Opened::Teammate).await;
             self.publish(&ids.chat, json!({ "type": "message", "message": message }));
             return "in_turn";
         }

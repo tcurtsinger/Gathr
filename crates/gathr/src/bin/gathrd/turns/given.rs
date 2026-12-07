@@ -51,13 +51,22 @@ impl Task {
     }
 
     /// Why a turn may not start now (0010's gate), or `None`: its chat is archived or deleted
-    /// (F11). Pauses and usage holds keep it queued instead (`holds`).
+    /// (F11), or its agent left the chat. Pauses and usage holds keep it queued instead (`holds`).
     pub(super) async fn gate(&self, ids: &Ids) -> Option<String> {
-        let chat = ids.chat.clone();
+        let (chat, agent) = (ids.chat.clone(), ids.agent.clone());
         let asked = self
             .chats
             .writer
-            .call(move |conn| why_not(conn, &chat))
+            .call(move |conn| {
+                if let Some(why) = why_not(conn, &chat)? {
+                    return Ok(Some(why));
+                }
+                let left = match &agent {
+                    Some(agent) => !gathr::team::has(conn, &chat, agent)?,
+                    None => false,
+                };
+                Ok(left.then(|| "its agent left the chat".to_string()))
+            })
             .await;
         unread(asked)
     }

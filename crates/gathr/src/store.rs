@@ -485,7 +485,7 @@ pub fn set_message_body(conn: &Connection, id: &str, body: &str) -> Result<(), E
 /// Moves a message to another turn: one sent into a turn that the engine answered after it.
 /// The message as it is now, for the live socket.
 pub fn move_message(conn: &Connection, id: &str, turn: &str) -> Result<Value, Error> {
-    conn.prepare_cached("UPDATE messages SET turn_id = ?2 WHERE id = ?1")?
+    conn.prepare_cached("UPDATE messages SET turn_id = ?2, unread = NULL WHERE id = ?1")?
         .execute(params![id, turn])?;
     message(conn, id)
 }
@@ -699,10 +699,14 @@ pub fn take_over(conn: &Connection) -> Result<Vec<Waiting>, Error> {
     )?;
     // A copy of the person's message and their answer are the person's too (0028): a pause never
     // holds the turn they opened. Nor a wrap-up, which runs in the pause its time limit set (`timer`).
+    // A scheduled run's words are saved as the person's, but nobody sent them just now; and a turn a
+    // pause held as the service stopped (the person's, after Stop now) stays held by it.
     let mut stmt = conn.prepare(&format!(
         "SELECT t.id, t.chat_id, t.trace_id, t.status, {ASK}, t.agent_id, t.answers,
-                (SELECT role FROM messages m WHERE m.turn_id = t.id AND m.role IN ('user', 'gathr')
-                 ORDER BY ts LIMIT 1) = 'user' OR t.opened_by IN ('picked', 'reply') OR {}
+                ((SELECT role FROM messages m WHERE m.turn_id = t.id AND m.role IN ('user', 'gathr')
+                  ORDER BY ts LIMIT 1) = 'user' AND t.opened_by IS NOT 'scheduled'
+                 OR t.opened_by IN ('picked', 'reply') OR {})
+                AND t.held IS NOT 'pause'
          FROM turns t WHERE t.status IN ('queued', 'waiting_sign_in')
            AND NOT EXISTS (SELECT 1 FROM turns was WHERE was.id = t.answers AND was.status = 'running')
          ORDER BY t.created_ts",
