@@ -73,8 +73,9 @@ impl Task {
             "it didn't end its turn {} s after Stop",
             STOP_WAIT.as_secs()
         );
-        // The wait was its grace: Stop already asked it to end the turn.
-        self.shut_down(&why, Duration::ZERO).await;
+        // With its input closed it gets as long again to exit on its own before it's killed: it may be
+        // renewing its login.
+        self.shut_down(&why, self.times.stop_wait).await;
         self.engine_gone(chat.unwrap_or_default()).await;
         let end = TurnEnd {
             subtype: "stopped".into(),

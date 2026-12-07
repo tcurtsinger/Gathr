@@ -38,7 +38,8 @@ pub struct Times {
     pub idle_close: Duration,
     /// A turn with no progress this long (twice that during a tool) is flagged, never stopped.
     pub stall: Duration,
-    /// How long an engine has to end a turn after the person's Stop before it's closed.
+    /// How long an engine has to end a turn after the person's Stop before it's closed, and then to exit
+    /// before it's killed.
     pub stop_wait: Duration,
 }
 

@@ -12,6 +12,8 @@ const RENEW_AHEAD_MS: i64 = 5 * 60_000;
 /// How long the rest wait for the one renewing it.
 const RENEW_WAIT: Duration = Duration::from_secs(30);
 const RENEW_POLL: Duration = Duration::from_millis(250);
+/// How long a turn's start waits for `claude auth status` on macOS.
+const PROBE_LIMIT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -121,7 +123,8 @@ fn keychain_item(folder: &Path) -> Login {
 }
 
 /// `claude auth status` in the account's folder: exits 0 signed in, 1 signed out. Never
-/// killed: it may be renewing.
+/// killed: it may be renewing. Past 10 s it's Unknown, so a turn's start goes on, and it's left to
+/// exit on its own.
 // Not `run::run`, which kills a program past its time limit.
 fn probe(program: &Path, folder: &Path) -> Login {
     let mut command = std::process::Command::new(program);
@@ -133,9 +136,14 @@ fn probe(program: &Path, folder: &Path) -> Login {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
     crate::platform::no_window(&mut command);
-    match command.status().map(|s| s.code()) {
-        Ok(Some(0)) => Login::SignedIn,
-        Ok(Some(1)) => Login::SignedOut,
+    let Ok(mut child) = command.spawn() else {
+        return Login::Unknown;
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || _ = tx.send(child.wait()));
+    match rx.recv_timeout(PROBE_LIMIT).map(|s| s.map(|s| s.code())) {
+        Ok(Ok(Some(0))) => Login::SignedIn,
+        Ok(Ok(Some(1))) => Login::SignedOut,
         _ => Login::Unknown,
     }
 }
