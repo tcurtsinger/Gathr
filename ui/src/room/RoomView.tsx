@@ -132,10 +132,13 @@ export function RoomView(props: Props) {
   const usual = fresh ? recipients([], who, members, state, assistant)[0] : undefined;
   // The agent picked for it instead, beside its project.
   const [chosen, setChosen] = useState<string>();
+  // The agent a quote picked for it: only while the box holds a quote, so the next message goes to the usual one.
+  const [quoted, setQuoted] = useState<string>();
+  const picked = (props.quotes?.length ? quoted : undefined) ?? chosen;
   // The item Needs you last went to, drawn as a search hit is, until the next search hit.
   const [reached, setReached] = useState<{ over?: Found; at: Found }>();
   const found = reached && reached.over === props.found ? reached.at : props.found;
-  const to = recipients(picks, who, members, state, assistant, chosen);
+  const to = recipients(picks, who, members, state, assistant, picked);
   const ahead = fresh ? recipients([], who, members, state, assistant, chosen)[0] : undefined;
   // The picker lists the usual one first, the others by name.
   const pickable = usual
@@ -195,7 +198,7 @@ export function RoomView(props: Props) {
   const box = useRef<HTMLTextAreaElement>(null);
   const quote = (agent: string, words: string) => {
     props.onQuotes([...(props.quotes ?? []), { name: team.name(agent), words }]);
-    if (choices.length > 1 && choices.some((c) => c.id === agent)) setChosen(agent);
+    setQuoted(choices.length > 1 && choices.some((c) => c.id === agent) ? agent : undefined);
     box.current?.focus();
   };
   const quoting = useRef(quote);
@@ -426,7 +429,14 @@ export function RoomView(props: Props) {
                   people={who}
                   to={to}
                   choices={fresh ? undefined : choices}
-                  onPick={fresh ? undefined : setChosen}
+                  onPick={
+                    fresh
+                      ? undefined
+                      : (agent) => {
+                          setQuoted(undefined);
+                          setChosen(agent);
+                        }
+                  }
                 />
               </>
             )}
