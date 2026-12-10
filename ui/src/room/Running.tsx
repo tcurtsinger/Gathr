@@ -101,22 +101,17 @@ export function WaitedFor({ wait }: { wait: NonNullable<Message['wait']> }) {
 
 /**
  * At the top of the message of a turn a scheduled run opened, as a wait's line, in place of the run's words (the owner's
- * pick): the schedule's name and when it was due. A click opens it in Scheduled while it is kept; once deleted, the
- * words' first line stands for its name.
+ * pick, 2026-12-10): the schedule's name and when it was due. A click opens it in Scheduled while it is kept; a once
+ * is gone as it runs, and its line opens nothing.
  */
 export function RanScheduled({ run }: { run: Message }) {
   const open = useContext(OpenScheduled);
-  const schedule = run.schedule;
+  const id = run.schedule?.id;
   return (
-    <button
-      type="button"
-      className="room-woke"
-      disabled={!schedule || !open}
-      onClick={() => schedule && open?.(schedule.id)}
-    >
+    <button type="button" className="room-woke" disabled={!id || !open} onClick={() => id && open?.(id)}>
       <ScheduledMark />
-      <span className="room-woke-what">{schedule?.name ?? String(run.body).split('\n')[0]}</span>
-      <span>Scheduled {clock(run.scheduled)}</span>
+      <span className="room-woke-what">{run.schedule?.name}</span>
+      <span className="room-woke-when">Scheduled {clock(run.scheduled)}</span>
     </button>
   );
 }

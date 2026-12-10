@@ -74,8 +74,8 @@ export interface Message {
   wait?: { id: string; for: string; how: WaitHow };
   /** A scheduled run's words, drawn as a line on its agent's message: when they were due. */
   scheduled?: string;
-  /** And the schedule, while it is kept. */
-  schedule?: { id: string; name: string };
+  /** And the schedule's name when it ran, with its id while it is kept. */
+  schedule?: { id: string | null; name: string };
   /** A project's brief, drawn as the person's: the assistant that wrote it. */
   from?: string;
   /** Words an AI app outside Gathr sent for the person, drawn under the app's logo and brand: the name it gave. */

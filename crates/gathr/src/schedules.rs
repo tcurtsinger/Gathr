@@ -161,6 +161,10 @@ pub fn due(conn: &mut Connection, now: i64) -> Result<(Vec<Start>, bool), Error>
         let ran = match s.when.due(&tx, next, now)? {
             Due::Run { due, late } => {
                 let kind = if late { "late" } else { "on_time" };
+                // A once is gone before its run's message is read: the message names no schedule to open.
+                if once {
+                    tx.execute("DELETE FROM schedules WHERE id = ?1", [&s.id])?;
+                }
                 starts.push(queue_run(&tx, &s, (due, now), kind)?);
                 true
             }
@@ -173,13 +177,12 @@ pub fn due(conn: &mut Connection, now: i64) -> Result<(Vec<Start>, bool), Error>
                 false
             }
         };
-        match (once, ran) {
-            (true, true) => tx.execute("DELETE FROM schedules WHERE id = ?1", [&s.id])?,
-            _ => tx.execute(
+        if !(once && ran) {
+            tx.execute(
                 "UPDATE schedules SET next_ts = ?2 WHERE id = ?1",
                 params![s.id, s.when.next_after(&tx, now)?],
-            )?,
-        };
+            )?;
+        }
         tx.commit()?;
     }
     Ok((starts, !ids.is_empty()))
@@ -224,9 +227,9 @@ fn queue_run(
     let saved = store::add_person_message(tx, &s.chat, &turn, &s.words, None)?;
     let message = saved["id"].as_str().unwrap_or_default().to_string();
     tx.execute(
-        "INSERT INTO schedule_runs (id, schedule_id, chat_id, kind, due_ts, ran_ts, turn_id, message_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        params![ulid(now_us()), s.id, s.chat, kind, due, ran, turn, message],
+        "INSERT INTO schedule_runs (id, schedule_id, chat_id, kind, due_ts, ran_ts, turn_id, message_id, name)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![ulid(now_us()), s.id, s.chat, kind, due, ran, turn, message, s.name],
     )?;
     Ok(Start {
         chat: s.chat.clone(),
