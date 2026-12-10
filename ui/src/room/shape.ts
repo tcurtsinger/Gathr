@@ -32,6 +32,8 @@ export interface Card {
   woke?: Woke;
   /** The wait whose end woke the agent for this turn. */
   waited?: Message['wait'];
+  /** The scheduled run's words that opened this turn. */
+  scheduled?: Message;
   /** The chat's time limit was up: this turn is the agent's wrap-up. */
   timeUp?: boolean;
 }
@@ -106,7 +108,7 @@ export interface Shaped {
  * messages and each agent's message, none under another. Of Gathr's own lines a compaction's and a pause's
  * show, as a quiet line, as does each agent joining or leaving the assistant's chat (the line that opens an answered
  * question's turn isn't: the question's card shows the answer); the words waking an agent whose terminal command ended,
- * a wait's end or a time limit's end show on that turn's card. A running turn has a card once it has words or steps to show, a check of the lead's answer only once it
+ * a wait's end, a time limit's end or a scheduled run show on that turn's card. A running turn has a card once it has words or steps to show, a check of the lead's answer only once it
  * has words, since most end in a thumbs-up: until then it is in `working`. A turn that said nothing and ended shows
  * nothing (while something it started still runs, a card with only that), nor does a compaction's turn. A message the
  * person sent into a running turn splits its card: what came before it is a finished card above it, and those rules
@@ -115,13 +117,16 @@ export interface Shaped {
 export function shape(s: RoomState): Shaped {
   const byTurn = new Map<string, Message[]>();
   // The times of the person's messages saved with a turn: the one that opened it (the service makes the turn just
-  // before it) and each sent into it while it ran. The turn's card splits at each.
+  // before it) and each sent into it while it ran. The turn's card splits at each. A scheduled run's words aren't
+  // theirs: they are a line on the card.
   const cuts = new Map<string, number[]>();
   const woke = new Map<string, Woke>();
   const waited = new Map<string, Message['wait']>();
+  const ran = new Map<string, Message>();
   const up = new Set<string>();
   for (const m of s.messages) {
-    if (m.role === 'user' && m.turn) cuts.set(m.turn, [...(cuts.get(m.turn) ?? []), time(m.time)]);
+    if (m.scheduled && m.turn) ran.set(m.turn, m);
+    else if (m.role === 'user' && m.turn) cuts.set(m.turn, [...(cuts.get(m.turn) ?? []), time(m.time)]);
     if (m.terminal && m.turn) woke.set(m.turn, m.terminal);
     if (m.wait && m.turn) waited.set(m.turn, m.wait);
     if (m.time_up && m.turn) up.add(m.turn);
@@ -153,7 +158,9 @@ export function shape(s: RoomState): Shaped {
     // What woke the turn goes on its first card only.
     const first = cards.length;
     const head = () =>
-      cards.length > first ? {} : { woke: woke.get(id), waited: waited.get(id), timeUp: up.has(id) };
+      cards.length > first
+        ? {}
+        : { woke: woke.get(id), waited: waited.get(id), scheduled: ran.get(id), timeUp: up.has(id) };
     // An earlier part is drawn as a finished turn, under its own id: no working state, no reason it ended short,
     // nothing it asks or left running. Before anything was said or done there is no part.
     const done = { ...turn, status: 'done' as const, why: null };
@@ -191,7 +198,9 @@ export function shape(s: RoomState): Shaped {
     cards.push({ kind: 'card', id, turn, text, said, last, steps, blocks, at: place(k), ...head() });
   }
   const said = s.messages.flatMap((m): Said[] =>
-    m.role === 'user' && m.kind === 'text' ? [{ kind: 'said', id: m.id, message: m, at: time(m.time) }] : [],
+    m.role === 'user' && m.kind === 'text' && !m.scheduled
+      ? [{ kind: 'said', id: m.id, message: m, at: time(m.time) }]
+      : [],
   );
   const asked = s.questions.map(
     (q): Asked => ({ kind: 'question', id: `q${q.id}`, question: q, at: time(q.asked) }),

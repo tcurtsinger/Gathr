@@ -1,8 +1,10 @@
 import { Hourglass, Terminal, Timer } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useContext, useEffect, useMemo, useState } from 'react';
 import type { Background, Message, WaitHow } from '../api';
-import { since } from '../components/marks';
+import { clock, since } from '../components/marks';
+import { ScheduledMark } from '../components/ScheduledMark';
 import { StateMark } from '../components/StateMark';
+import { OpenScheduled } from '../scheduled/Scheduled';
 import { BackgroundTasksMark } from './Background';
 import { type TerminalInfo, useTerminals } from './terminals';
 import './running.css';
@@ -94,6 +96,28 @@ export function WaitedFor({ wait }: { wait: NonNullable<Message['wait']> }) {
       <span className="room-woke-what">{wait.for}</span>
       <span data-failed={wait.how === 'cant_check' || undefined}>{ENDED[wait.how]}</span>
     </span>
+  );
+}
+
+/**
+ * At the top of the message of a turn a scheduled run opened, as a wait's line, in place of the run's words (the owner's
+ * pick): the schedule's name and when it was due. A click opens it in Scheduled while it is kept; once deleted, the
+ * words' first line stands for its name.
+ */
+export function RanScheduled({ run }: { run: Message }) {
+  const open = useContext(OpenScheduled);
+  const schedule = run.schedule;
+  return (
+    <button
+      type="button"
+      className="room-woke"
+      disabled={!schedule || !open}
+      onClick={() => schedule && open?.(schedule.id)}
+    >
+      <ScheduledMark />
+      <span className="room-woke-what">{schedule?.name ?? String(run.body).split('\n')[0]}</span>
+      <span>Scheduled {clock(run.scheduled)}</span>
+    </button>
   );
 }
 

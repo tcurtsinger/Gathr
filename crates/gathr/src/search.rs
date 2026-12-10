@@ -121,9 +121,11 @@ fn messages(
     limit: usize,
 ) -> Result<Vec<Value>, Error> {
     // Newest first by rowid, the order messages were saved: sorting by time instead sorts every
-    // match, 15 to 20 times slower at 115k messages.
+    // match, 15 to 20 times slower at 115k messages. A scheduled run's words are its agent's, not the person's.
     let mut stmt = conn.prepare_cached(
-        "SELECT m.id, m.chat_id, c.title, c.archived_ts, m.role, t.agent_id, m.ts,
+        "SELECT m.id, m.chat_id, c.title, c.archived_ts,
+                CASE WHEN t.opened_by = 'scheduled' AND EXISTS (SELECT 1 FROM schedule_runs r WHERE r.message_id = m.id)
+                  THEN 'assistant' ELSE m.role END, t.agent_id, m.ts,
                 snippet(message_search, 0, char(57344), char(57345), '…', 16)
          FROM message_search s
          JOIN messages m ON m.rowid = s.rowid

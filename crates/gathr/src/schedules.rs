@@ -39,7 +39,7 @@ const ROW: &str =
     "SELECT id, chat_id, agent_id, words, minute, days, once_ts, next_ts, name FROM schedules";
 
 /// Its name; one made before names were given has the first line of its words, cut.
-fn named(name: Option<String>, words: &str) -> String {
+pub(crate) fn named(name: Option<String>, words: &str) -> String {
     name.unwrap_or_else(|| {
         crate::text::cut(
             crate::text::first_line(words).unwrap_or_default(),

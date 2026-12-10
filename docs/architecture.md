@@ -116,8 +116,8 @@ catch-up, `read_chat` and a check (`from_app::speaker`). The window draws them a
 logo and name: "Claude" or "Codex" for those apps; another keeps the name it gave, under OpenAI's logo for a ChatGPT or
 OpenAI app, else Connect's mark (`ui/src/components/EngineLogo.tsx`).
 Scheduled work (`schedules.rs`, `gathrd/scheduled.rs`, migrations 0079 and 0080): what an agent scheduled, with a short
-name, comes into its chat at its time, on this PC's clock (read through SQLite), as a message to that agent drawn as
-the person's ("Scheduled" and its time), and starts its turn. The service looks as it starts and every 30 seconds, and
+name, comes into its chat at its time, on this PC's clock (read through SQLite), as a message to that agent drawn as a
+line on its answer (the schedule's name, "Scheduled" and its time), and starts its turn. The service looks as it starts and every 30 seconds, and
 writes each run with its turn in one transaction. A missed run runs late when it was due today or less than two hours
 ago, else one skipped run is kept. A pause holds a run as it holds any turn Gathr starts. The Scheduled screen lists
 them, each with Enabled, its runs, Run now and Delete.
