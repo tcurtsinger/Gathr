@@ -260,9 +260,8 @@ apart.
   "In <folder>", and Not now, Open in terminal and Run.
 - **The row under a message,** 14px and muted: under a card, the agent's name and its turn's state, then once the
   turn ends Copy (a check for a moment once copied) and one thumbs-up, last, so what it grows by moves nothing; under
-  the bubble, at the right, its time (12px, "9:21", the person's clock; under a scheduled run's words, Scheduled's
-  mark and "Scheduled · 9:00 AM", when they were due; under a brief the assistant handed to a project's chat, its
-  16px face and "From Mira"), Copy, and the thumb only once an agent gave one, as no button. The thumb is filled blue
+  the bubble, at the right, its time (12px, "9:21", the person's clock; under a brief the assistant handed to a
+  project's chat, its 16px face and "From Mira"), Copy, and the thumb only once an agent gave one, as no button. The thumb is filled blue
   once the person gave theirs; after it, the 16px face of each agent that gave one, in a soft pill. No hover text.
 - **A question to the person** is the same card, ringed in blue while it waits, with its choices as rows to
   pick, Something else… and Answer; several asked together are one card with a tab per question by its topic, Back

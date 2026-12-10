@@ -41,7 +41,16 @@ import { FilesCard } from './FilesCard';
 import { type Made, notesOf, readNote } from './note';
 import { type OnAnswer, QuestionCard, waits } from './Question';
 import { Quiet } from './Quiet';
-import { LeftRunning, leftOf, onlyWaits, StillWorking, TimeIsUp, useNow, WaitedFor } from './Running';
+import {
+  LeftRunning,
+  leftOf,
+  onlyWaits,
+  RanScheduled,
+  StillWorking,
+  TimeIsUp,
+  useNow,
+  WaitedFor,
+} from './Running';
 import { Shown } from './Shown';
 import { Steps, work } from './Steps';
 import { type Card, type Item, keptOf, type Needs, type Said, shape, working } from './shape';
@@ -283,7 +292,10 @@ function openersOf(messages: Message[]) {
 
 /** Whether the item's words hold the message: `data-found` for it. */
 function holds(item: Item, message?: string) {
-  const has = item.kind === 'said' ? item.message.id === message : item.said.some((m) => m.id === message);
+  const has =
+    item.kind === 'said'
+      ? item.message.id === message
+      : item.scheduled?.id === message || item.said.some((m) => m.id === message);
   return (!!message && has) || undefined;
 }
 
@@ -316,14 +328,7 @@ function You({ said, ctx }: { said: Said; ctx: Ctx }) {
           {tiles}
         </div>
       )}
-      <Bar
-        time={said.message.time}
-        scheduled={said.message.scheduled}
-        from={said.message.from}
-        text={words}
-        said={[said.message]}
-        ctx={ctx}
-      />
+      <Bar time={said.message.time} from={said.message.from} text={words} said={[said.message]} ctx={ctx} />
     </div>
   );
 }
@@ -445,6 +450,7 @@ function Main({ card, ctx }: { card: Card; ctx: Ctx }) {
       >
         {card.woke && <WokeBy chat={ctx.chat} woke={card.woke} onOpen={ctx.acts.terminal} />}
         {card.waited && <WaitedFor wait={card.waited} />}
+        {card.scheduled && <RanScheduled run={card.scheduled} />}
         {card.timeUp && <TimeIsUp />}
         {card.text && (
           <Words
@@ -728,8 +734,6 @@ function Kept({ card, ctx }: { card: Card; ctx: Ctx }) {
 
 interface BarProps {
   time?: string | null;
-  /** A scheduled run's words: when they were due, said in place of the time. */
-  scheduled?: string;
   /** A project's brief: the assistant that wrote it, said with its face in place of the time. */
   from?: string;
   /** The words Copy takes; none, no Copy. */
@@ -751,7 +755,7 @@ interface BarProps {
  * gave one (the owner's pick, 2026-11-29). The thumb is filled once the person gave theirs. On the person's own message
  * the thumb is there only once an agent gave one.
  */
-function Bar({ time, scheduled, from, text, said, last, name, state, ctx }: BarProps) {
+function Bar({ time, from, text, said, last, name, state, ctx }: BarProps) {
   const [copied, setCopied] = useState(false);
   const ids = new Set(said.map((m) => m.id));
   const given = ctx.reactions.filter((r) => ids.has(r.message));
@@ -776,11 +780,6 @@ function Bar({ time, scheduled, from, text, said, last, name, state, ctx }: BarP
         <span className="room-time room-from">
           <Face agent={ctx.people.face(from)} size={16} />
           From {ctx.people.name(from)}
-        </span>
-      ) : scheduled ? (
-        <span className="room-time room-scheduled">
-          <ScheduledMark />
-          Scheduled · {clock(scheduled)}
         </span>
       ) : (
         time && <span className="room-time">{clock(time)}</span>

@@ -470,22 +470,11 @@
 .room-live {
   margin-top: 5px;
 }
-/* A scheduled run's words: Scheduled's mark and when they were due, where the time is. */
-.room-bar .room-scheduled {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
 /* A project's brief: the assistant's face and "From Mira", where the time is. */
 .room-bar .room-from {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-}
-.room-bar .room-scheduled svg {
-  width: 13px;
-  height: 13px;
-  stroke-width: 1.5;
 }
 .room-bar button {
   color: inherit;

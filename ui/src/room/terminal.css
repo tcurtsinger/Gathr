@@ -163,6 +163,9 @@
   white-space: nowrap;
   color: color-mix(in oklab, var(--foreground) 80%, var(--background));
 }
+.room-woke > .room-woke-when {
+  flex: none;
+}
 .room-woke > [data-failed] {
   color: var(--destructive);
 }

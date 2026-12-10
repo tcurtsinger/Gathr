@@ -245,7 +245,8 @@ static MESSAGE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     format!(
         "SELECT m.id, m.turn_id, m.ts, m.role, m.kind, m.body, t.agent_id, m.to_agent,
          m.copy_of, m.picks, m.reply_to,
-         CASE WHEN m.role = 'user' THEN (SELECT r.due_ts FROM schedule_runs r WHERE r.message_id = m.id) END,
+         CASE WHEN m.role = 'user' THEN (SELECT json_object('due', r.due_ts, 'id', s.id, 'name', COALESCE(r.name, s.name))
+           FROM schedule_runs r LEFT JOIN schedules s ON s.id = r.schedule_id WHERE r.message_id = m.id) END,
          CASE WHEN m.role = 'user' AND t.opened_by = 'brief' THEN
            (SELECT bt.agent_id FROM messages b JOIN turns bt ON bt.id = b.turn_id WHERE {}) END,
          CASE WHEN m.role = 'user' THEN (SELECT f.app FROM from_app f WHERE f.message_id = m.id) END,
@@ -322,9 +323,17 @@ fn message_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     {
         row["time_up"] = json!(true);
     }
-    // A scheduled run's words: when they were due, which the window shows under them.
-    if let Some(due) = r.get::<_, Option<i64>>(11)? {
-        row["scheduled"] = json!(crate::ids::utc(due));
+    // A scheduled run's words: when they were due, the schedule's name then and, while it is kept, its id, which the
+    // window shows as a line on the agent's message in that turn. A run from before names were kept is named as a
+    // schedule without one is: by its words, which are the message's.
+    if let Some(run) = r.get::<_, Option<String>>(11)? {
+        let run: Value = serde_json::from_str(&run).unwrap_or_default();
+        if let Some(due) = run["due"].as_i64() {
+            row["scheduled"] = json!(crate::ids::utc(due));
+        }
+        let name = run["name"].as_str().map(str::to_string);
+        let name = crate::schedules::named(name, row["body"].as_str().unwrap_or_default());
+        row["schedule"] = json!({ "id": run["id"], "name": name });
     }
     // A project's brief: the assistant that wrote it, which the window shows under it.
     if let Some(from) = r.get::<_, Option<String>>(12)? {
