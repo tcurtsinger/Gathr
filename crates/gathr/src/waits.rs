@@ -228,8 +228,55 @@ pub fn clear_ended(conn: &Connection, chat: &str) -> Result<(), Error> {
     Ok(())
 }
 
-const TOOK_LONG: &str =
-    "Find out why it is taking this long, then carry on or say plainly what is stuck.";
+/// An agent's open wait, as it is told of it.
+pub struct Mine {
+    pub id: String,
+    pub what: String,
+    pub started_us: i64,
+    pub minutes: i64,
+}
+
+/// `agent`'s open waits in `chat`, oldest first.
+pub fn mine(conn: &Connection, chat: &str, agent: &str) -> Result<Vec<Mine>, Error> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, what, started_ts, minutes FROM checked_waits
+         WHERE chat_id = ?1 AND agent_id = ?2 AND ended_ts IS NULL ORDER BY started_ts",
+    )?;
+    let rows = stmt.query_map([chat, agent], |r| {
+        Ok(Mine {
+            id: r.get(0)?,
+            what: r.get(1)?,
+            started_us: r.get(2)?,
+            minutes: r.get(3)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// A line for the agent per wait: its id, what it waits for, how long ago it was set and its limit.
+pub fn lines(waits: &[Mine]) -> Vec<String> {
+    let now = now_us();
+    let line = |w: &Mine| {
+        let ago = match (now - w.started_us) / 60_000_000 {
+            n if n < 1 => "just now".to_string(),
+            n => format!("{} ago", minutes(n)),
+        };
+        let (id, what, limit) = (&w.id, &w.what, minutes(w.minutes));
+        format!("{id}: \"{what}\", set {ago}, limit {limit}")
+    };
+    waits.iter().map(line).collect()
+}
+
+fn minutes(n: i64) -> String {
+    match n {
+        1 => "1 minute".to_string(),
+        n => format!("{n} minutes"),
+    }
+}
+
+const TOOK_LONG: &str = "If you already dealt with this, or stopped or replaced it, end your turn without a \
+                         message. Otherwise find out why it is taking this long, then carry on or say plainly what \
+                         is stuck.";
 
 /// Gathr's words to the agent its wait's end wakes.
 pub fn words(wait: &Wait, how: How) -> String {
@@ -244,14 +291,11 @@ pub fn words(wait: &Wait, how: How) -> String {
         How::Ready => {
             return format!(
                 "Your wait for \"{what}\" is over: the check passed. You said you would then: {then}. Check where \
-                 things stand, then carry on."
+                 things stand, then carry on. If you already dealt with this, end your turn without a message."
             );
         }
         How::TimedOut => {
-            let limit = match wait.minutes {
-                1 => "1 minute".to_string(),
-                n => format!("{n} minutes"),
-            };
+            let limit = minutes(wait.minutes);
             let mut head = format!(
                 "Your wait for \"{what}\" reached its limit of {limit} and the check still fails."
             );

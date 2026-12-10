@@ -28,7 +28,7 @@ first turn also names the 12 newest Markdown files in Shared, with their dates a
 ([0081](archive/decisions/0081-agents-hear-the-room-and-name-each-other.md)), and quoting a member's line (`> Name: …`)
 wakes that member too. Switching closes the old process gently;
 after compaction, the conversation's next turn hears the chat's last lines, then what the agent had in hand from Gathr's
-record of its steps (`in_hand.rs`): the files it changed against the main line in its worktree (`changes::list`), and
+record of its steps (`in_hand.rs`): its open waits, the files it changed against the main line in its worktree (`changes::list`), and
 the files it named most, those of another checkout on a line after its folder.
 Stop uses the provider's interrupt; an engine that hasn't ended the turn 10 s later is closed as shutdown
 closes one, and the agent's next turn resumes the conversation on a new engine.
