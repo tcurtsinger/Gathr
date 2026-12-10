@@ -18,7 +18,7 @@ impl Task {
             .attr("gathr.turn.id", ids.turn.clone())
             .attr("gen_ai.agent.id", agent.clone());
         let read = self.read_in_hand(ids, agent, cwd).await;
-        let (said, changed, looked) = match read {
+        let (said, changed, looked, waits) = match read {
             Ok(read) => read,
             Err(why) => {
                 self.record(event.error("in_hand").attr("why", why));
@@ -27,28 +27,30 @@ impl Task {
         };
         let chars = said.as_ref().map_or(0, |s| s.chars().count());
         let event = event.ok().attr("chars", chars);
-        self.record(event.attr("changed", changed).attr("looked", looked));
+        let event = event.attr("changed", changed).attr("looked", looked);
+        self.record(event.attr("waits", waits));
         said
     }
 
-    /// The part, and how many files it gives as changed and as looked at.
+    /// The part, and how many files it gives as changed and as looked at, and how many open waits.
     async fn read_in_hand(
         &self,
         ids: &Ids,
         agent: String,
         cwd: std::path::PathBuf,
-    ) -> Result<(Option<String>, usize, usize), String> {
+    ) -> Result<(Option<String>, usize, usize, usize), String> {
         let (chat, data) = (ids.chat.clone(), self.chats.data.path().to_path_buf());
         let read = self
             .chats
             .writer
             .call(move |c| {
                 let steps = gathr::in_hand::steps(c, &chat, &agent)?;
+                let waits = gathr::waits::lines(&gathr::waits::mine(c, &chat, &agent)?);
                 let project = gathr::files::tree(c, &data, &chat)?.project.map(|p| p.path);
-                Ok::<_, gathr::Error>((steps, project))
+                Ok::<_, gathr::Error>((steps, waits, project))
             })
             .await;
-        let (steps, project) = match read {
+        let (steps, waits, project) = match read {
             Some(Ok(read)) => read,
             failed => return Err(format!("the steps weren't read: {failed:?}")),
         };
@@ -71,7 +73,7 @@ impl Task {
             None => Vec::new(),
         };
         let changed: Vec<_> = changed.into_iter().map(|f| f.path).collect();
-        let said = gathr::in_hand::told(&changed.join(", "), &looked);
-        Ok((said, changed.len(), looked.len()))
+        let said = gathr::in_hand::told(&waits, &changed.join(", "), &looked);
+        Ok((said, changed.len(), looked.len(), waits.len()))
     }
 }

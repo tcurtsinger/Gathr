@@ -42,7 +42,8 @@ impl Tools {
                        give a check command that succeeds when it is there. It succeeds when it exits with code 0 and \
                        its last line of output is not False (Test-Path prints False and still exits 0). Gathr runs \
                        it now, then every 2 minutes, and gives you a turn when it passes, at the limit, or if it \
-                       can't be run. Then end your turn."
+                       can't be run. Then end your turn. The check should read something only this run writes \
+                       and that you keep until the wait is over. End a wait you no longer need with wait_done."
     )]
     async fn wait(
         &self,
@@ -55,7 +56,10 @@ impl Tools {
         Ok(self.respond(&caller, "wait", started, said).await)
     }
 
-    #[tool(description = "End a wait of yours early, when you no longer need it. It wakes nobody.")]
+    #[tool(
+        description = "End a wait of yours early: when you have its result another way, or you stopped or replaced \
+                       what it waits for. It wakes nobody."
+    )]
     async fn wait_done(
         &self,
         Parameters(ask): Parameters<WaitDone>,
@@ -130,7 +134,7 @@ impl Tools {
         let turn = caller.on().map(|on| on.turn);
         let (what, check, then) = (what.to_string(), check.to_string(), then.to_string());
         let minutes = ask.minutes;
-        let saved = self
+        let (saved, others) = self
             .chats
             .writer
             .call(move |c| {
@@ -141,15 +145,25 @@ impl Tools {
                     then: &then,
                     folder: &folder,
                 };
-                waits::add(c, (&chat, &agent), turn.as_deref(), &asked, &last)
+                let saved = waits::add(c, (&chat, &agent), turn.as_deref(), &asked, &last)?;
+                let mut others = waits::mine(c, &chat, &agent)?;
+                others.retain(|w| w.id != saved);
+                Ok::<_, Error>((saved, waits::lines(&others)))
             })
             .await
             .unwrap_or_else(|| Err(Error::Other("the database didn't answer".into())))
             .map_err(|e: Error| e.to_string())?;
         crate::waiting::publish(&self.chats, &caller.chat).await;
-        Ok(format!(
+        let mut said = format!(
             "Wait {saved} saved: the check fails for now. Gathr looks every 2 minutes and gives you a turn when the \
              check passes, at the limit, or if the check cannot be run. End your turn now."
-        ))
+        );
+        if !others.is_empty() {
+            let others = others.join("\n");
+            said.push_str(&format!(
+                "\n\nYour other open waits:\n{others}\nEnd any you no longer need with wait_done."
+            ));
+        }
+        Ok(said)
     }
 }

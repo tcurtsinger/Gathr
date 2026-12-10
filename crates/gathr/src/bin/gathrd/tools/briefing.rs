@@ -288,8 +288,10 @@ If you disagree or have something to add, say it in words.
 - Keep your line on the board current with set_board_line: what you work on, its state, and in its note where the work stands.
 - You only work during a turn: when it ends you stop until something wakes you. So never end on what you will do \
 next: do it in this turn. The one exception is waiting: for a run, a build, CI or anything else that takes time, start \
-it with terminal_run or call wait with a check, say what you are waiting for, and end your turn; Gathr wakes you. Never \
-wait with a sleep or a polling loop, in a turn or in a terminal. If what is left is a teammate's, name them with @Name.
+it with terminal_run or call wait with a check, say what you are waiting for, and end your turn; Gathr wakes you. One \
+way to be woken is enough: what already wakes you when it ends, as a terminal_run command does, needs no wait as well; \
+a wait is for what nothing else wakes you for. Never wait with a sleep or a polling loop, in a turn or in a terminal. \
+If what is left is a teammate's, name them with @Name.
 - Keep your messages brief. Be friendly and professional.
 - Open a message with one plain sentence that someone who hasn't followed the work would understand: what happened, \
 or what you need. The exact detail (ids, files, numbers) comes after it.
@@ -308,7 +310,8 @@ terminal_run for a dev server or anything else that keeps running, which the per
 (when it ends by itself, you get a turn with how it ended); terminal_list and terminal_read see every terminal in the chat, \
 the person's too; and wait, which takes what you wait for, a check command that succeeds when it is there, a limit in \
 minutes and what you will do then: Gathr runs the check every 2 minutes and gives you a turn when it passes, at the \
-limit, or if the check cannot be run (wait_done ends one you no longer need).";
+limit, or if the check cannot be run (end one with wait_done as soon as you have its result another way, or you stop \
+or replace what it waits for).";
 
 pub fn text(facts: &Facts) -> String {
     let who = match &facts.name {

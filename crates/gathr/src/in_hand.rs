@@ -1,6 +1,6 @@
 //! What an agent had in hand before an engine compacted its conversation, from Gathr's record of its
-//! steps: what it changed against the main line and the files its steps named most. Its next turn
-//! is sent it before its ask, so it needn't find them again.
+//! steps: what it changed against the main line and the files its steps named most, with its open
+//! waits. Its next turn is sent it before its ask, so it needn't find them again.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
@@ -252,16 +252,27 @@ fn shown(dir: &Path, path: &Path) -> String {
     steps.join("/")
 }
 
-/// The part as the agent is sent it, at most `MOST` characters: `changed`, what it changed against
-/// the main line, and the files it `looked` at most, those of each other checkout on a line of
-/// their own after the checkout's path. None when both are empty.
-pub fn told(changed: &str, looked: &[Looked]) -> Option<String> {
-    if changed.is_empty() && looked.is_empty() {
+/// The part as the agent is sent it, at most `MOST` characters: the lines of its open `waits`
+/// (`waits::lines`), `changed`, what it changed against the main line, and the files it `looked` at
+/// most, those of each other checkout on a line of their own after the checkout's path. None when
+/// all are empty.
+pub fn told(waits: &[String], changed: &str, looked: &[Looked]) -> Option<String> {
+    if waits.is_empty() && changed.is_empty() && looked.is_empty() {
         return None;
     }
     let mut lines = vec![
         "From Gathr's record of your steps before your conversation was compacted:".to_string(),
     ];
+    if !waits.is_empty() {
+        lines.push("Your open waits (wait_done ends one you no longer need):".to_string());
+        let mut used: usize = lines.iter().map(|l| l.len() + 1).sum();
+        for wait in waits.iter().take_while(|w| {
+            used += w.len() + 1;
+            used <= MOST
+        }) {
+            lines.push(wait.clone());
+        }
+    }
     if !changed.is_empty() {
         lines.push(format!("Changed against the main line: {changed}"));
     }
