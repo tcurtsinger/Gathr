@@ -45,6 +45,8 @@ async fn shared_pins_relay_and_pause() {
         executable: PathBuf::from(std::env::var_os("GATHR_TEST_LOCAL_RUNTIME").expect("runtime")),
         model: PathBuf::from(std::env::var_os("GATHR_TEST_LOCAL_MODEL").expect("model")),
         context: 512,
+        identity: None,
+        memory: Default::default(),
     };
     let pool = Pool::new(Vec::new(), None);
     let first = pool
@@ -124,6 +126,56 @@ async fn shared_pins_relay_and_pause() {
 }
 
 struct StalledUpload(Option<tokio::sync::oneshot::Sender<()>>);
+
+#[tokio::test]
+#[ignore = "needs an explicitly selected CPU runtime and model"]
+async fn cancelling_head_reservation_wakes_a_compatible_waiter() {
+    let launch = Launch {
+        executable: PathBuf::from(std::env::var_os("GATHR_TEST_LOCAL_RUNTIME").expect("runtime")),
+        model: PathBuf::from(std::env::var_os("GATHR_TEST_LOCAL_MODEL").expect("model")),
+        context: 512,
+        identity: None,
+        memory: Default::default(),
+    };
+    let pool = Pool::new(Vec::new(), None);
+    let first = pool
+        .pin("one".into(), "one".into(), launch.clone())
+        .await
+        .unwrap();
+    let mut switch = launch.clone();
+    switch.context = 1024;
+    assert!(
+        pool.try_pin("two".into(), "two".into(), switch)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        pool.try_pin("three".into(), "three".into(), launch.clone())
+            .unwrap()
+            .is_none()
+    );
+    let mut changes = pool.changes();
+    pool.cancel("two", "two");
+    let third = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            changes.borrow_and_update();
+            if let Some(pin) = pool
+                .try_pin("three".into(), "three".into(), launch.clone())
+                .unwrap()
+            {
+                break pin;
+            }
+            changes.changed().await.unwrap();
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(first.server().pid(), third.server().pid());
+    drop(first);
+    drop(third);
+    pool.cancel("three", "three");
+    pool.unload().await.unwrap();
+}
 impl HttpBody for StalledUpload {
     type Data = axum::body::Bytes;
     type Error = std::convert::Infallible;
@@ -145,6 +197,8 @@ async fn strict_pause_cancels_stalled_upload_and_both_pins() {
         executable: PathBuf::from(std::env::var_os("GATHR_TEST_LOCAL_RUNTIME").expect("runtime")),
         model: PathBuf::from(std::env::var_os("GATHR_TEST_LOCAL_MODEL").expect("model")),
         context: 512,
+        identity: None,
+        memory: Default::default(),
     };
     let pool = Pool::new(Vec::new(), None);
     let pin = pool

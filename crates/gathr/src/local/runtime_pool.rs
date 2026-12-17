@@ -13,6 +13,8 @@ pub struct Launch {
     pub executable: PathBuf,
     pub model: PathBuf,
     pub context: u32,
+    pub identity: Option<String>,
+    pub memory: super::runtime::MemoryOptions,
 }
 struct Loaded {
     launch: Launch,
@@ -28,8 +30,36 @@ pub struct Pool {
     idle_generation: AtomicU64,
     pin_ready: tokio::sync::Notify,
     events: watch::Sender<serde_json::Value>,
+    pub(super) queue: SyncMutex<super::runtime_queue::Queue>,
+    changes: watch::Sender<u64>,
 }
 impl Pool {
+    /// Reuse the effective loaded configuration before sampling available memory again.
+    pub async fn resolve(
+        &self,
+        data: crate::data::DataDir,
+        files: Vec<PathBuf>,
+        bytes: u64,
+        metadata: serde_json::Value,
+        profile: serde_json::Value,
+    ) -> Result<Launch, Error> {
+        let key = super::runtime_launch::identity(&data, &files, bytes, &metadata, &profile);
+        let loaded = self.loaded.read().await;
+        if let Some(model) = loaded.as_ref()
+            && model.launch.identity.as_deref() == Some(&key)
+        {
+            return Ok(model.launch.clone());
+        }
+        // Hold the read guard during the probe so an overlapping load cannot consume RAM
+        // halfway through this estimate. Pool::pin also compares configuration identity.
+        let result = tokio::task::spawn_blocking(move || {
+            super::runtime_launch::launch(&data, &files, bytes, &metadata, &profile)
+        })
+        .await
+        .map_err(|error| Error::Other(error.to_string()))?;
+        drop(loaded);
+        result
+    }
     pub fn new(pauses: Vec<Pause>, idle_timeout: Option<Duration>) -> Arc<Self> {
         Arc::new(Self {
             loaded: Arc::new(RwLock::new(None)),
@@ -40,6 +70,8 @@ impl Pool {
             idle_timeout,
             idle_generation: AtomicU64::new(0),
             pin_ready: tokio::sync::Notify::new(),
+            queue: SyncMutex::default(),
+            changes: watch::channel(0).0,
             events: watch::channel(
                 serde_json::json!({"type":"local", "state":"stopped", "paused":[]}),
             )
@@ -49,6 +81,10 @@ impl Pool {
     pub fn set_pauses(self: &Arc<Self>, pauses: Vec<Pause>) {
         let stopped = strict(&pauses);
         self.pauses.send_replace(pauses);
+        if admission(&self.pauses.borrow()).is_err() {
+            self.cancel_pending();
+        }
+        self.notify_change();
         let paused: Vec<_> = self
             .pauses
             .borrow()
@@ -82,6 +118,14 @@ impl Pool {
     pub fn snapshot(&self) -> serde_json::Value {
         self.events.borrow().clone()
     }
+    pub fn changes(&self) -> watch::Receiver<u64> {
+        self.changes.subscribe()
+    }
+    pub(super) fn notify_change(&self) {
+        self.changes
+            .send_modify(|generation| *generation = generation.wrapping_add(1));
+        self.pin_ready.notify_waiters();
+    }
     fn state(&self, state: &str) {
         self.events.send_modify(|event| {
             event["state"] = state.into();
@@ -99,20 +143,35 @@ impl Pool {
         }
         let mut pauses = self.pause_changes();
         let wait = async {
+            let mut registered = None;
+            let mut deadline = tokio::time::Instant::now() + Duration::from_secs(3);
             loop {
                 let notice = self.pin_ready.notified();
                 tokio::pin!(notice);
                 notice.as_mut().enable();
                 if let Some(pin) = self.active(agent) {
-                    return Some(pin);
+                    return registered
+                        .as_ref()
+                        .is_none_or(|turn| *turn == pin.turn)
+                        .then_some(pin);
                 }
-                notice.await;
+                if let Some(turn) = self.registered(agent, registered.as_deref()) {
+                    if registered.is_none() {
+                        deadline = tokio::time::Instant::now() + Duration::from_secs(120);
+                        registered = Some(turn);
+                    }
+                } else if registered.is_some() {
+                    return None;
+                }
+                if tokio::time::timeout_at(deadline, notice).await.is_err() {
+                    return None;
+                }
             }
         };
         tokio::select! {
             biased;
             _ = pauses.wait_for(|p| admission(p).is_err()) => None,
-            pin = tokio::time::timeout(Duration::from_secs(3), wait) => pin.ok().flatten(),
+            pin = wait => pin,
         }
     }
     pub async fn pin(
@@ -130,7 +189,10 @@ impl Pool {
                 return Err(Error::Refused("Agent already has a local turn".into()));
             }
             let mut loaded = self.loaded.clone().read_owned().await;
-            if loaded.as_ref().is_none_or(|m| m.launch != launch) {
+            if loaded.as_ref().is_none_or(|m| {
+                !(m.launch.identity.is_some() && m.launch.identity == launch.identity)
+                    && m.launch != launch
+            }) {
                 drop(loaded);
                 let mut write = self.loaded.clone().write_owned().await;
                 if let Some(old) = write.as_mut() {
@@ -142,11 +204,13 @@ impl Pool {
                     event["model_path"] = launch.model.to_string_lossy().as_ref().into();
                     event["context"] = launch.context.into();
                 });
+                let _loading = Loading(self.events.clone());
                 let server = match Server::start(
                     &launch.executable,
                     &launch.model,
                     launch.context,
                     Duration::from_secs(120),
+                    &launch.memory,
                 )
                 .await
                 {
@@ -175,6 +239,7 @@ impl Pool {
                 .expect("pins lock")
                 .insert(agent, Arc::downgrade(&pin));
             self.pin_ready.notify_waiters();
+            self.notify_change();
             Ok(pin)
         };
         let mut changed = self.pauses.subscribe();
@@ -198,6 +263,7 @@ impl Pool {
             model.server.stop().await?;
         }
         *loaded = None;
+        self.idle_generation.fetch_add(1, Ordering::SeqCst);
         self.state("stopped");
         Ok(())
     }
@@ -210,6 +276,7 @@ impl Pool {
             model.server.stop().await?;
         }
         *loaded = None;
+        self.idle_generation.fetch_add(1, Ordering::SeqCst);
         self.state("stopped");
         Ok(())
     }
@@ -232,6 +299,17 @@ impl Pool {
             permit: Some(permit),
             pool: Arc::downgrade(self),
         })
+    }
+}
+struct Loading(watch::Sender<serde_json::Value>);
+impl Drop for Loading {
+    fn drop(&mut self) {
+        self.0.send_modify(|event| {
+            if event["state"] == "loading" {
+                event["state"] = "stopped".into();
+                event["pid"] = serde_json::Value::Null;
+            }
+        });
     }
 }
 pub struct RequestSlot {
@@ -272,6 +350,7 @@ impl Drop for ModelPin {
         let Some(pool) = self.pool.upgrade() else {
             return;
         };
+        pool.notify_change();
         let Some(timeout) = pool.idle_timeout else {
             return;
         };
@@ -289,6 +368,9 @@ impl Drop for ModelPin {
             let Ok(mut loaded) = pool.loaded.try_write() else {
                 return;
             };
+            if loaded.is_none() {
+                return;
+            }
             if let Some(model) = loaded.as_mut()
                 && model.server.stop().await.is_err()
             {

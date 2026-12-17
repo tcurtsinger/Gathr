@@ -32,8 +32,11 @@ async fn unload(State(s): State<Arc<api::State>>) -> Response {
 async fn runtime(State(s): State<Arc<api::State>>) -> axum::Json<serde_json::Value> {
     axum::Json(s.chats.local.snapshot())
 }
-async fn hardware() -> Response {
-    match tokio::task::spawn_blocking(gathr::local::runtime_hardware::detect).await {
+async fn hardware(State(s): State<Arc<api::State>>) -> Response {
+    let data = s.data.clone();
+    match tokio::task::spawn_blocking(move || gathr::local::runtime_hardware::detect_for(&data))
+        .await
+    {
         Ok(hardware) => axum::Json(hardware).into_response(),
         Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
