@@ -39,7 +39,7 @@ async fn relay(
         .writer
         .call(move |c| {
             c.query_row(
-                "SELECT EXISTS(SELECT 1 FROM turns WHERE id = ?1 AND status = 'running')",
+                "SELECT EXISTS(SELECT 1 FROM turns WHERE id = ?1 AND status IN ('queued', 'running'))",
                 [turn],
                 |r| r.get::<_, bool>(0),
             )

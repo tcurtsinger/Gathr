@@ -39,7 +39,13 @@ pub async fn forward(
     let mut tools = Tools::default();
     if path == "/responses" {
         let (mut parts, body) = request.into_parts();
-        let Ok(bytes) = axum::body::to_bytes(body, usize::MAX).await else {
+        let mut pause = pool.pause_changes();
+        let bytes = tokio::select! {
+            biased;
+            _ = pause.wait_for(|p| strict(p)) => return empty(StatusCode::SERVICE_UNAVAILABLE),
+            bytes = axum::body::to_bytes(body, usize::MAX) => bytes,
+        };
+        let Ok(bytes) = bytes else {
             return empty(StatusCode::BAD_REQUEST);
         };
         let Ok(mut json) = serde_json::from_slice::<serde_json::Value>(&bytes) else {

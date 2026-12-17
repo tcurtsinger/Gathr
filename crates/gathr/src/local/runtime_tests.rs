@@ -112,3 +112,74 @@ async fn shared_pins_relay_and_pause() {
     drop(stream);
     assert!(pool.request_slot().await.is_err());
 }
+
+struct StalledUpload(Option<tokio::sync::oneshot::Sender<()>>);
+impl HttpBody for StalledUpload {
+    type Data = axum::body::Bytes;
+    type Error = std::convert::Infallible;
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
+        if let Some(started) = self.0.take() {
+            let _ = started.send(());
+        }
+        std::task::Poll::Pending
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs an explicitly selected runtime and model"]
+async fn strict_pause_cancels_stalled_upload_and_both_pins() {
+    let launch = Launch {
+        executable: PathBuf::from(std::env::var_os("GATHR_TEST_LOCAL_RUNTIME").expect("runtime")),
+        model: PathBuf::from(std::env::var_os("GATHR_TEST_LOCAL_MODEL").expect("model")),
+        context: 512,
+    };
+    let pool = Pool::new(Vec::new(), None);
+    let pin = pool
+        .pin("one".into(), "turn-one".into(), launch)
+        .await
+        .unwrap();
+    let port = pin
+        .server()
+        .base_url()
+        .parse::<axum::http::Uri>()
+        .unwrap()
+        .port_u16()
+        .unwrap();
+    let route_pin = pool.active("one").unwrap();
+    let (started, reading) = tokio::sync::oneshot::channel();
+    let request = Request::builder()
+        .method("POST")
+        .body(Body::new(StalledUpload(Some(started))))
+        .unwrap();
+    let local = pool.clone();
+    let upload = tokio::spawn(async move {
+        let result = runtime_relay::forward(local, "one", "/responses", request).await;
+        drop(route_pin);
+        result
+    });
+    tokio::time::timeout(Duration::from_secs(10), reading)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut probe = tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port))
+        .await
+        .unwrap();
+    pool.set_pauses(pause(true));
+    drop(pin);
+    let response = tokio::time::timeout(Duration::from_secs(10), upload)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let mut end = Vec::new();
+    let _closed = tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio::io::AsyncReadExt::read_to_end(&mut probe, &mut end),
+    )
+    .await
+    .unwrap();
+    assert!(std::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).is_err());
+}
