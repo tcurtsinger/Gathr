@@ -5,12 +5,47 @@ use axum::{
     Extension, Router,
     extract::{Path, Request, State},
     response::{IntoResponse, Response},
-    routing::any,
+    routing::{any, get, post},
 };
 use std::sync::Arc;
 
 pub fn routes() -> Router<Arc<api::State>> {
-    Router::new().route("/local/{agent}/v1/{*path}", any(relay))
+    Router::new()
+        .route("/local/{agent}/v1/{*path}", any(relay))
+        .route("/api/local/runtime", get(runtime))
+        .route("/api/local/hardware", get(hardware))
+        .route("/api/local/runtime/unload", post(unload))
+}
+
+async fn unload(State(s): State<Arc<api::State>>) -> Response {
+    match s.chats.local.unload_idle().await {
+        Ok(()) => axum::Json(s.chats.local.snapshot()).into_response(),
+        Err(gathr::Error::Refused(message)) => (
+            StatusCode::CONFLICT,
+            axum::Json(serde_json::json!({"error":message})),
+        )
+            .into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+async fn runtime(State(s): State<Arc<api::State>>) -> axum::Json<serde_json::Value> {
+    axum::Json(s.chats.local.snapshot())
+}
+async fn hardware() -> Response {
+    match tokio::task::spawn_blocking(gathr::local::runtime_hardware::detect).await {
+        Ok(hardware) => axum::Json(hardware).into_response(),
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
+pub async fn events(chats: Arc<crate::chats::Chats>) {
+    let mut events = chats.local.events();
+    loop {
+        chats.publish(events.borrow_and_update().clone());
+        if events.changed().await.is_err() {
+            break;
+        }
+    }
 }
 
 async fn relay(

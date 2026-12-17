@@ -1,5 +1,5 @@
 //! Streaming transport for an authenticated agent's local provider.
-use super::runtime_pool::{ModelPin, Pool, strict};
+use super::runtime_pool::{ModelPin, Pool, RequestSlot, strict};
 use super::runtime_tools::Tools;
 use axum::body::{Body, Bytes, HttpBody};
 use axum::http::{Request, Response, StatusCode, header};
@@ -9,7 +9,6 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use tokio::net::TcpStream;
-use tokio::sync::OwnedSemaphorePermit;
 
 /// The route authenticates the engine token and matches its agent before calling this.
 /// Only Responses and model discovery are reachable; discovery never loads weights.
@@ -165,7 +164,7 @@ struct Stream {
 }
 struct RequestHold {
     _pin: Arc<ModelPin>,
-    _permit: Option<OwnedSemaphorePermit>,
+    _permit: Option<RequestSlot>,
 }
 impl HttpBody for Stream {
     type Data = Bytes;

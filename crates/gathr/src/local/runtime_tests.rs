@@ -56,6 +56,7 @@ async fn shared_pins_relay_and_pause() {
         .await
         .unwrap();
     assert_eq!(first.server().pid(), second.server().pid());
+    assert_eq!(pool.snapshot()["state"], "ready");
     let port = first
         .server()
         .base_url()
@@ -82,6 +83,7 @@ async fn shared_pins_relay_and_pause() {
     .await
     .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(pool.snapshot()["state"], "generating");
     let mut stream = response.into_body();
     let first_frame = tokio::time::timeout(
         Duration::from_secs(90),
@@ -107,6 +109,14 @@ async fn shared_pins_relay_and_pause() {
     .await
     .unwrap();
     assert!(std::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).is_err());
+    let mut events = pool.events();
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        events.wait_for(|event| event["state"] == "stopped"),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     let ended = std::future::poll_fn(|cx| Pin::new(&mut stream).poll_frame(cx)).await;
     assert!(ended.is_none());
     drop(stream);

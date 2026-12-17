@@ -27,6 +27,7 @@ pub struct Pool {
     idle_timeout: Option<Duration>,
     idle_generation: AtomicU64,
     pin_ready: tokio::sync::Notify,
+    events: watch::Sender<serde_json::Value>,
 }
 impl Pool {
     pub fn new(pauses: Vec<Pause>, idle_timeout: Option<Duration>) -> Arc<Self> {
@@ -39,11 +40,24 @@ impl Pool {
             idle_timeout,
             idle_generation: AtomicU64::new(0),
             pin_ready: tokio::sync::Notify::new(),
+            events: watch::channel(
+                serde_json::json!({"type":"local", "state":"stopped", "paused":[]}),
+            )
+            .0,
         })
     }
     pub fn set_pauses(self: &Arc<Self>, pauses: Vec<Pause>) {
         let stopped = strict(&pauses);
         self.pauses.send_replace(pauses);
+        let paused: Vec<_> = self
+            .pauses
+            .borrow()
+            .iter()
+            .filter(|p| p.scope == "local")
+            .map(|p| serde_json::json!({"reason":p.target, "stopped":p.stopped}))
+            .collect();
+        self.events
+            .send_modify(|event| event["paused"] = paused.into());
         if stopped {
             let pool = self.clone();
             tokio::spawn(async move {
@@ -55,11 +69,26 @@ impl Pool {
                     let _ = model.server.stop().await;
                 }
                 *loaded = None;
+                pool.state("stopped");
             });
         }
     }
     pub fn pause_changes(&self) -> watch::Receiver<Vec<Pause>> {
         self.pauses.subscribe()
+    }
+    pub fn events(&self) -> watch::Receiver<serde_json::Value> {
+        self.events.subscribe()
+    }
+    pub fn snapshot(&self) -> serde_json::Value {
+        self.events.borrow().clone()
+    }
+    fn state(&self, state: &str) {
+        self.events.send_modify(|event| {
+            event["state"] = state.into();
+            if matches!(state, "stopped" | "sleeping" | "failed") {
+                event["pid"] = serde_json::Value::Null;
+            }
+        });
     }
     pub fn active(&self, agent: &str) -> Option<Arc<ModelPin>> {
         self.pins.lock().expect("pins lock").get(agent)?.upgrade()
@@ -108,13 +137,29 @@ impl Pool {
                     old.server.stop().await?;
                 }
                 *write = None;
-                let server = Server::start(
+                self.events.send_modify(|event| {
+                    event["state"] = "loading".into();
+                    event["model_path"] = launch.model.to_string_lossy().as_ref().into();
+                    event["context"] = launch.context.into();
+                });
+                let server = match Server::start(
                     &launch.executable,
                     &launch.model,
                     launch.context,
                     Duration::from_secs(120),
                 )
-                .await?;
+                .await
+                {
+                    Ok(server) => server,
+                    Err(error) => {
+                        self.state("failed");
+                        return Err(error);
+                    }
+                };
+                self.events.send_modify(|event| {
+                    event["state"] = "ready".into();
+                    event["pid"] = server.pid().into();
+                });
                 *write = Some(Loaded { launch, server });
                 loaded = tokio::sync::OwnedRwLockWriteGuard::downgrade(write);
             }
@@ -135,7 +180,15 @@ impl Pool {
         let mut changed = self.pauses.subscribe();
         tokio::select! {
             biased;
-            _ = changed.wait_for(|p| admission(p).is_err()) => Err(Error::Refused("Local models are paused".into())),
+            _ = changed.wait_for(|p| admission(p).is_err()) => {
+                self.events.send_modify(|event| {
+                    if event["state"] == "loading" {
+                        event["state"] = "stopped".into();
+                        event["pid"] = serde_json::Value::Null;
+                    }
+                });
+                Err(Error::Refused("Local models are paused".into()))
+            },
             result = prepare => result,
         }
     }
@@ -145,10 +198,23 @@ impl Pool {
             model.server.stop().await?;
         }
         *loaded = None;
+        self.state("stopped");
+        Ok(())
+    }
+    pub async fn unload_idle(&self) -> Result<(), Error> {
+        let mut loaded = self
+            .loaded
+            .try_write()
+            .map_err(|_| Error::Refused("Local model is in use".into()))?;
+        if let Some(model) = loaded.as_mut() {
+            model.server.stop().await?;
+        }
+        *loaded = None;
+        self.state("stopped");
         Ok(())
     }
     /// Only pinned turns reach this method. Finish-current-work leaves them eligible.
-    pub async fn request_slot(&self) -> Result<OwnedSemaphorePermit, Error> {
+    pub async fn request_slot(self: &Arc<Self>) -> Result<RequestSlot, Error> {
         let mut pauses = self.pauses.subscribe();
         if strict(&pauses.borrow()) {
             return Err(Error::Refused("Local models are stopped".into()));
@@ -161,7 +227,27 @@ impl Pool {
         if strict(&pauses.borrow()) {
             return Err(Error::Refused("Local models are stopped".into()));
         }
-        Ok(permit)
+        self.state("generating");
+        Ok(RequestSlot {
+            permit: Some(permit),
+            pool: Arc::downgrade(self),
+        })
+    }
+}
+pub struct RequestSlot {
+    permit: Option<OwnedSemaphorePermit>,
+    pool: Weak<Pool>,
+}
+impl Drop for RequestSlot {
+    fn drop(&mut self) {
+        self.permit.take();
+        if let Some(pool) = self.pool.upgrade() {
+            pool.events.send_modify(|event| {
+                if event["state"] == "generating" {
+                    event["state"] = "ready".into();
+                }
+            });
+        }
     }
 }
 pub fn strict(pauses: &[Pause]) -> bool {
@@ -209,6 +295,7 @@ impl Drop for ModelPin {
                 return;
             }
             *loaded = None;
+            pool.state("sleeping");
         });
     }
 }
