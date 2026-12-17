@@ -1,5 +1,30 @@
 use super::*;
 
+#[test]
+fn local_pause_migration_preserves_existing_reasons() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    for sql in &MIGRATIONS[..101] {
+        conn.execute_batch(sql).unwrap();
+    }
+    conn.execute_batch(
+        "PRAGMA user_version = 101;
+         INSERT INTO pauses VALUES ('app', '', 12, 34, 1);
+         INSERT INTO pauses VALUES ('chat', 'example', 56, NULL, 0);",
+    )
+    .unwrap();
+    migrate(&mut conn).unwrap();
+    let rows = crate::pauses::list(&conn).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].since_us, 12);
+    assert_eq!(rows[0].quiet_us, Some(34));
+    assert!(rows[0].stopped);
+    assert_eq!(rows[1].target, "example");
+    assert_eq!(rows[1].quiet_us, None);
+    crate::pauses::pause(&conn, "local", "manual", false, "test").unwrap();
+    migrate(&mut conn).unwrap();
+    assert_eq!(crate::pauses::list(&conn).unwrap().len(), 3);
+}
+
 pub(super) fn temp_db(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("gathr-db-{name}-{}", crate::ids::span_id()));
     std::fs::create_dir_all(&dir).unwrap();

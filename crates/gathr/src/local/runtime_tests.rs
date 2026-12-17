@@ -1,0 +1,94 @@
+use super::{
+    runtime_pool::{Launch, Pool},
+    runtime_relay,
+};
+use crate::pauses::Pause;
+use axum::{
+    body::{Body, HttpBody},
+    http::{Request, StatusCode},
+};
+use std::{path::PathBuf, pin::Pin, time::Duration};
+
+fn pause(stopped: bool) -> Vec<Pause> {
+    vec![Pause {
+        scope: "local".into(),
+        target: "manual".into(),
+        since_us: 1,
+        quiet_us: None,
+        stopped,
+    }]
+}
+
+#[tokio::test]
+async fn draining_keeps_slots_available_and_strict_pause_blocks_them() {
+    let pool = Pool::new(Vec::new(), None);
+    pool.set_pauses(pause(false));
+    drop(pool.request_slot().await.unwrap());
+    pool.set_pauses(pause(true));
+    assert!(pool.request_slot().await.is_err());
+    pool.set_pauses(Vec::new());
+    drop(pool.request_slot().await.unwrap());
+    let response = runtime_relay::forward(
+        pool,
+        "example",
+        "/chat/completions",
+        Request::new(Body::empty()),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+#[ignore = "needs an explicitly selected runtime and model; runs synthetic inference"]
+async fn shared_pins_relay_and_pause() {
+    let launch = Launch {
+        executable: PathBuf::from(std::env::var_os("GATHR_TEST_LOCAL_RUNTIME").expect("runtime")),
+        model: PathBuf::from(std::env::var_os("GATHR_TEST_LOCAL_MODEL").expect("model")),
+        context: 512,
+    };
+    let pool = Pool::new(Vec::new(), None);
+    let first = pool
+        .pin("one".into(), "turn-one".into(), launch.clone())
+        .await
+        .unwrap();
+    let second = pool
+        .pin("two".into(), "turn-two".into(), launch.clone())
+        .await
+        .unwrap();
+    assert_eq!(first.server().pid(), second.server().pid());
+    pool.set_pauses(pause(false));
+    assert!(
+        pool.pin("three".into(), "turn-three".into(), launch)
+            .await
+            .is_err()
+    );
+    let body = serde_json::json!({"model":"local", "input":"Count from one to twenty.", "max_output_tokens":64, "stream":true});
+    let request = Request::builder()
+        .method("POST")
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let response = tokio::time::timeout(
+        Duration::from_secs(90),
+        runtime_relay::forward(pool.clone(), "one", "/responses", request),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut stream = response.into_body();
+    let first_frame = tokio::time::timeout(
+        Duration::from_secs(90),
+        std::future::poll_fn(|cx| Pin::new(&mut stream).poll_frame(cx)),
+    )
+    .await
+    .unwrap();
+    assert!(first_frame.unwrap().is_ok());
+    pool.set_pauses(pause(true));
+    let ended = std::future::poll_fn(|cx| Pin::new(&mut stream).poll_frame(cx)).await;
+    assert!(ended.is_none());
+    drop(stream);
+    assert!(pool.request_slot().await.is_err());
+    drop(first);
+    drop(second);
+    pool.unload().await.unwrap();
+}

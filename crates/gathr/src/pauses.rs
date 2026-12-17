@@ -14,9 +14,9 @@ pub const AFTER_RESET_US: i64 = 30_000_000;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Pause {
-    /// `app` or `chat`.
+    /// `app`, `chat`, or `local`.
     pub scope: String,
-    /// The chat's id; empty for the app.
+    /// The chat's id, a local pause reason, or empty for the app.
     pub target: String,
     pub since_us: i64,
     /// When the service said nothing in it runs any more.
@@ -31,6 +31,15 @@ pub fn holding<'a>(pauses: &'a [Pause], chat: &str) -> Option<&'a Pause> {
     pauses
         .iter()
         .find(|p| p.scope == "app" || (p.scope == "chat" && p.target == chat))
+}
+
+/// Local admission checks this before the person's message exemption. A strict reason wins
+/// while any reason remains; clearing one reason cannot resume another.
+pub fn local_holding(pauses: &[Pause]) -> Option<&Pause> {
+    pauses
+        .iter()
+        .filter(|p| p.scope == "local")
+        .max_by_key(|p| p.stopped)
 }
 
 fn refused(why: impl Into<String>) -> Error {
@@ -56,10 +65,20 @@ pub fn list(conn: &Connection) -> Result<Vec<Pause>, Error> {
 /// Checks the scope names something that exists: the app takes no target.
 fn checked(conn: &Connection, scope: &str, target: &str) -> Result<(), Error> {
     let sql = match scope {
+        "local"
+            if target == "manual"
+                || target == "battery"
+                || target
+                    .strip_prefix("app:")
+                    .is_some_and(|exe| !exe.trim().is_empty()) =>
+        {
+            return Ok(());
+        }
+        "local" => return Err(refused("local pause needs a manual, battery or app reason")),
         "app" if target.is_empty() => return Ok(()),
         "app" => return Err(refused("the app's pause takes no target")),
         "chat" => "SELECT 1 FROM chats WHERE id = ?1",
-        _ => return Err(refused("scope is app or chat")),
+        _ => return Err(refused("scope is app, chat or local")),
     };
     let found: Option<i64> = conn.query_row(sql, [target], |r| r.get(0)).optional()?;
     match found {
@@ -160,7 +179,10 @@ pub fn resume(conn: &Connection, scope: &str, target: &str, trace: &str) -> Resu
 
 /// Turns still running and background commands still open in the scope: whose, and where.
 pub fn running(conn: &Connection, p: &Pause) -> Result<Value, Error> {
-    let scoped = "(?1 = 'app' OR (?1 = 'chat' AND t.chat_id = ?2))";
+    let scoped = "(?1 = 'app' OR (?1 = 'chat' AND t.chat_id = ?2)
+        OR (?1 = 'local' AND EXISTS (
+            SELECT 1 FROM agents a JOIN accounts ac ON ac.id = a.account_id
+            WHERE a.id = t.agent_id AND ac.kind = 'local')))";
     let mut turns = conn.prepare_cached(&format!(
         "SELECT t.id, t.chat_id, t.agent_id FROM turns t WHERE t.status = 'running' AND {scoped}"
     ))?;
@@ -318,6 +340,23 @@ mod tests {
         assert!(holding(&chat, "c1").is_some());
         assert!(holding(&chat, "c2").is_none());
         assert!(holding(&[pause_of("app", "")], "c9").is_some());
+    }
+
+    #[test]
+    fn local_reasons_clear_independently_and_do_not_hold_cloud_chats() {
+        let conn = db();
+        pause(&conn, "local", "manual", true, "tr").unwrap();
+        pause(&conn, "local", "app:example.exe", false, "tr").unwrap();
+        pause(&conn, "local", "battery", false, "tr").unwrap();
+        let pauses = list(&conn).unwrap();
+        assert!(local_holding(&pauses).unwrap().stopped);
+        assert!(holding(&pauses, "c1").is_none());
+        resume(&conn, "local", "app:example.exe", "tr").unwrap();
+        resume(&conn, "local", "battery", "tr").unwrap();
+        assert!(local_holding(&list(&conn).unwrap()).unwrap().stopped);
+        resume(&conn, "local", "manual", "tr").unwrap();
+        assert!(local_holding(&list(&conn).unwrap()).is_none());
+        assert!(pause(&conn, "local", "app:", false, "tr").is_err());
     }
 
     fn db() -> Connection {

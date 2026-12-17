@@ -41,6 +41,7 @@ pub mod ids;
 pub mod in_hand;
 pub mod launch;
 pub mod likes;
+pub mod local;
 pub mod memory;
 pub mod notice;
 pub mod nudge;

@@ -22,6 +22,7 @@ mod documents;
 mod files;
 mod github;
 mod likes;
+mod local;
 mod logs;
 mod memory;
 mod mentions;
