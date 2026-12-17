@@ -18,6 +18,9 @@ Gathr is an open-source desktop app for working with your own AI agents, from di
 - **No assumptions.** A fact you state or build on (how a tool, an engine or a library behaves, what a file says, what a number is) is checked first: in the code, the current docs, or by running it. What can't be checked is said plainly as not verified.
 - **Done means used.** Run it and use what changed the way a person will. Say plainly what you couldn't run.
 - **A database change** is a new numbered file in `crates/gathr/migrations/`, never an edit to a released one. It is tried on a copy of the owner's data before they update, and its pull request says it carries one.
+- **The vault holds what the team learned.** The owner's notes vault, read through the `vault` tool, keeps the
+  project's decisions, what failed, known bugs and where work stands. Search it before a task that touches earlier
+  work. Only a chat's lead writes to it, after a teammate checks the change; old facts are replaced, not piled up.
 - **Keep this page short.** A rule is added here only at the owner's word.
 
 ## Safety
