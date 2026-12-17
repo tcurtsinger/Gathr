@@ -362,7 +362,12 @@ export function RoomView(props: Props) {
               )
             }
             after={unsent.map((u) => (
-              <NotSent key={u.id} unsent={u} onRetry={() => send(u.text, u.agent, u.picks, u.files, u)} />
+              <NotSent
+                key={u.id}
+                unsent={u}
+                onRetry={() => send(u.text, u.agent, u.picks, u.files, u)}
+                onRemove={() => onUnsent((list) => list.filter((f) => f.id !== u.id))}
+              />
             ))}
           >
             {chat.archived ? (
@@ -448,8 +453,12 @@ export function RoomView(props: Props) {
   );
 }
 
-/** A message the service didn't take: the person's own bubble, dimmed where it would be, with Retry; told too. */
-function NotSent({ unsent: u, onRetry }: { unsent: Unsent; onRetry: () => void }) {
+/**
+ * A message the service didn't take: the person's own bubble, dimmed where it would be, with Remove and Retry (the
+ * owner, 2026-12-17: one a retry can't send was stuck there until the window closed); told too.
+ */
+function NotSent(props: { unsent: Unsent; onRetry: () => void; onRemove: () => void }) {
+  const { unsent: u, onRetry, onRemove } = props;
   useCard(u.failure, { label: 'Retry', run: onRetry });
   const tiles = !!u.files?.length && (
     <FileTiles>
@@ -469,9 +478,14 @@ function NotSent({ unsent: u, onRetry }: { unsent: Unsent; onRetry: () => void }
       ) : (
         <div className="room-you-files">{tiles}</div>
       )}
-      <Button type="button" variant="ghost" size="xs" onClick={onRetry}>
-        Retry
-      </Button>
+      <span className="room-unsent-acts">
+        <Button type="button" variant="ghost" size="xs" onClick={onRemove}>
+          Remove
+        </Button>
+        <Button type="button" variant="ghost" size="xs" onClick={onRetry}>
+          Retry
+        </Button>
+      </span>
     </div>
   );
 }
