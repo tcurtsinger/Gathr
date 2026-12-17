@@ -74,7 +74,8 @@ async fn choices(s: &Arc<State>, trace: &str) -> Vec<Choice> {
 /// The account's models, none while it is signed out or its engine doesn't answer. Antigravity has no
 /// one-shot run Gathr has tried, so it names no chat.
 async fn of(s: &State, trace: &str, account: Account) -> Vec<Choice> {
-    if account.engine == "antigravity" {
+    // A local model is never the background's: its account sends nothing off this computer.
+    if account.engine == "antigravity" || account.local() {
         return Vec::new();
     }
     let login = s.chats.login_status(&account.folder(&s.data)).await.0;
@@ -120,10 +121,35 @@ async fn model(s: &Arc<State>, trace: &str) -> Option<Choice> {
 
 /// After the person's message `message` is saved: names the chat when it was its first, apart from
 /// the send, which it never holds back.
-pub fn after_send(s: &Arc<State>, chat: &str, message: &str, trace: &str) {
+/// `to` is the agents it went to; one sent only to local models keeps its first line, since naming
+/// it would send the words to another model.
+pub fn after_send(s: &Arc<State>, chat: &str, message: &str, to: Vec<String>, trace: &str) {
     let (s, chat, message) = (s.clone(), chat.to_string(), message.to_string());
     let trace = trace.to_string();
-    tokio::spawn(async move { name(&s, &chat, &message, &trace).await });
+    tokio::spawn(async move {
+        let fallback = s.chats.account();
+        let local = s.writer.call(move |c| local_only(c, &to, fallback)).await;
+        if !matches!(local, Some(Ok(true))) {
+            name(&s, &chat, &message, &trace).await;
+        }
+    });
+}
+
+/// Whether every agent in `to` runs on a local account; with none, the chats' account does.
+fn local_only(
+    conn: &mut rusqlite::Connection,
+    to: &[String],
+    fallback: Option<String>,
+) -> Result<bool, gathr::Error> {
+    let accounts: Vec<String> = match to.is_empty() {
+        true => fallback.into_iter().collect(),
+        false => (to.iter().map(|id| gathr::agents::get(conn, id)))
+            .filter_map(|a| a.transpose().map(|a| a.map(|a| a.account)))
+            .collect::<Result<_, _>>()?,
+    };
+    let kinds = (accounts.iter().map(|id| gathr::accounts::get(conn, id)))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(!kinds.is_empty() && kinds.iter().all(|a| a.as_ref().is_some_and(|a| a.local())))
 }
 
 async fn name(s: &Arc<State>, chat: &str, message: &str, trace: &str) {

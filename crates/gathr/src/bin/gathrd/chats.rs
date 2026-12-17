@@ -653,6 +653,17 @@ impl Chats {
     pub async fn login_status(&self, folder: &Path) -> (Login, Option<i64>) {
         let folder = folder.to_path_buf();
         if folder.file_name().is_some_and(|n| n == "codex") {
+            // A local account has no sign-in: its folder's parent is named by its id.
+            let id = folder.parent().and_then(Path::file_name);
+            let id = id.map(|n| n.to_string_lossy().into_owned());
+            let read = self
+                .writer
+                .call(move |conn| accounts::get(conn, &id.unwrap_or_default()));
+            if let Some(Ok(Some(account))) = read.await
+                && account.local()
+            {
+                return (Login::SignedIn, None);
+            }
             return (gathr::codex::login::status(&folder), None);
         }
         if antigravity(&folder) {

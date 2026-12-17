@@ -23,6 +23,7 @@ mod files;
 mod github;
 mod likes;
 mod local;
+mod local_models;
 mod logs;
 mod memory;
 mod mentions;

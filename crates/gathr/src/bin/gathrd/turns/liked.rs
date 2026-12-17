@@ -15,13 +15,13 @@ use crate::chats::Failed;
 
 impl Task {
     /// The running turn a message to `agent` in `chat` goes into: that chat's, not stopping or
-    /// compacting, and with no update about to stop it (0032).
+    /// compacting, and with no update about to stop it (0032) or local pause holding it.
     pub(super) fn steerable(&self, chat: &str, agent: Option<&str>) -> Option<Ids> {
         self.turn
             .as_ref()
             .filter(|t| !t.stopping && t.ids.chat == chat && t.ids.agent.as_deref() == agent)
             .filter(|t| !self.compactions.contains(&t.ids.turn))
-            .filter(|_| self.chats.updating().is_none())
+            .filter(|_| self.chats.updating().is_none() && !self.local_paused())
             .map(|t| t.ids.clone())
     }
 
