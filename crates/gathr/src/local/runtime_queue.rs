@@ -1,30 +1,59 @@
 use super::runtime_pool::{Launch, ModelPin, Pool};
-use crate::Error;
+use crate::{Error, data::DataDir};
 use std::{
     collections::{HashMap, VecDeque},
-    sync::Arc,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use tokio::sync::watch;
 
 type Key = (String, String);
+#[derive(Clone)]
+pub struct ModelRequest {
+    pub data: DataDir,
+    pub files: Vec<PathBuf>,
+    pub bytes: u64,
+    pub metadata: serde_json::Value,
+    pub profile: serde_json::Value,
+    pub model_id: String,
+}
+#[derive(Clone)]
+enum Preparation {
+    Launch(Launch),
+    Model(ModelRequest),
+}
 struct Entry {
-    launch: Launch,
-    cancel: watch::Sender<bool>,
+    revoked: Arc<AtomicBool>,
+    number: u64,
+    configuration: String,
+    prepare: Preparation,
     result: Option<Result<Arc<ModelPin>, String>>,
+}
+struct Current {
+    number: u64,
+    configuration: String,
+    cancel: watch::Sender<bool>,
 }
 #[derive(Default)]
 pub(super) struct Queue {
-    order: VecDeque<Key>,
+    order: VecDeque<(Key, u64)>,
     entries: HashMap<Key, Entry>,
     worker: bool,
-    current: Option<Key>,
+    current: Option<Current>,
+    next: u64,
 }
 
 impl Pool {
     pub(super) fn cancel_pending(&self) {
         let mut queue = self.queue.lock().expect("runtime queue");
+        if let Some(current) = &queue.current {
+            current.cancel.send_replace(true);
+        }
         for entry in queue.entries.values() {
-            entry.cancel.send_replace(true);
+            entry.revoked.store(true, Ordering::Release);
         }
         queue.order.clear();
         queue.entries.clear();
@@ -37,23 +66,40 @@ impl Pool {
         turn: String,
         launch: Launch,
     ) -> Result<Option<Arc<ModelPin>>, Error> {
+        let configuration = launch
+            .identity
+            .clone()
+            .unwrap_or_else(|| serde_json::to_string(&launch).expect("launch"));
+        self.register(agent, turn, configuration, Preparation::Launch(launch))
+    }
+    /// Both hardware resolution and loading stay outside the turn command loop.
+    pub fn try_pin_model(
+        self: &Arc<Self>,
+        agent: String,
+        turn: String,
+        request: ModelRequest,
+    ) -> Result<Option<Arc<ModelPin>>, Error> {
+        let configuration = super::runtime_launch::identity(
+            &request.data,
+            &request.files,
+            request.bytes,
+            &request.metadata,
+            &request.profile,
+        );
+        self.register(agent, turn, configuration, Preparation::Model(request))
+    }
+    fn register(
+        self: &Arc<Self>,
+        agent: String,
+        turn: String,
+        configuration: String,
+        prepare: Preparation,
+    ) -> Result<Option<Arc<ModelPin>>, Error> {
         super::runtime::admission(&self.pause_changes().borrow())?;
-        if let Some(pin) = self.active(&agent)
-            && pin.turn == turn
-        {
-            self.queue
-                .lock()
-                .expect("runtime queue")
-                .entries
-                .remove(&(agent, turn));
-            return Ok(Some(pin));
-        }
         let key = (agent, turn);
         let mut queue = self.queue.lock().expect("runtime queue");
         if let Some(entry) = queue.entries.get_mut(&key) {
-            if entry.launch.identity != launch.identity
-                || (entry.launch.identity.is_none() && entry.launch != launch)
-            {
+            if entry.configuration != configuration {
                 return Err(Error::Refused(
                     "Queued local configuration changed; cancel it before retrying".into(),
                 ));
@@ -64,15 +110,24 @@ impl Pool {
             }
             return Ok(None);
         }
+        if let Some(pin) = self.active(&key.0)
+            && pin.turn == key.1
+        {
+            return Ok(Some(pin));
+        }
+        queue.next = queue.next.wrapping_add(1);
+        let number = queue.next;
         queue.entries.insert(
             key.clone(),
             Entry {
-                launch,
-                cancel: watch::channel(false).0,
+                revoked: Arc::new(AtomicBool::new(false)),
+                number,
+                configuration,
+                prepare,
                 result: None,
             },
         );
-        queue.order.push_back(key);
+        queue.order.push_back((key, number));
         if !queue.worker {
             queue.worker = true;
             let pool = self.clone();
@@ -84,48 +139,80 @@ impl Pool {
         self.notify_change();
         Ok(None)
     }
-
     pub fn cancel(&self, agent: &str, turn: &str) {
+        if let Some(pin) = self.active(agent)
+            && pin.turn == turn
+        {
+            pin.revoke();
+        }
         let key = (agent.to_owned(), turn.to_owned());
         let mut queue = self.queue.lock().expect("runtime queue");
-        queue.order.retain(|candidate| *candidate != key);
+        queue.order.retain(|(candidate, _)| *candidate != key);
         if let Some(entry) = queue.entries.remove(&key) {
-            let shared = queue.current.as_ref() == Some(&key)
-                && queue
-                    .order
-                    .front()
-                    .and_then(|next| queue.entries.get(next))
-                    .is_some_and(|next| next.launch == entry.launch);
-            if !shared {
-                entry.cancel.send_replace(true);
+            entry.revoked.store(true, Ordering::Release);
+        }
+        if let Some(current) = &queue.current {
+            let original_waits = queue
+                .entries
+                .values()
+                .any(|entry| entry.number == current.number);
+            let next_shares = queue
+                .order
+                .front()
+                .and_then(|(key, _)| queue.entries.get(key))
+                .is_some_and(|entry| entry.configuration == current.configuration);
+            if !original_waits && !next_shares {
+                current.cancel.send_replace(true);
             }
-            drop(entry);
         }
         drop(queue);
         self.notify_change();
     }
-
-    pub(super) fn registered(&self, agent: &str, turn: Option<&str>) -> Option<String> {
+    pub(super) fn registered(
+        &self,
+        agent: &str,
+        expected: Option<&(String, u64)>,
+    ) -> Option<(String, u64)> {
         self.queue
             .lock()
             .expect("runtime queue")
             .entries
-            .keys()
-            .find(|(a, t)| a == agent && turn.is_none_or(|expected| expected == t))
-            .map(|(_, turn)| turn.clone())
+            .iter()
+            .find(|((a, t), entry)| {
+                a == agent
+                    && expected.is_none_or(|(turn, number)| turn == t && *number == entry.number)
+            })
+            .map(|((_, turn), entry)| (turn.clone(), entry.number))
     }
-
     async fn drive(self: Arc<Self>) {
         loop {
             let next = {
                 let mut queue = self.queue.lock().expect("runtime queue");
                 match queue.order.front().cloned() {
-                    Some(key) => {
-                        queue.current = Some(key.clone());
-                        queue
+                    Some((key, number)) => {
+                        let item = queue
                             .entries
                             .get(&key)
-                            .map(|entry| (key, entry.launch.clone(), entry.cancel.clone()))
+                            .filter(|entry| entry.number == number)
+                            .map(|entry| {
+                                (
+                                    entry.configuration.clone(),
+                                    entry.prepare.clone(),
+                                    entry.revoked.clone(),
+                                )
+                            });
+                        if let Some((configuration, prepare, revoked)) = item {
+                            let cancel = watch::channel(false).0;
+                            queue.current = Some(Current {
+                                number,
+                                configuration,
+                                cancel: cancel.clone(),
+                            });
+                            Some((key, number, prepare, cancel, revoked))
+                        } else {
+                            queue.order.pop_front();
+                            None
+                        }
                     }
                     None => {
                         queue.worker = false;
@@ -134,22 +221,55 @@ impl Pool {
                     }
                 }
             };
-            let Some((key, launch, keep_alive)) = next else {
+            let Some((key, number, prepare, keep_alive, revoked)) = next else {
                 continue;
             };
             let mut cancelled = keep_alive.subscribe();
+            let load = async {
+                let launch = match prepare {
+                    Preparation::Launch(launch) => launch,
+                    Preparation::Model(request) => {
+                        let mut launch = self
+                            .resolve(
+                                request.data,
+                                request.files,
+                                request.bytes,
+                                request.metadata,
+                                request.profile,
+                            )
+                            .await?;
+                        launch.model_id = Some(request.model_id);
+                        launch
+                    }
+                };
+                self.pin_attempt(
+                    key.0.clone(),
+                    key.1.clone(),
+                    launch,
+                    Some((number, revoked)),
+                )
+                .await
+            };
             let result = tokio::select! {
                 biased;
                 _ = cancelled.wait_for(|cancelled| *cancelled) => None,
-                result = self.pin(key.0.clone(), key.1.clone(), launch) => Some(result.map_err(|e| e.to_string())),
+                result = load => Some(result.map_err(|error| error.to_string())),
             };
             let mut queue = self.queue.lock().expect("runtime queue");
-            queue.order.retain(|candidate| *candidate != key);
+            queue
+                .order
+                .retain(|(candidate, attempt)| *candidate != key || *attempt != number);
             queue.current = None;
-            if super::runtime::admission(&self.pause_changes().borrow()).is_err() {
-                queue.entries.remove(&key);
-            } else if let Some(entry) = queue.entries.get_mut(&key) {
-                entry.result = result;
+            if queue
+                .entries
+                .get(&key)
+                .is_some_and(|entry| entry.number == number)
+            {
+                if super::runtime::admission(&self.pause_changes().borrow()).is_err() {
+                    queue.entries.remove(&key);
+                } else if let Some(entry) = queue.entries.get_mut(&key) {
+                    entry.result = result;
+                }
             }
             drop(queue);
             self.notify_change();

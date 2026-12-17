@@ -6,6 +6,7 @@ use axum::http::{Request, Response, StatusCode, header};
 use hyper::body::{Frame, Incoming};
 use hyper_util::rt::TokioIo;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use tokio::net::TcpStream;
@@ -14,7 +15,7 @@ use tokio::net::TcpStream;
 /// Only Responses and model discovery are reachable; discovery never loads weights.
 pub async fn forward(
     pool: Arc<Pool>,
-    agent: &str,
+    pin: Arc<ModelPin>,
     path: &str,
     mut request: Request<Body>,
 ) -> Response<Body> {
@@ -24,11 +25,17 @@ pub async fn forward(
     ) {
         return empty(StatusCode::NOT_FOUND);
     }
-    let Some(pin) = pool.active(agent) else {
+    let revoked = pin.revocation();
+    if revoked.load(Ordering::Acquire) {
         return empty(StatusCode::SERVICE_UNAVAILABLE);
-    };
+    }
     let permit = if path == "/responses" {
-        match pool.request_slot().await {
+        let slot = tokio::select! {
+            biased;
+            _ = cancelled(&pool, &revoked) => return empty(StatusCode::SERVICE_UNAVAILABLE),
+            slot = pool.request_slot() => slot,
+        };
+        match slot {
             Ok(permit) => Some(permit),
             Err(_) => return empty(StatusCode::SERVICE_UNAVAILABLE),
         }
@@ -38,10 +45,9 @@ pub async fn forward(
     let mut tools = Tools::default();
     if path == "/responses" {
         let (mut parts, body) = request.into_parts();
-        let mut pause = pool.pause_changes();
         let bytes = tokio::select! {
             biased;
-            _ = pause.wait_for(|p| strict(p)) => return empty(StatusCode::SERVICE_UNAVAILABLE),
+            _ = cancelled(&pool, &revoked) => return empty(StatusCode::SERVICE_UNAVAILABLE),
             bytes = axum::body::to_bytes(body, usize::MAX) => bytes,
         };
         let Ok(bytes) = bytes else {
@@ -93,14 +99,15 @@ pub async fn forward(
             .parse()
             .expect("token"),
     );
-    let mut changes = pool.pause_changes();
     let answer = tokio::select! {
         biased;
-        _ = changes.wait_for(|p| strict(p)) => return empty(StatusCode::SERVICE_UNAVAILABLE),
+        _ = cancelled(&pool, &revoked) => return empty(StatusCode::SERVICE_UNAVAILABLE),
         answer = sender.send_request(request) => answer,
     };
+    let stop_pool = pool.clone();
+    let stop_token = revoked.clone();
     let stopped = Box::pin(async move {
-        let _ = changes.wait_for(|p| strict(p)).await;
+        cancelled(&stop_pool, &stop_token).await;
     });
     match answer {
         Ok(mut answer) => {
@@ -110,9 +117,9 @@ pub async fn forward(
             })));
             let release = held.clone();
             let upstream = abort.0.clone();
-            let mut pause = pool.pause_changes();
+            let stop_pool = pool.clone();
             let watcher = tokio::spawn(async move {
-                let _ = pause.wait_for(|p| strict(p)).await;
+                cancelled(&stop_pool, &revoked).await;
                 upstream.abort();
                 release.lock().expect("request hold").take();
             });
@@ -136,6 +143,19 @@ pub async fn forward(
             })
         }
         Err(_) => empty(StatusCode::BAD_GATEWAY),
+    }
+}
+
+async fn cancelled(pool: &Pool, revoked: &AtomicBool) {
+    let mut changes = pool.changes();
+    loop {
+        changes.borrow_and_update();
+        if revoked.load(Ordering::Acquire) || strict(&pool.pause_changes().borrow()) {
+            return;
+        }
+        if changes.changed().await.is_err() {
+            return;
+        }
     }
 }
 

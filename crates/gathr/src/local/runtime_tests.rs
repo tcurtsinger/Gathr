@@ -28,14 +28,6 @@ async fn draining_keeps_slots_available_and_strict_pause_blocks_them() {
     assert!(pool.request_slot().await.is_err());
     pool.set_pauses(Vec::new());
     drop(pool.request_slot().await.unwrap());
-    let response = runtime_relay::forward(
-        pool,
-        "example",
-        "/chat/completions",
-        Request::new(Body::empty()),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
@@ -46,6 +38,7 @@ async fn shared_pins_relay_and_pause() {
         model: PathBuf::from(std::env::var_os("GATHR_TEST_LOCAL_MODEL").expect("model")),
         context: 512,
         identity: None,
+        model_id: None,
         memory: Default::default(),
     };
     let pool = Pool::new(Vec::new(), None);
@@ -80,7 +73,7 @@ async fn shared_pins_relay_and_pause() {
         .unwrap();
     let response = tokio::time::timeout(
         Duration::from_secs(90),
-        runtime_relay::forward(pool.clone(), "one", "/responses", request),
+        runtime_relay::forward(pool.clone(), first.clone(), "/responses", request),
     )
     .await
     .unwrap();
@@ -128,6 +121,95 @@ async fn shared_pins_relay_and_pause() {
 struct StalledUpload(Option<tokio::sync::oneshot::Sender<()>>);
 
 #[tokio::test]
+#[ignore = "needs explicitly selected CPU runtime and model"]
+async fn replacement_reservation_survives_old_cleanup_and_last_cancel_stops_load() {
+    use super::runtime_pool::ModelRequest;
+    let request = ModelRequest {
+        data: crate::data::DataDir::new(std::env::temp_dir().join("local-runtime-unused")),
+        files: vec![PathBuf::from(
+            std::env::var_os("GATHR_TEST_LOCAL_MODEL").expect("model"),
+        )],
+        bytes: 0,
+        metadata: serde_json::Value::Null,
+        profile: serde_json::json!({"context":512}),
+        model_id: "fixture".into(),
+    };
+    let pool = Pool::new(Vec::new(), None);
+    let mut events = pool.events();
+    let mut changes = pool.changes();
+    assert!(
+        pool.try_pin_model("one".into(), "turn".into(), request.clone())
+            .unwrap()
+            .is_none()
+    );
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        events.wait_for(|event| event["state"] == "loading"),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    pool.set_pauses(pause(false));
+    pool.set_pauses(Vec::new());
+    assert!(
+        pool.try_pin_model("one".into(), "turn".into(), request.clone())
+            .unwrap()
+            .is_none()
+    );
+    let pin = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            changes.borrow_and_update();
+            if let Some(pin) = pool
+                .try_pin_model("one".into(), "turn".into(), request.clone())
+                .unwrap()
+            {
+                break pin;
+            }
+            changes.changed().await.unwrap();
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(pool.snapshot()["model_id"], "fixture");
+    drop(pin);
+    pool.cancel("one", "turn");
+    pool.unload().await.unwrap();
+
+    assert!(
+        pool.try_pin_model("two".into(), "two".into(), request.clone())
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        pool.try_pin_model("three".into(), "three".into(), request)
+            .unwrap()
+            .is_none()
+    );
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        events.wait_for(|event| event["state"] == "loading"),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    pool.cancel("two", "two");
+    pool.cancel("three", "three");
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        events.wait_for(|event| event["state"] == "stopped"),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), pool.unload())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(pool.active("two").is_none());
+    assert!(pool.active("three").is_none());
+}
+
+#[tokio::test]
 #[ignore = "needs an explicitly selected CPU runtime and model"]
 async fn cancelling_head_reservation_wakes_a_compatible_waiter() {
     let launch = Launch {
@@ -135,6 +217,7 @@ async fn cancelling_head_reservation_wakes_a_compatible_waiter() {
         model: PathBuf::from(std::env::var_os("GATHR_TEST_LOCAL_MODEL").expect("model")),
         context: 512,
         identity: None,
+        model_id: None,
         memory: Default::default(),
     };
     let pool = Pool::new(Vec::new(), None);
@@ -198,6 +281,7 @@ async fn strict_pause_cancels_stalled_upload_and_both_pins() {
         model: PathBuf::from(std::env::var_os("GATHR_TEST_LOCAL_MODEL").expect("model")),
         context: 512,
         identity: None,
+        model_id: None,
         memory: Default::default(),
     };
     let pool = Pool::new(Vec::new(), None);
@@ -220,7 +304,7 @@ async fn strict_pause_cancels_stalled_upload_and_both_pins() {
         .unwrap();
     let local = pool.clone();
     let upload = tokio::spawn(async move {
-        let result = runtime_relay::forward(local, "one", "/responses", request).await;
+        let result = runtime_relay::forward(local, route_pin.clone(), "/responses", request).await;
         drop(route_pin);
         result
     });

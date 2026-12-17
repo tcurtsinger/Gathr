@@ -3,18 +3,21 @@ use super::runtime::{Server, admission};
 use crate::{Error, pauses::Pause};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as SyncMutex, Weak};
 use std::time::Duration;
 use tokio::sync::{Mutex, OwnedRwLockReadGuard, OwnedSemaphorePermit, RwLock, Semaphore, watch};
 
-#[derive(Clone, PartialEq, Eq)]
+pub use super::runtime_queue::ModelRequest;
+
+#[derive(Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Launch {
     pub executable: PathBuf,
     pub model: PathBuf,
     pub context: u32,
     pub identity: Option<String>,
     pub memory: super::runtime::MemoryOptions,
+    pub model_id: Option<String>,
 }
 struct Loaded {
     launch: Launch,
@@ -135,7 +138,12 @@ impl Pool {
         });
     }
     pub fn active(&self, agent: &str) -> Option<Arc<ModelPin>> {
-        self.pins.lock().expect("pins lock").get(agent)?.upgrade()
+        self.pins
+            .lock()
+            .expect("pins lock")
+            .get(agent)?
+            .upgrade()
+            .filter(|pin| !pin.revoked.load(Ordering::Acquire))
     }
     pub async fn wait_active(&self, agent: &str) -> Option<Arc<ModelPin>> {
         if let Some(pin) = self.active(agent) {
@@ -152,10 +160,12 @@ impl Pool {
                 if let Some(pin) = self.active(agent) {
                     return registered
                         .as_ref()
-                        .is_none_or(|turn| *turn == pin.turn)
+                        .is_none_or(|(turn, attempt)| {
+                            *turn == pin.turn && pin.attempt == Some(*attempt)
+                        })
                         .then_some(pin);
                 }
-                if let Some(turn) = self.registered(agent, registered.as_deref()) {
+                if let Some(turn) = self.registered(agent, registered.as_ref()) {
                     if registered.is_none() {
                         deadline = tokio::time::Instant::now() + Duration::from_secs(120);
                         registered = Some(turn);
@@ -180,6 +190,15 @@ impl Pool {
         turn: String,
         launch: Launch,
     ) -> Result<Arc<ModelPin>, Error> {
+        self.pin_attempt(agent, turn, launch, None).await
+    }
+    pub(super) async fn pin_attempt(
+        self: &Arc<Self>,
+        agent: String,
+        turn: String,
+        launch: Launch,
+        attempt: Option<(u64, Arc<AtomicBool>)>,
+    ) -> Result<Arc<ModelPin>, Error> {
         let pauses = self.pauses.subscribe();
         admission(&pauses.borrow())?;
         let prepare = async {
@@ -203,6 +222,7 @@ impl Pool {
                     event["state"] = "loading".into();
                     event["model_path"] = launch.model.to_string_lossy().as_ref().into();
                     event["context"] = launch.context.into();
+                    event["model_id"] = launch.model_id.clone().into();
                 });
                 let _loading = Loading(self.events.clone());
                 let server = match Server::start(
@@ -233,6 +253,10 @@ impl Pool {
                 pool: Arc::downgrade(self),
                 agent: agent.clone(),
                 turn,
+                attempt: attempt.as_ref().map(|(number, _)| *number),
+                revoked: attempt
+                    .map(|(_, revoked)| revoked)
+                    .unwrap_or_else(|| Arc::new(AtomicBool::new(false))),
             });
             self.pins
                 .lock()
@@ -332,12 +356,20 @@ pub fn strict(pauses: &[Pause]) -> bool {
     pauses.iter().any(|p| p.scope == "local" && p.stopped)
 }
 pub struct ModelPin {
+    revoked: Arc<AtomicBool>,
+    attempt: Option<u64>,
     loaded: OwnedRwLockReadGuard<Option<Loaded>>,
     pool: Weak<Pool>,
     pub agent: String,
     pub turn: String,
 }
 impl ModelPin {
+    pub(super) fn revocation(&self) -> Arc<AtomicBool> {
+        self.revoked.clone()
+    }
+    pub(super) fn revoke(&self) {
+        self.revoked.store(true, Ordering::Release);
+    }
     pub fn context(&self) -> u32 {
         self.loaded.as_ref().expect("pinned model").launch.context
     }

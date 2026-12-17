@@ -11,7 +11,7 @@ use tokio::time::{Instant, sleep};
 
 pub use super::runtime_launch::launch;
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize)]
 pub struct MemoryOptions {
     pub cache_type_k: String,
     pub cache_type_v: String,

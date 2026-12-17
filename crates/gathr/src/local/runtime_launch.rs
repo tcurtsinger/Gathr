@@ -152,6 +152,7 @@ pub fn launch(
         context,
         identity: Some(identity(data, model_files, bytes, metadata, profile_launch)),
         memory,
+        model_id: None,
     })
 }
 

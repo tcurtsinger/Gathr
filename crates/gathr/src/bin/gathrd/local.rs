@@ -86,11 +86,6 @@ async fn relay(
     if !matches!(running, Some(Ok(true))) {
         return StatusCode::CONFLICT.into_response();
     }
-    gathr::local::runtime_relay::forward(
-        s.chats.local.clone(),
-        &agent,
-        &format!("/{path}"),
-        request,
-    )
-    .await
+    gathr::local::runtime_relay::forward(s.chats.local.clone(), pin, &format!("/{path}"), request)
+        .await
 }
