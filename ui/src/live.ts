@@ -6,6 +6,7 @@ import type {
   ChatMark,
   Context,
   History,
+  LocalRuntime,
   Member,
   Message,
   Pauses,
@@ -87,6 +88,10 @@ export type LiveEvent =
   | ({ type: 'pauses' } & Pauses)
   // Gathr's own version and update, whole, after any change to it (0032).
   | ({ type: 'app' } & AppState)
+  // The local model server's state or pause reasons changed: the state, whole.
+  | ({ type: 'local' } & LocalRuntime)
+  // A local model was imported or removed: reload them.
+  | { type: 'local_models' }
   // An account was added, renamed, or signed in or out: reload accounts.
   | { type: 'accounts' }
   // An agent was added, changed or deleted: reload agents.

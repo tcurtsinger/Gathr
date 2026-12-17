@@ -100,6 +100,8 @@ interface Props {
   signedOut?: (agent: string) => string | undefined;
   /** Settings > Engines, to sign in. */
   onSignIn?: () => void;
+  /** The agent runs on a local model. */
+  onLocal?: (agent: string) => boolean;
 }
 
 /** A chat: the middle of the window, and its sidebar. */
@@ -241,6 +243,12 @@ export function RoomView(props: Props) {
   const thisChat: PauseScope = { scope: 'chat', target: chat.id };
   const stop = () => attempt(() => props.onPause('stop', thisChat));
   const run = runOf(props.pauses, chat.id);
+  // Local models paused while an agent here runs on one: by the person (Resume here), else while an app runs.
+  const local = members.some((m) => props.onLocal?.(m.agent))
+    ? props.pauses.pauses.filter((p) => p.scope === 'local')
+    : [];
+  const localApp = local.find((p) => p.target.startsWith('app:'))?.target.slice(4);
+  const localManual = local.some((p) => p.target === 'manual');
   const resume = () => attempt(() => props.onPause('resume', run.scope ?? thisChat));
   const acts = useMemo(
     () => ({
@@ -400,6 +408,24 @@ export function RoomView(props: Props) {
                       <AgentPick agent={ahead.id} agents={pickable} onAgent={setChosen} />
                     )}
                   </div>
+                )}
+                {!fresh && run.state === 'running' && local.length > 0 && (
+                  <p className="room-run" role="status">
+                    {localManual || !localApp
+                      ? 'Local models paused'
+                      : `Local models paused while ${localApp} runs`}
+                    {localManual && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          attempt(() => props.onPause('resume', { scope: 'local', target: 'manual' }))
+                        }
+                      >
+                        Resume
+                      </Button>
+                    )}
+                  </p>
                 )}
                 {!fresh && run.state !== 'running' && (
                   <p className="room-run" role="status">

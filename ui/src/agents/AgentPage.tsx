@@ -140,6 +140,8 @@ export function AgentPage(props: Props) {
   const exact = choices(list).map((c) => ({ value: c.id, label: c.label }));
   // Codex's sandbox keeps commands' writes in the worktree (0033).
   const engine = accounts.find((a) => a.id === account)?.engine;
+  /** A local account's agent runs on this computer: no effort, and nothing leaves it. */
+  const local = accounts.find((a) => a.id === account)?.kind === 'local';
   const claude = engine === 'claude';
   const mode = modes.find(([m]) => m === approvals);
 
@@ -260,6 +262,13 @@ export function AgentPage(props: Props) {
             }))}
           />
         </Row>
+        {local && (
+          <Row name="Sends to" id={`${id}sends`}>
+            <p id={`${id}sends`} className="agent-value">
+              This computer
+            </p>
+          </Row>
+        )}
         <Row name="Model" id={`${id}model`} line="Stays until you change it.">
           {models.list === null && !models.failure ? (
             <p className="muted" role="status">
@@ -278,20 +287,22 @@ export function AgentPage(props: Props) {
             />
           )}
         </Row>
-        <Row name="Effort" id={`${id}effort`}>
-          <Dropdown
-            id={`${id}effort`}
-            value={effort ?? ''}
-            onChange={(v) => edit({ effort: v || null })}
-            choices={[
-              { value: '', label: engineDefault },
-              ...offered.map((level) => ({ value: level, label: level })),
-              ...(effort && !offered.includes(effort)
-                ? [{ value: effort, label: `${effort} / Unavailable` }]
-                : []),
-            ]}
-          />
-        </Row>
+        {!local && (
+          <Row name="Effort" id={`${id}effort`}>
+            <Dropdown
+              id={`${id}effort`}
+              value={effort ?? ''}
+              onChange={(v) => edit({ effort: v || null })}
+              choices={[
+                { value: '', label: engineDefault },
+                ...offered.map((level) => ({ value: level, label: level })),
+                ...(effort && !offered.includes(effort)
+                  ? [{ value: effort, label: `${effort} / Unavailable` }]
+                  : []),
+              ]}
+            />
+          </Row>
+        )}
         <Row
           name="Approvals"
           id={`${id}approvals`}

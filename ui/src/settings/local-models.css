@@ -1,0 +1,31 @@
+/* Settings > Local models (LocalModels.tsx): Pause, Unload and Add side by side at the title's right; Add's path field
+   when there's no system picker. */
+.local-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 2px;
+}
+.local-import {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0;
+  border-top: 1px solid var(--hair);
+}
+.local-import input {
+  flex: 1;
+  min-width: 0;
+}
+/* Pause opens its menu: drawn as the page's other buttons are (settings.css), not as a menu's own trigger. */
+.local-actions > [data-slot="dropdown-menu-trigger"] {
+  height: 28px;
+  gap: 6px;
+  padding: 0 12px;
+  border-color: var(--input);
+  font-size: 13px;
+}
+.local-actions > [data-slot="dropdown-menu-trigger"] svg {
+  width: 14px;
+  height: 14px;
+  margin-left: -3px;
+}

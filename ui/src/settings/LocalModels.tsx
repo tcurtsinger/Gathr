@@ -1,0 +1,260 @@
+import { Box, Ellipsis, Pause, Play, Plus, Power, Square } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import {
+  type Agent,
+  api,
+  type Failure,
+  type Hardware,
+  type LocalModel,
+  type LocalRuntime,
+  type PauseScope,
+} from '../api';
+import { Confirm } from '../components/Confirm';
+import { useCard, useLoads } from '../components/Corner';
+import { DialogMenuContent } from '../components/DialogMenu';
+import { Face } from '../components/Face';
+import { desktop, pickFiles } from '../desktop';
+import { listen } from '../live';
+import { Group, Page, Row } from './Row';
+import './local-models.css';
+
+const MANUAL: PauseScope = { scope: 'local', target: 'manual' };
+
+/** The model server's state, as the row of the model it last launched says it. */
+const STATE: Record<LocalRuntime['state'], string> = {
+  stopped: '',
+  loading: 'Loading',
+  ready: 'Loaded',
+  generating: 'Replying',
+  sleeping: 'Asleep',
+  failed: 'Didn’t start',
+};
+
+const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
+/** Memory in 1,024s, as the system counts it; file sizes in 1,000s, as Hugging Face gives them. */
+const memory = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1)} GB`;
+/** "61.7 GB · 15.0 GB free"; a reading that failed is left out, never shown as zero. */
+const inUse = (total: number | null, free: number | null) =>
+  [total !== null && memory(total), free !== null && `${memory(free)} free`].filter(Boolean).join(' · ') ||
+  'Unknown';
+
+/** Why local models are paused, in a few words: by the person, while an app runs, or on battery. */
+function pausedWords(paused: LocalRuntime['paused']) {
+  const app = paused.find((p) => p.reason.startsWith('app:'));
+  if (paused.some((p) => p.reason === 'manual')) return 'Paused.';
+  if (app) return `Paused while ${app.reason.slice(4)} runs.`;
+  return paused.length ? 'Paused on battery.' : null;
+}
+
+/**
+ * Settings > Local models (the owner's pick, 2026-12-17): Pause, Unload and Add at the top, the models on this
+ * computer with the agents on each, and this computer's memory. Pause asks whether the current turns finish first.
+ */
+export function LocalModels() {
+  const [runtime, setRuntime] = useState<LocalRuntime | null>(null);
+  const [models, setModels] = useState<LocalModel[] | null>(null);
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [hardware, setHardware] = useState<Hardware | null>(null);
+  const [typing, setTyping] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<LocalModel | null>(null);
+  const [failure, setFailure] = useState<Failure | null>(null);
+  useCard(failure);
+  const loaded = useLoads(setFailure);
+  const [host, setHost] = useState<HTMLElement | null>(null);
+  const place = useCallback((b: HTMLButtonElement | null) => setHost(b?.closest('dialog') ?? null), []);
+
+  const load = useCallback(() => {
+    loaded('runtime', api.localRuntime(), setRuntime);
+    loaded('models', api.localModels(), setModels);
+    loaded('agents', api.agents(), (a) => setAgents(a.agents));
+  }, [loaded]);
+  useEffect(() => {
+    load();
+    loaded('hardware', api.hardware(), setHardware);
+    return listen((event) => {
+      if (event.type === 'local') setRuntime(event);
+      if (event.type === 'local_models') loaded('models', api.localModels(), setModels);
+      if (event.type === 'agents') loaded('agents', api.agents(), (a) => setAgents(a.agents));
+      if (event.type === 'lagged') load();
+    });
+  }, [load, loaded]);
+
+  const act = (doing: Promise<unknown>) => {
+    setFailure(null);
+    doing.catch(setFailure);
+  };
+  // The first model also makes the account an agent picks it on: Local · This computer.
+  const importFile = (path: string) => {
+    setFailure(null);
+    api
+      .importModel(path)
+      .then(() => api.accounts())
+      .then((accounts) => {
+        if (!accounts.some((a) => a.kind === 'local'))
+          return api.addAccount('codex', 'This computer', 'local');
+      })
+      .then(() => setTyping(null), setFailure);
+  };
+  const add = () => {
+    if (!desktop()) return setTyping('');
+    pickFiles(false).then(
+      ([path]) => path && importFile(path),
+      () => setTyping(''),
+    );
+  };
+
+  const manual = runtime?.paused.some((p) => p.reason === 'manual');
+  const loadedNow = runtime && ['loading', 'ready', 'generating'].includes(runtime.state);
+  const pause = manual ? (
+    <Button type="button" variant="outline" onClick={() => act(api.resume(MANUAL))}>
+      <Play />
+      Resume
+    </Button>
+  ) : (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" variant="outline" disabled={!runtime}>
+          <Pause />
+          Pause
+        </Button>
+      </DropdownMenuTrigger>
+      <DialogMenuContent host={host} align="end" sideOffset={8} onCloseAutoFocus={(e) => e.preventDefault()}>
+        <DropdownMenuItem onSelect={() => act(api.pause(MANUAL))}>
+          <Pause />
+          Finish current work
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => act(api.stop(MANUAL))}>
+          <Square />
+          Stop now
+        </DropdownMenuItem>
+      </DialogMenuContent>
+    </DropdownMenu>
+  );
+
+  return (
+    <Page
+      title="Local models"
+      line={(runtime && pausedWords(runtime.paused)) ?? 'Models that run on this computer.'}
+      action={
+        <span className="local-actions">
+          {pause}
+          <Button
+            type="button"
+            variant="outline"
+            disabled={!loadedNow}
+            onClick={() => act(api.unloadLocal())}
+          >
+            <Power />
+            Unload
+          </Button>
+          <Button ref={place} type="button" variant="outline" onClick={add}>
+            <Plus />
+            Add
+          </Button>
+        </span>
+      }
+    >
+      <Group title="Models" />
+      {typing !== null && (
+        <form
+          className="local-import"
+          onSubmit={(e) => {
+            e.preventDefault();
+            importFile(typing);
+          }}
+        >
+          <input
+            value={typing}
+            onChange={(e) => setTyping(e.target.value)}
+            placeholder="Path to a .gguf file"
+            aria-label="Model file"
+            spellCheck={false}
+            autoComplete="off"
+            // biome-ignore lint/a11y/noAutofocus: opened by Add, to type the path at once
+            autoFocus
+          />
+          <Button type="button" variant="ghost" size="sm" onClick={() => setTyping(null)}>
+            Cancel
+          </Button>
+          <Button type="submit" size="sm" disabled={!typing.trim()}>
+            Import
+          </Button>
+        </form>
+      )}
+      {models?.length === 0 && typing === null ? (
+        <p className="settings-empty">No models</p>
+      ) : (
+        <div className="settings-rows settings-top">
+          {models?.map((m) => {
+            const state =
+              m.state === 'missing' ? 'File missing' : runtime?.model_id === m.id ? STATE[runtime.state] : '';
+            const using = agents.filter((a) => a.model === m.id);
+            return (
+              <Row
+                key={m.id}
+                name={m.name}
+                line={[m.quant, gb(m.bytes), state].filter(Boolean).join(' · ')}
+                lead={
+                  <span className="project-tile" aria-hidden="true">
+                    <Box />
+                  </span>
+                }
+              >
+                <span className="project-faces">
+                  {using.map((a) => (
+                    <Face key={a.id} agent={a} size={24} label={a.name} />
+                  ))}
+                </span>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      className="settings-more"
+                      aria-label="More"
+                    >
+                      <Ellipsis />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DialogMenuContent host={host} align="end" onCloseAutoFocus={(e) => e.preventDefault()}>
+                    <DropdownMenuItem onSelect={() => setRemoving(m)}>Remove</DropdownMenuItem>
+                  </DialogMenuContent>
+                </DropdownMenu>
+              </Row>
+            );
+          })}
+        </div>
+      )}
+      {hardware?.ram_total_bytes && (
+        <>
+          <Group title="This computer" />
+          <div className="settings-rows settings-top">
+            <Row name="Memory">
+              <span className="muted">{inUse(hardware.ram_total_bytes, hardware.ram_available_bytes)}</span>
+            </Row>
+            {hardware.gpus.map((g) => (
+              <Row key={g.id} name={g.name}>
+                <span className="muted">
+                  {g.unified ? 'Shares memory' : inUse(g.memory_total_bytes, g.memory_available_bytes)}
+                </span>
+              </Row>
+            ))}
+          </div>
+        </>
+      )}
+      {removing && (
+        <Confirm
+          question={`Remove ${removing.name}?`}
+          body="Gathr forgets it. Its file stays where it is."
+          verb="Remove"
+          danger
+          onCancel={() => setRemoving(null)}
+          onConfirm={() => api.removeModel(removing.id).then(() => setRemoving(null))}
+        />
+      )}
+    </Page>
+  );
+}

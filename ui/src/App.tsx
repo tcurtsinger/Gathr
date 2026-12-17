@@ -206,6 +206,9 @@ export function App() {
     const account = accounts.find((a) => a.id === agents.find((x) => x.id === agent)?.account);
     return account?.login === 'signed_out' ? account.name : undefined;
   };
+  /** The agent runs on a local model: a local pause holds it. */
+  const onLocal = (agent: string) =>
+    accounts.find((a) => a.id === agents.find((x) => x.id === agent)?.account)?.kind === 'local';
 
   // The person's name and assistant, for a new chat's greeting: read again as Settings closes, as Agents changes the
   // assistant, and when agents change (the first agent added, or the assistant deleted, moves it).
@@ -479,6 +482,7 @@ export function App() {
     onNewProject: () => setNewProject(true),
     onAgents: () => setOpened('agents'),
     signedOut,
+    onLocal,
     onSignIn: shell ? () => openSettings('engines') : undefined,
     pauses: pauses.pauses,
     onPause: pauses.act,
