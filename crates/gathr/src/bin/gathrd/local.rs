@@ -28,7 +28,7 @@ async fn relay(
     if caller.agent.as_deref() != Some(agent.as_str()) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let Some(pin) = s.chats.local.active(&agent) else {
+    let Some(pin) = s.chats.local.wait_active(&agent).await else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     if caller.on().is_none_or(|on| on.turn != pin.turn) {

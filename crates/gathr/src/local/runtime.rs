@@ -9,6 +9,7 @@ use process_wrap::tokio::ChildWrapper;
 use tokio::process::Command;
 use tokio::time::{Instant, sleep};
 
+pub use super::runtime_launch::launch;
 use crate::{Error, pauses::Pause};
 
 /// Shared by queued dispatch and steering, before either can wake inference.

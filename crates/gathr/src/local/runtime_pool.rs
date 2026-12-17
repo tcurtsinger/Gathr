@@ -26,6 +26,7 @@ pub struct Pool {
     pauses: watch::Sender<Vec<Pause>>,
     idle_timeout: Option<Duration>,
     idle_generation: AtomicU64,
+    pin_ready: tokio::sync::Notify,
 }
 impl Pool {
     pub fn new(pauses: Vec<Pause>, idle_timeout: Option<Duration>) -> Arc<Self> {
@@ -37,6 +38,7 @@ impl Pool {
             pauses: watch::channel(pauses).0,
             idle_timeout,
             idle_generation: AtomicU64::new(0),
+            pin_ready: tokio::sync::Notify::new(),
         })
     }
     pub fn set_pauses(self: &Arc<Self>, pauses: Vec<Pause>) {
@@ -61,6 +63,28 @@ impl Pool {
     }
     pub fn active(&self, agent: &str) -> Option<Arc<ModelPin>> {
         self.pins.lock().expect("pins lock").get(agent)?.upgrade()
+    }
+    pub async fn wait_active(&self, agent: &str) -> Option<Arc<ModelPin>> {
+        if let Some(pin) = self.active(agent) {
+            return Some(pin);
+        }
+        let mut pauses = self.pause_changes();
+        let wait = async {
+            loop {
+                let notice = self.pin_ready.notified();
+                tokio::pin!(notice);
+                notice.as_mut().enable();
+                if let Some(pin) = self.active(agent) {
+                    return Some(pin);
+                }
+                notice.await;
+            }
+        };
+        tokio::select! {
+            biased;
+            _ = pauses.wait_for(|p| admission(p).is_err()) => None,
+            pin = tokio::time::timeout(Duration::from_secs(3), wait) => pin.ok().flatten(),
+        }
     }
     pub async fn pin(
         self: &Arc<Self>,
@@ -105,6 +129,7 @@ impl Pool {
                 .lock()
                 .expect("pins lock")
                 .insert(agent, Arc::downgrade(&pin));
+            self.pin_ready.notify_waiters();
             Ok(pin)
         };
         let mut changed = self.pauses.subscribe();
@@ -149,6 +174,9 @@ pub struct ModelPin {
     pub turn: String,
 }
 impl ModelPin {
+    pub fn context(&self) -> u32 {
+        self.loaded.as_ref().expect("pinned model").launch.context
+    }
     pub fn server(&self) -> &Server {
         &self.loaded.as_ref().expect("pinned model").server
     }
