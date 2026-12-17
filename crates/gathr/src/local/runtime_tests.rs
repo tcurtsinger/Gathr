@@ -56,6 +56,13 @@ async fn shared_pins_relay_and_pause() {
         .await
         .unwrap();
     assert_eq!(first.server().pid(), second.server().pid());
+    let port = first
+        .server()
+        .base_url()
+        .parse::<axum::http::Uri>()
+        .unwrap()
+        .port_u16()
+        .unwrap();
     pool.set_pauses(pause(false));
     assert!(
         pool.pin("three".into(), "turn-three".into(), launch)
@@ -83,12 +90,25 @@ async fn shared_pins_relay_and_pause() {
     .await
     .unwrap();
     assert!(first_frame.unwrap().is_ok());
+    let mut probe = tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port))
+        .await
+        .unwrap();
     pool.set_pauses(pause(true));
+    // Keep the response alive without polling it: strict pause must independently release
+    // its upstream connection and pin, allowing immediate unload after turns finish.
+    drop(first);
+    drop(second);
+    // The server must close this socket without any explicit unload call.
+    let mut end = Vec::new();
+    let _closed = tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio::io::AsyncReadExt::read_to_end(&mut probe, &mut end),
+    )
+    .await
+    .unwrap();
+    assert!(std::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).is_err());
     let ended = std::future::poll_fn(|cx| Pin::new(&mut stream).poll_frame(cx)).await;
     assert!(ended.is_none());
     drop(stream);
     assert!(pool.request_slot().await.is_err());
-    drop(first);
-    drop(second);
-    pool.unload().await.unwrap();
 }

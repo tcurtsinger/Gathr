@@ -1,11 +1,12 @@
 //! Streaming transport for an authenticated agent's local provider.
 use super::runtime_pool::{ModelPin, Pool, strict};
+use super::runtime_tools::Tools;
 use axum::body::{Body, Bytes, HttpBody};
 use axum::http::{Request, Response, StatusCode, header};
 use hyper::body::{Frame, Incoming};
 use hyper_util::rt::TokioIo;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use tokio::net::TcpStream;
 use tokio::sync::OwnedSemaphorePermit;
@@ -35,6 +36,25 @@ pub async fn forward(
     } else {
         None
     };
+    let mut tools = Tools::default();
+    if path == "/responses" {
+        let (mut parts, body) = request.into_parts();
+        let Ok(bytes) = axum::body::to_bytes(body, usize::MAX).await else {
+            return empty(StatusCode::BAD_REQUEST);
+        };
+        let Ok(mut json) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            return empty(StatusCode::BAD_REQUEST);
+        };
+        if tools.flatten(&mut json).is_err() {
+            return empty(StatusCode::BAD_REQUEST);
+        }
+        parts.headers.remove(header::CONTENT_LENGTH);
+        parts.headers.remove(header::TRANSFER_ENCODING);
+        request = Request::from_parts(
+            parts,
+            Body::from(serde_json::to_vec(&json).expect("request JSON")),
+        );
+    }
     let upstream = format!(
         "{}/{}",
         pin.server().base_url(),
@@ -78,15 +98,38 @@ pub async fn forward(
         let _ = changes.wait_for(|p| strict(p)).await;
     });
     match answer {
-        Ok(answer) => answer.map(|body| {
-            Body::new(Stream {
-                body,
-                _abort: abort,
-                _permit: permit,
+        Ok(mut answer) => {
+            let held = Arc::new(Mutex::new(Some(RequestHold {
                 _pin: pin,
-                stopped,
+                _permit: permit,
+            })));
+            let release = held.clone();
+            let upstream = abort.0.clone();
+            let mut pause = pool.pause_changes();
+            let watcher = tokio::spawn(async move {
+                let _ = pause.wait_for(|p| strict(p)).await;
+                upstream.abort();
+                release.lock().expect("request hold").take();
+            });
+            let sse = answer
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .is_some_and(|v| v.as_bytes().starts_with(b"text/event-stream"));
+            answer.headers_mut().remove(header::CONTENT_LENGTH);
+            answer.map(|body| {
+                Body::new(Stream {
+                    body,
+                    _abort: abort,
+                    held,
+                    _watcher: Abort(watcher.abort_handle()),
+                    stopped,
+                    tools,
+                    buffer: Vec::new(),
+                    sse,
+                    ended: false,
+                })
             })
-        }),
+        }
         Err(_) => empty(StatusCode::BAD_GATEWAY),
     }
 }
@@ -106,9 +149,17 @@ impl Drop for Abort {
 struct Stream {
     body: Incoming,
     _abort: Abort,
-    _permit: Option<OwnedSemaphorePermit>,
-    _pin: Arc<ModelPin>,
+    held: Arc<Mutex<Option<RequestHold>>>,
+    _watcher: Abort,
     stopped: Pin<Box<dyn std::future::Future<Output = ()> + Send>>,
+    tools: Tools,
+    buffer: Vec<u8>,
+    sse: bool,
+    ended: bool,
+}
+struct RequestHold {
+    _pin: Arc<ModelPin>,
+    _permit: Option<OwnedSemaphorePermit>,
 }
 impl HttpBody for Stream {
     type Data = Bytes;
@@ -119,9 +170,50 @@ impl HttpBody for Stream {
     ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
         if self.stopped.as_mut().poll(cx).is_ready() {
             self._abort.0.abort();
-            self._permit.take();
+            self.held.lock().expect("request hold").take();
             return Poll::Ready(None);
         }
-        Pin::new(&mut self.body).poll_frame(cx)
+        if self.ended {
+            return Poll::Ready(None);
+        }
+        loop {
+            match Pin::new(&mut self.body).poll_frame(cx) {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(Some(Err(error))) => return Poll::Ready(Some(Err(error))),
+                Poll::Ready(Some(Ok(frame))) => {
+                    match frame.into_data() {
+                        Ok(bytes) => self.buffer.extend_from_slice(&bytes),
+                        Err(trailers) => return Poll::Ready(Some(Ok(trailers))),
+                    }
+                    if self.sse
+                        && let Some(last) = self.buffer.iter().rposition(|b| *b == b'\n')
+                    {
+                        let rest = self.buffer.split_off(last + 1);
+                        let lines = std::mem::replace(&mut self.buffer, rest);
+                        let mut output = Vec::new();
+                        for line in lines.split_inclusive(|b| *b == b'\n') {
+                            output.extend(self.tools.line(line));
+                        }
+                        return Poll::Ready(Some(Ok(Frame::data(Bytes::from(output)))));
+                    }
+                }
+                Poll::Ready(None) => {
+                    self.ended = true;
+                    self.held.lock().expect("request hold").take();
+                    if self.buffer.is_empty() {
+                        return Poll::Ready(None);
+                    }
+                    let mut bytes = std::mem::take(&mut self.buffer);
+                    if self.sse {
+                        bytes = self.tools.line(&bytes);
+                    } else if let Ok(mut json) = serde_json::from_slice::<serde_json::Value>(&bytes)
+                    {
+                        self.tools.restore(&mut json);
+                        bytes = serde_json::to_vec(&json).expect("response JSON");
+                    }
+                    return Poll::Ready(Some(Ok(Frame::data(Bytes::from(bytes)))));
+                }
+            }
+        }
     }
 }

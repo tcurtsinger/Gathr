@@ -39,8 +39,22 @@ impl Pool {
             idle_generation: AtomicU64::new(0),
         })
     }
-    pub fn set_pauses(&self, pauses: Vec<Pause>) {
+    pub fn set_pauses(self: &Arc<Self>, pauses: Vec<Pause>) {
+        let stopped = strict(&pauses);
         self.pauses.send_replace(pauses);
+        if stopped {
+            let pool = self.clone();
+            tokio::spawn(async move {
+                let mut loaded = pool.loaded.write().await;
+                if !strict(&pool.pauses.borrow()) {
+                    return;
+                }
+                if let Some(model) = loaded.as_mut() {
+                    let _ = model.server.stop().await;
+                }
+                *loaded = None;
+            });
+        }
     }
     pub fn pause_changes(&self) -> watch::Receiver<Vec<Pause>> {
         self.pauses.subscribe()
