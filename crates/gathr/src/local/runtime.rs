@@ -17,6 +17,8 @@ pub struct MemoryOptions {
     pub cache_type_v: String,
     pub kv_on_cpu: bool,
     pub gpu_reserve_mib: u64,
+    pub cpu_expert_layers: Option<u32>,
+    pub expert_cache_mib: Option<u64>,
 }
 impl Default for MemoryOptions {
     fn default() -> Self {
@@ -25,6 +27,8 @@ impl Default for MemoryOptions {
             cache_type_v: "f16".into(),
             kv_on_cpu: false,
             gpu_reserve_mib: 1024,
+            cpu_expert_layers: None,
+            expert_cache_mib: None,
         }
     }
 }
@@ -91,9 +95,17 @@ impl Server {
             ])
             .args([
                 "--gpu-layers",
-                "auto",
+                if memory.cpu_expert_layers.is_some() {
+                    "all"
+                } else {
+                    "auto"
+                },
                 "--fit",
-                "on",
+                if memory.cpu_expert_layers.is_some() {
+                    "off"
+                } else {
+                    "on"
+                },
                 "--fit-target",
                 &memory.gpu_reserve_mib.to_string(),
             ])
@@ -102,6 +114,13 @@ impl Server {
             .stderr(Stdio::null());
         if memory.kv_on_cpu {
             command.arg("--no-kv-offload");
+        }
+        if let Some(layers) = memory.cpu_expert_layers {
+            // llama.cpp fitting aborts when CPU expert overrides are set; placement is explicit.
+            command.args(["--n-cpu-moe", &layers.to_string()]);
+        }
+        if let Some(cache) = memory.expert_cache_mib {
+            command.args(["--moe-cache-mib", &cache.to_string()]);
         }
         if memory.cache_type_k.starts_with('q') || memory.cache_type_v.starts_with('q') {
             command.args(["--flash-attn", "on"]);
