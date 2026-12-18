@@ -137,10 +137,19 @@ impl Updates {
             .feed()
             .ok_or("This dev build has no llama.cpp release feed")?;
         let cpu = self.shown().runtime_cpu;
-        let plan = gathr::local::runtime_copies::prepare(&self.data, &feed, cpu, &self.stop)
-            .map_err(|e| e.why)?;
-        self.shown().runtime_plan = Some(plan);
-        Ok(())
+        let plan = gathr::local::runtime_copies::prepare(&self.data, &feed, cpu, &self.stop);
+        // A failed preview leaves nothing to approve: the one before may no longer be what installs.
+        let mut shown = self.shown();
+        match plan {
+            Ok(plan) => {
+                shown.runtime_plan = Some(plan);
+                Ok(())
+            }
+            Err(e) => {
+                shown.runtime_plan = None;
+                Err(e.why)
+            }
+        }
     }
 
     pub fn approve_runtime(&self, selection: &str) -> Result<(), &'static str> {

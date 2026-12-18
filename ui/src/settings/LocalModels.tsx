@@ -1,5 +1,5 @@
 import { Box, Ellipsis, Pause, Play, Plus, Power, Square } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { type Agent, api, type Failure, type PauseScope } from '../api';
@@ -92,19 +92,28 @@ export function LocalModels() {
     setFailure(null);
     doing.catch(setFailure);
   };
-  // Asks again each time: the release, or the build this computer can run, may have changed since.
+  // Asks again each time: the release, or the build this computer can run, may have changed since. A failed
+  // preview is refused by the service; an answer to a question closed since is dropped.
+  const asked = useRef(0);
+  const closeRuntime = () => {
+    asked.current += 1;
+    setGetting(false);
+  };
   const getRuntime = () => {
+    const ask = ++asked.current;
     setFailure(null);
     setPreview(null);
     setGetting(true);
     local.copy(true).then(
       (c) => {
+        if (ask !== asked.current) return;
         setCopy(c);
-        if (c.preview && !c.failed) setPreview(c.preview);
-        else setGetting(false);
+        if (c.preview) setPreview(c.preview);
+        else closeRuntime();
       },
       (f: Failure) => {
-        setGetting(false);
+        if (ask !== asked.current) return;
+        closeRuntime();
         setFailure(f);
       },
     );
@@ -268,7 +277,7 @@ export function LocalModels() {
           </div>
         </>
       )}
-      {getting && <GetRuntime preview={preview} onClose={() => setGetting(false)} />}
+      {getting && <GetRuntime preview={preview} onClose={closeRuntime} />}
       {removing && (
         <Confirm
           question={`Remove ${removing.name}?`}
