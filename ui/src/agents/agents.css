@@ -90,6 +90,10 @@
   margin: 0;
   font-size: 14px;
 }
+/* A value that can't be changed here (Sends to): its words where a dropdown's would be. */
+.agent-control > .agent-value {
+  padding-left: 11px;
+}
 .agent-foot {
   display: flex;
   align-items: center;

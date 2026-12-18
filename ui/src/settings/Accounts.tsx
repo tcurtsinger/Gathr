@@ -41,7 +41,9 @@ export const kinds: Kind[] = [
 const keyed = (a: Kinded) => a.kind === 'bedrock' || a.kind === 'gemini';
 type Kinded = { engine: string; kind?: string | null };
 const kindName = (a: Kinded) =>
-  kinds.find((k) => k.engine === a.engine && k.kind === (a.kind ?? undefined))?.label;
+  a.kind === 'local'
+    ? 'Local'
+    : kinds.find((k) => k.engine === a.engine && k.kind === (a.kind ?? undefined))?.label;
 /** An account with its engine, or its kind: "Claude Code · Personal", "Amazon Bedrock · Team". */
 export const accountName = (a: Kinded & { name: string }) =>
   `${kindName(a) ?? engineName(a.engine)} · ${a.name}`;

@@ -1,5 +1,6 @@
 import {
   Activity,
+  Box,
   Cpu,
   Flag,
   Folder,
@@ -18,6 +19,7 @@ import { Diagnostics } from './Diagnostics';
 import { Engines } from './Engines';
 import { Friction } from './Friction';
 import { General, Teamwork } from './General';
+import { LocalModels } from './LocalModels';
 import { Projects } from './Projects';
 import { RemoteControl } from './Remote';
 import './settings.css';
@@ -25,6 +27,7 @@ import './settings.css';
 export type Page =
   | 'general'
   | 'engines'
+  | 'local'
   | 'background'
   | 'connect'
   | 'remote'
@@ -62,6 +65,7 @@ const groups: [string, [Page, string, LucideIcon | typeof BackgroundMark | typeo
     [
       ['general', 'General', SlidersHorizontal],
       ['engines', 'Engines', Cpu],
+      ['local', 'Local models', Box],
       ['background', 'Background', BackgroundMark],
       ['connect', 'Connect', ConnectMark],
       ['remote', 'Remote control', MonitorSmartphone],
@@ -128,6 +132,8 @@ export function SettingsPanel({ target, onPage, onClose, onNewProject, onProject
               <General />
             ) : target.page === 'engines' ? (
               <Engines />
+            ) : target.page === 'local' ? (
+              <LocalModels />
             ) : target.page === 'background' ? (
               <Background />
             ) : target.page === 'connect' ? (

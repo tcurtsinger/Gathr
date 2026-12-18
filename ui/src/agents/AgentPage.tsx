@@ -8,6 +8,7 @@ import { Dropdown } from '../components/Dropdown';
 import { shuffled } from '../components/pictures';
 import { DeleteConfirm } from '../DeleteConfirm';
 import { useDraft } from '../drafts';
+import { listen } from '../live';
 import { report, timeToPaint } from '../report';
 import type { ProposingAgent } from '../room/Proposal';
 import { accountName } from '../settings/Accounts';
@@ -90,7 +91,9 @@ export function AgentPage(props: Props) {
   /** Delete's button while its confirm is open: focus goes back to it on Cancel. */
   const [deleting, setDeleting] = useState<HTMLElement | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
-  const models = useModels(account);
+  /** A local account's agent runs on this computer: no effort, and nothing leaves it. */
+  const local = accounts.find((a) => a.id === account)?.kind === 'local';
+  const models = useModels(account, local);
   useCard(failure);
   // An engine still downloading has no models yet: a calm card that says so, not a failure.
   const why = models.failure?.why;
@@ -260,6 +263,13 @@ export function AgentPage(props: Props) {
             }))}
           />
         </Row>
+        {local && (
+          <Row name="Sends to" id={`${id}sends`}>
+            <p id={`${id}sends`} className="agent-value">
+              This computer
+            </p>
+          </Row>
+        )}
         <Row name="Model" id={`${id}model`} line="Stays until you change it.">
           {models.list === null && !models.failure ? (
             <p className="muted" role="status">
@@ -278,20 +288,22 @@ export function AgentPage(props: Props) {
             />
           )}
         </Row>
-        <Row name="Effort" id={`${id}effort`}>
-          <Dropdown
-            id={`${id}effort`}
-            value={effort ?? ''}
-            onChange={(v) => edit({ effort: v || null })}
-            choices={[
-              { value: '', label: engineDefault },
-              ...offered.map((level) => ({ value: level, label: level })),
-              ...(effort && !offered.includes(effort)
-                ? [{ value: effort, label: `${effort} / Unavailable` }]
-                : []),
-            ]}
-          />
-        </Row>
+        {!local && (
+          <Row name="Effort" id={`${id}effort`}>
+            <Dropdown
+              id={`${id}effort`}
+              value={effort ?? ''}
+              onChange={(v) => edit({ effort: v || null })}
+              choices={[
+                { value: '', label: engineDefault },
+                ...offered.map((level) => ({ value: level, label: level })),
+                ...(effort && !offered.includes(effort)
+                  ? [{ value: effort, label: `${effort} / Unavailable` }]
+                  : []),
+              ]}
+            />
+          </Row>
+        )}
         <Row
           name="Approvals"
           id={`${id}approvals`}
@@ -345,31 +357,40 @@ function Row({ name, id, line, children }: { name: string; id: string; line?: st
   );
 }
 
-/** The account's models as its engine lists them, asked again when the account changes. */
+/** The account's models as its engine lists them, asked again when the account changes, and for a local
+ * account when a model is added or removed. */
 const NO_MODELS = { list: null as Model[] | null, failure: null as Failure | null };
 
-function useModels(account: string) {
+function useModels(account: string, local: boolean) {
   const [state, setState] = useState({ of: account, ...NO_MODELS });
   useEffect(() => {
     let current = true;
     const started = performance.now();
     setState({ of: account, ...NO_MODELS });
-    api.models(account).then(
-      (list) => {
-        if (!current) return;
-        setState({ of: account, list, failure: null });
-        timeToPaint('gathr.ui.models', started, { account, models: list.length });
-      },
-      (failure: Failure) => {
-        if (!current) return;
-        setState({ of: account, list: null, failure });
-        report({ name: 'gathr.ui.models', error: failure.error, attrs: { account, ref: failure.ref } });
-      },
-    );
+    const load = () =>
+      api.models(account).then(
+        (list) => {
+          if (!current) return;
+          setState({ of: account, list, failure: null });
+          timeToPaint('gathr.ui.models', started, { account, models: list.length });
+        },
+        (failure: Failure) => {
+          if (!current) return;
+          setState({ of: account, list: null, failure });
+          report({ name: 'gathr.ui.models', error: failure.error, attrs: { account, ref: failure.ref } });
+        },
+      );
+    load();
+    const off = local
+      ? listen((event) => {
+          if (event.type === 'local_models') load();
+        })
+      : undefined;
     return () => {
       current = false;
+      off?.();
     };
-  }, [account]);
+  }, [account, local]);
   // Never the account before's list: a model is picked from it as soon as one is there.
   return state.of === account ? state : NO_MODELS;
 }
