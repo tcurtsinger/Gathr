@@ -21,6 +21,8 @@ pub struct LocalModel {
     pub owned: bool,
     /// The quantization its file names, as `Q4_K_M` or `UD-Q4_K_XL`.
     pub quant: Option<String>,
+    /// How much it may think, as Codex names the levels: what its chat template takes.
+    pub efforts: Vec<&'static str>,
 }
 
 impl LocalModel {
@@ -57,9 +59,11 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<LocalModel> {
         state: r.get(6)?,
         owned: r.get(7)?,
         quant: None,
+        efforts: Vec::new(),
     })
     .map(|mut m| {
         m.quant = quant(&m.paths()[..]);
+        m.efforts = efforts(&m.metadata);
         m
     })
 }
@@ -123,6 +127,7 @@ pub fn import(conn: &Connection, found: Found) -> Result<LocalModel, Error> {
         source: "file".into(),
         bytes: found.files.iter().map(|(_, size)| size).sum(),
         files: Value::Array(files),
+        efforts: efforts(&found.metadata),
         metadata: found.metadata,
         state: "ready".into(),
         owned: false,
@@ -150,6 +155,36 @@ pub fn import(conn: &Connection, found: Found) -> Result<LocalModel, Error> {
         ],
     )?;
     Ok(model)
+}
+
+/// Codex's effort levels, in its order. It passes the agent's level on unchanged, and llama-server
+/// gives the template `none` as thinking turned off (Codex 0.178.0, llama.cpp b13418).
+const LEVELS: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+/// The levels the chat template takes: the ones it checks `reasoning_effort` against (its `off`
+/// is Codex's `none`), else only off when it has a thinking switch, else none. A template
+/// refuses a level it doesn't list, so none is offered on a guess.
+fn efforts(metadata: &Value) -> Vec<&'static str> {
+    let Some(template) = metadata["tokenizer.chat_template"].as_str() else {
+        return Vec::new();
+    };
+    let listed = template.lines().find_map(|line| {
+        let (_, rest) = line.split_once("reasoning_effort not in (")?;
+        let (inside, _) = rest.split_once(')')?;
+        let words = inside
+            .split(',')
+            .map(|w| w.trim().trim_matches(['\'', '"']));
+        Some(
+            words
+                .map(|w| if w == "off" { "none" } else { w })
+                .collect::<Vec<_>>(),
+        )
+    });
+    match listed {
+        Some(words) => LEVELS.into_iter().filter(|l| words.contains(l)).collect(),
+        None if template.contains("enable_thinking") => vec!["none"],
+        None => Vec::new(),
+    }
 }
 
 /// The quantization in the first file's name: the header's own number names no Unsloth `UD-` kind.

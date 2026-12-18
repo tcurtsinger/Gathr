@@ -81,7 +81,7 @@ pub async fn list(s: &State, trace: &str, account: &Account) -> Result<Value, St
         let rows: Vec<Value> = (models.into_iter().filter(|m| m.state == "ready"))
             .map(|m| {
                 json!({ "id": m.id, "resolved": m.id, "latest": false, "name": m.name,
-                "description": null, "efforts": [] })
+                "description": null, "efforts": m.efforts })
             })
             .collect();
         return Ok(json!({ "models": rows }));
@@ -161,9 +161,11 @@ pub fn offered(list: &Value, model: Option<&str>, effort: Option<&str>) -> Resul
     let id = model.unwrap_or("default");
     let models = list["models"].as_array().into_iter().flatten();
     let Some(found) = models.into_iter().find(|m| m["id"] == id) else {
-        return match model {
-            Some(model) => Err(format!("the account has no model {model}")),
-            None => Ok(()),
+        // A local account lists no default: its first model could take another effort than this.
+        return match (model, effort) {
+            (Some(model), _) => Err(format!("the account has no model {model}")),
+            (None, Some(effort)) => Err(format!("choose a model for the {effort} effort")),
+            (None, None) => Ok(()),
         };
     };
     match effort {
