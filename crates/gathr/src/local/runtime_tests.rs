@@ -31,6 +31,40 @@ async fn draining_keeps_slots_available_and_strict_pause_blocks_them() {
 }
 
 #[tokio::test]
+async fn an_agents_second_turn_waits_outside_the_queue() {
+    let pool = Pool::new(Vec::new(), None);
+    let launch = Launch {
+        executable: PathBuf::from("no-such-llama-server"),
+        runtime_version: None,
+        estimated_vram_bytes: None,
+        model: PathBuf::from("no-such-model.gguf"),
+        context: 4096,
+        identity: Some("one".into()),
+        memory: Default::default(),
+        extra_args: Vec::new(),
+        model_id: None,
+    };
+    let first = pool.try_pin("kit".into(), "first".into(), launch.clone());
+    assert!(matches!(first, Ok(None)));
+    // Waiting, never refused, and never in the queue behind its own turn.
+    let second = pool.try_pin("kit".into(), "second".into(), launch.clone());
+    assert!(matches!(second, Ok(None)));
+    let queued: Vec<_> = pool.queued(false).into_iter().map(|(a, ..)| a).collect();
+    assert_eq!(queued, ["kit"]);
+    // Stopping the waiting turn leaves the first in its place.
+    pool.cancel("kit", "second");
+    assert_eq!(pool.queued(false).len(), 1);
+    pool.cancel("kit", "first");
+    assert!(pool.queued(false).is_empty());
+    // Once the first is gone, the second takes its place.
+    assert!(matches!(
+        pool.try_pin("kit".into(), "second".into(), launch),
+        Ok(None)
+    ));
+    assert_eq!(pool.queued(false).len(), 1);
+}
+
+#[tokio::test]
 #[ignore = "needs an explicitly selected runtime and model; runs synthetic inference"]
 async fn shared_pins_relay_and_pause() {
     let launch = Launch {
