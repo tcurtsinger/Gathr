@@ -6,7 +6,6 @@ import type {
   ChatMark,
   Context,
   History,
-  LocalRuntime,
   Member,
   Message,
   Pauses,
@@ -18,6 +17,7 @@ import type {
   TurnEnd,
   TurnStatus,
 } from './api';
+import type { LocalRuntime } from './settings/local';
 
 // Everything live from the service's one WebSocket (AGENTS.md "The API").
 export type LiveEvent =

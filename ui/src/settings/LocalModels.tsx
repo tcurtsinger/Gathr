@@ -2,21 +2,14 @@ import { Box, Ellipsis, Pause, Play, Plus, Power, Square } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import {
-  type Agent,
-  api,
-  type Failure,
-  type Hardware,
-  type LocalModel,
-  type LocalRuntime,
-  type PauseScope,
-} from '../api';
+import { type Agent, api, type Failure, type PauseScope } from '../api';
 import { Confirm } from '../components/Confirm';
 import { useCard, useLoads } from '../components/Corner';
 import { DialogMenuContent } from '../components/DialogMenu';
 import { Face } from '../components/Face';
 import { desktop, pickFiles } from '../desktop';
 import { listen } from '../live';
+import { type Hardware, type LocalModel, type LocalRuntime, local } from './local';
 import { Group, Page, Row } from './Row';
 import './local-models.css';
 
@@ -66,16 +59,16 @@ export function LocalModels() {
   const place = useCallback((b: HTMLButtonElement | null) => setHost(b?.closest('dialog') ?? null), []);
 
   const load = useCallback(() => {
-    loaded('runtime', api.localRuntime(), setRuntime);
-    loaded('models', api.localModels(), setModels);
+    loaded('runtime', local.runtime(), setRuntime);
+    loaded('models', local.models(), setModels);
     loaded('agents', api.agents(), (a) => setAgents(a.agents));
   }, [loaded]);
   useEffect(() => {
     load();
-    loaded('hardware', api.hardware(), setHardware);
+    loaded('hardware', local.hardware(), setHardware);
     return listen((event) => {
       if (event.type === 'local') setRuntime(event);
-      if (event.type === 'local_models') loaded('models', api.localModels(), setModels);
+      if (event.type === 'local_models') loaded('models', local.models(), setModels);
       if (event.type === 'agents') loaded('agents', api.agents(), (a) => setAgents(a.agents));
       if (event.type === 'lagged') load();
     });
@@ -88,7 +81,7 @@ export function LocalModels() {
   // The first model also makes the account an agent picks it on: Local · This computer.
   const importFile = (path: string) => {
     setFailure(null);
-    api
+    local
       .importModel(path)
       .then(() => api.accounts())
       .then((accounts) => {
@@ -140,12 +133,7 @@ export function LocalModels() {
       action={
         <span className="local-actions">
           {pause}
-          <Button
-            type="button"
-            variant="outline"
-            disabled={!loadedNow}
-            onClick={() => act(api.unloadLocal())}
-          >
+          <Button type="button" variant="outline" disabled={!loadedNow} onClick={() => act(local.unload())}>
             <Power />
             Unload
           </Button>
@@ -252,7 +240,7 @@ export function LocalModels() {
           verb="Remove"
           danger
           onCancel={() => setRemoving(null)}
-          onConfirm={() => api.removeModel(removing.id).then(() => setRemoving(null))}
+          onConfirm={() => local.removeModel(removing.id).then(() => setRemoving(null))}
         />
       )}
     </Page>
