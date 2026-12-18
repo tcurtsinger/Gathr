@@ -16,9 +16,9 @@ export interface LocalRuntime {
 }
 
 export interface ModelDetails {
-  /** The last launch: the command as it ran, its key hidden. */
-  launch?: { command: string };
-  /** From llama.cpp's own timings; no TTFT when the request answered with a tool call alone. */
+  /** The last launch: the command as it ran, its key hidden, and the llama.cpp that ran it. */
+  launch?: { command: string; runtime_version: string | null };
+  /** The latest request, from llama.cpp's own timings; no TTFT when the request answered with a tool call alone. */
   speed?: { generation_tok_s: number; ttft_ms: number | null };
 }
 
@@ -29,9 +29,11 @@ export interface ModelRuntime {
   estimate: {
     fits: boolean | null;
     why?: string;
+    /** What it would take on the GPU; null when that can't be told. */
+    vram_bytes: number | null;
     memory?: { kv_on_cpu: boolean; cpu_expert_layers: number | null };
   };
-  runtime_version: string | null;
+  installed_runtime_version: string | null;
   model_revision: string | null;
   latest: ModelDetails;
 }

@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import type { Failure } from '../api';
 import { useCard, useLoads } from '../components/Corner';
 import { listen } from '../live';
-import { gb } from './HuggingFace';
+import { gb, memory } from './HuggingFace';
 import { named } from './LlamaRuntime';
 import { type Hardware, type LocalModel, type LocalRuntime, local, type ModelRuntime } from './local';
 import { Group, Page, Row } from './Row';
@@ -67,6 +67,8 @@ export function ModelPage(props: {
   // The live event carries each launch and request as it happens; what was read before it stands until then.
   const { launch, speed } = props.runtime?.model_details?.[id] ?? read?.latest ?? {};
   const command = launch?.command.replace('[redacted]', '••••');
+  // An update waits for the model to unload, so the last launch can be an older build than the installed one.
+  const [installed, ran] = [read?.installed_runtime_version, launch?.runtime_version];
   return (
     <Page
       title={name}
@@ -90,7 +92,11 @@ export function ModelPage(props: {
             <Row
               name={props.hardware?.gpus.some((g) => !g.unified) ? 'VRAM' : 'Memory'}
               line={placed(read, props.hardware)}
-            />
+            >
+              {read.estimate.vram_bytes != null && (
+                <span className="muted">~{memory(read.estimate.vram_bytes)}</span>
+              )}
+            </Row>
             <Row name="Generation">
               {speed && <span className="muted">{rate(speed.generation_tok_s)}</span>}
             </Row>
@@ -115,9 +121,9 @@ export function ModelPage(props: {
                 autoComplete="off"
               />
             </Row>
-            {read.runtime_version && (
-              <Row name="llama.cpp">
-                <span className="muted">{named(read.runtime_version)}</span>
+            {installed && (
+              <Row name="llama.cpp" line={ran && ran !== installed && `Last launch: ${named(ran)}`}>
+                <span className="muted">{named(installed)}</span>
               </Row>
             )}
           </div>

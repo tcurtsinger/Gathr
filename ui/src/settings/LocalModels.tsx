@@ -9,7 +9,7 @@ import { DialogMenuContent } from '../components/DialogMenu';
 import { Face } from '../components/Face';
 import { desktop, pickFiles, pickFolder } from '../desktop';
 import { listen } from '../live';
-import { DownloadModel, gb, HuggingFace } from './HuggingFace';
+import { DownloadModel, gb, HuggingFace, memory } from './HuggingFace';
 import { GetRuntime, RuntimeGroup } from './LlamaRuntime';
 import {
   type Hardware,
@@ -37,8 +37,6 @@ const STATE: Record<LocalRuntime['state'], string> = {
   failed: 'Failed to load',
 };
 
-/** Memory in 1,024s, as the system counts it; file sizes in 1,000s, as Hugging Face gives them. */
-const memory = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1)} GB`;
 /** "61.7 GB · 15.0 GB free"; a reading that failed is left out, never shown as zero. */
 const inUse = (total: number | null, free: number | null) =>
   [total !== null && memory(total), free !== null && `${memory(free)} free`].filter(Boolean).join(' · ') ||
