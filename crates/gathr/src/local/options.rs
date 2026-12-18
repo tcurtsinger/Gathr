@@ -74,7 +74,18 @@ pub fn split(text: &str) -> Result<Vec<String>, Error> {
 }
 
 pub fn checked(program: &Path, text: &str) -> Result<Vec<String>, Error> {
-    let args = split(text)?;
+    let args = split(text)?
+        .into_iter()
+        .flat_map(|arg| {
+            if arg.starts_with('-')
+                && let Some((flag, value)) = arg.split_once('=')
+            {
+                vec![flag.to_string(), value.to_string()]
+            } else {
+                vec![arg]
+            }
+        })
+        .collect::<Vec<_>>();
     if args.is_empty() {
         return Ok(args);
     }

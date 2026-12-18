@@ -40,6 +40,7 @@ split/expert placement, unified memory or insufficient information.
 `PATCH` on the same route saves `{"extra_args":"--threads 8"}` for the next turn. Arguments are parsed without a shell,
 and option names and required values are checked against the installed binary's help. Model selection, loopback host, port, credentials
 and the request limit remain managed by Gathr. Saving publishes `local_models`.
+Equals-form options such as `--threads=4` are normalized to separate arguments before validation and launch.
 
 `latest.launch` contains the last actual launch's `command` (key redacted), executable path, `runtime_version`, context,
 memory configuration, PID and timestamp. A stopped process's launch remains available for inspection.
