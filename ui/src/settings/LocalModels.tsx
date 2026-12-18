@@ -10,7 +10,14 @@ import { Face } from '../components/Face';
 import { desktop, pickFiles } from '../desktop';
 import { listen } from '../live';
 import { GetRuntime, RuntimeGroup } from './LlamaRuntime';
-import { type Hardware, type LocalModel, type LocalRuntime, local, type RuntimeCopy } from './local';
+import {
+  type Hardware,
+  type LocalModel,
+  type LocalRuntime,
+  local,
+  type Preview,
+  type RuntimeCopy,
+} from './local';
 import { Group, Page, Row } from './Row';
 import './local-models.css';
 
@@ -53,8 +60,10 @@ export function LocalModels() {
   const [typing, setTyping] = useState<string | null>(null);
   const [removing, setRemoving] = useState<LocalModel | null>(null);
   const [copy, setCopy] = useState<RuntimeCopy | null>(null);
-  /** Get llama.cpp's question is open: it waits for the preview it asks about. */
+  /** Download llama.cpp's question is open: it waits for the preview it asks about. */
   const [getting, setGetting] = useState(false);
+  /** Only a preview asked for this time: an earlier one may no longer be what Download would fetch. */
+  const [preview, setPreview] = useState<Preview | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
   useCard(failure);
   const loaded = useLoads(setFailure);
@@ -86,11 +95,13 @@ export function LocalModels() {
   // Asks again each time: the release, or the build this computer can run, may have changed since.
   const getRuntime = () => {
     setFailure(null);
+    setPreview(null);
     setGetting(true);
     local.copy(true).then(
       (c) => {
         setCopy(c);
-        if (!c.preview) setGetting(false);
+        if (c.preview && !c.failed) setPreview(c.preview);
+        else setGetting(false);
       },
       (f: Failure) => {
         setGetting(false);
@@ -257,11 +268,11 @@ export function LocalModels() {
           </div>
         </>
       )}
-      {getting && <GetRuntime copy={copy} onClose={() => setGetting(false)} />}
+      {getting && <GetRuntime preview={preview} onClose={() => setGetting(false)} />}
       {removing && (
         <Confirm
           question={`Remove ${removing.name}?`}
-          body="The file stays on disk."
+          body="Files kept on disk"
           verb="Remove"
           danger
           onCancel={() => setRemoving(null)}
