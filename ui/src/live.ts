@@ -17,7 +17,7 @@ import type {
   TurnEnd,
   TurnStatus,
 } from './api';
-import type { LocalRuntime } from './settings/local';
+import type { LocalRuntime, RuntimeCopy } from './settings/local';
 
 // Everything live from the service's one WebSocket (AGENTS.md "The API").
 export type LiveEvent =
@@ -92,6 +92,7 @@ export type LiveEvent =
   | ({ type: 'local' } & LocalRuntime)
   // A local model was imported or removed: reload them.
   | { type: 'local_models' }
+  | { type: 'local_runtime'; copy: RuntimeCopy }
   // An account was added, renamed, or signed in or out: reload accounts.
   | { type: 'accounts' }
   // An agent was added, changed or deleted: reload agents.

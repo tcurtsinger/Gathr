@@ -18,7 +18,8 @@ Part of [AGENTS.md](../AGENTS.md)'s Reference; the other parts are listed there.
 
 Local runtime installation: `GET /api/local/runtime/install` returns status without contacting GitHub.
 `GET /api/local/runtime/install?preview` also fetches a release preview:
-`preview: {release, build, bytes, source, destination, selection}`. GET reads metadata only. Confirm with
+`preview: {release, build, bytes, source, destination, selection}`, or 502 with `why` when it can't (nothing is left to
+confirm then). GET reads metadata only. Confirm with
 `POST /api/local/runtime/install {"selection":"<preview.selection>"}` (202); an obsolete selection returns 409.
 `local_runtime` events carry update status in `copy`; `failed.why` explains a failed install. First setup is explicit;
 installed copies receive daily checks, deferred while a model is loading or pinned. Files and CUDA companion libraries are SHA-256 checked before activation,

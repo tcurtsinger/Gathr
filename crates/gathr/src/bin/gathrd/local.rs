@@ -28,21 +28,23 @@ struct InstallQuery {
 async fn installation(
     State(s): State<Arc<api::State>>,
     Query(query): Query<InstallQuery>,
-) -> axum::Json<serde_json::Value> {
-    let mut view = s.llama_updates.view();
+) -> Response {
+    let view = s.llama_updates.view();
     if query.preview.is_none() || view["state"] == "checking" {
-        return axum::Json(view);
+        return axum::Json(view).into_response();
     }
     let updates = s.llama_updates.clone();
-    let found = tokio::task::spawn_blocking(move || updates.prepare_runtime()).await;
-    match found {
-        Ok(Ok(())) => view = s.llama_updates.view(),
-        Ok(Err(why)) => view["failed"] = serde_json::json!({"why":why}),
-        Err(_) => {
-            view["failed"] = serde_json::json!({"why":"Runtime information could not be read"})
-        }
-    }
-    axum::Json(view)
+    // A preview that failed is refused, never answered with the last one: that may no longer be what Download fetches.
+    let why = match tokio::task::spawn_blocking(move || updates.prepare_runtime()).await {
+        Ok(Ok(())) => return axum::Json(s.llama_updates.view()).into_response(),
+        Ok(Err(why)) => why,
+        Err(_) => "Runtime information could not be read".into(),
+    };
+    (
+        StatusCode::BAD_GATEWAY,
+        axum::Json(serde_json::json!({"why": why})),
+    )
+        .into_response()
 }
 
 #[derive(serde::Deserialize)]

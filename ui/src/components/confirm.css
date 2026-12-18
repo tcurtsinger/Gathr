@@ -23,6 +23,8 @@
   overflow-wrap: anywhere;
 }
 .confirm-dialog .confirm-body {
+  /* A body given as lines keeps them. */
+  white-space: pre-line;
   margin: 0;
   padding: 0 24px 4px;
   font-size: 14px;
