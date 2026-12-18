@@ -33,7 +33,7 @@ pub async fn forward(
         let slot = tokio::select! {
             biased;
             _ = cancelled(&pool, &revoked) => return empty(StatusCode::SERVICE_UNAVAILABLE),
-            slot = pool.request_slot() => slot,
+            slot = pool.request_slot(&pin.agent) => slot,
         };
         match slot {
             Ok(permit) => Some(permit),
