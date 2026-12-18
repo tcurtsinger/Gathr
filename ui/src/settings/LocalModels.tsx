@@ -387,7 +387,11 @@ export function LocalModels() {
           file={picked.file}
           copy={copy}
           onClose={() => setPicked(null)}
-          onStarted={() => act(account())}
+          onStarted={(runtime) => {
+            act(account());
+            // A llama.cpp download refused here is told on its own, and its row still offers it; the model downloads on.
+            if (runtime) act(local.install(runtime.selection));
+          }}
         />
       )}
       {removing && (

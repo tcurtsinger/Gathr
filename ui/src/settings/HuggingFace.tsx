@@ -12,18 +12,20 @@ export const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
 
 /**
  * Where a model's weights would sit, from its file size and this computer's memory: an estimate, said so. The
- * biggest GPU's memory counts; a GPU that shares the system's memory counts as that memory.
+ * biggest GPU's memory counts; memory a GPU shares with the system counts once. Nothing when a reading it needs failed.
  */
 function placement(bytes: number, hardware: Hardware | null) {
-  const ram = hardware?.ram_total_bytes ?? 0;
-  const vram = Math.max(
-    0,
-    ...(hardware?.gpus ?? []).map((g) => (g.unified ? ram : (g.memory_total_bytes ?? 0))),
-  );
+  const ram = hardware?.ram_total_bytes ?? null;
+  const gpus = hardware?.gpus ?? [];
   // The weights, and room for the context and llama.cpp's own buffers beside them.
   const needs = bytes * 1.2;
-  if (needs <= vram) return 'Fits in VRAM (est.)';
-  if (needs <= vram + ram) return 'Partial offload (est.)';
+  if (gpus.some((g) => g.unified))
+    return ram === null ? null : needs <= ram ? 'Fits (est.)' : 'Too large (est.)';
+  const read = gpus.flatMap((g) => (g.memory_total_bytes === null ? [] : [g.memory_total_bytes]));
+  const vram = read.length ? Math.max(...read) : null;
+  if (vram !== null && needs <= vram) return 'Fits in VRAM (est.)';
+  if (ram === null || (vram === null && gpus.length)) return null;
+  if (needs <= (vram ?? 0) + ram) return vram === null ? 'Fits in RAM (est.)' : 'Partial offload (est.)';
   return 'Too large (est.)';
 }
 
@@ -82,7 +84,7 @@ export function HuggingFace(props: {
             <Row
               key={f.file}
               name={f.file.split('/').pop() ?? f.file}
-              line={`${gb(f.bytes)} · ${placement(f.bytes, props.hardware)}`}
+              line={[gb(f.bytes), placement(f.bytes, props.hardware)].filter(Boolean).join(' · ')}
               lead={
                 <span className="project-tile" aria-hidden="true">
                   <Box />
@@ -109,8 +111,8 @@ export function DownloadModel(props: {
   file: RepoFile;
   copy: RuntimeCopy | null;
   onClose: () => void;
-  /** Once it's under way: the first model also makes the account an agent picks it on. */
-  onStarted: () => void;
+  /** Once the model is under way, with llama.cpp's preview when it downloads too: the page starts that after. */
+  onStarted: (runtime: Preview | null) => void;
 }) {
   const { repo, file } = props;
   const needs = !props.copy?.version;
@@ -131,7 +133,7 @@ export function DownloadModel(props: {
     };
   }, [needs]);
   const lines = [
-    file.file.split('/').pop(),
+    ...file.parts.map((p) => p.path.split('/').pop()),
     `From ${repo.repo} · ${repo.revision.slice(0, 7)}`,
     `To ${repo.folder}`,
     ...(preview
@@ -151,13 +153,10 @@ export function DownloadModel(props: {
       waiting={asking}
       onCancel={props.onClose}
       onConfirm={() =>
-        local
-          .download(repo, file.file)
-          .then(() => preview && local.install(preview.selection))
-          .then(() => {
-            props.onStarted();
-            props.onClose();
-          })
+        local.download(repo, file.file).then(() => {
+          props.onClose();
+          props.onStarted(preview);
+        })
       }
     />
   );

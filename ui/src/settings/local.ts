@@ -53,6 +53,8 @@ export interface Repo {
 /** One model in a repo: a file, or a split model's parts as one. */
 export interface RepoFile {
   file: string;
+  /** A split model's every part, first part first; one for a single file. */
+  parts: { path: string; size: number }[];
   bytes: number;
   quant: string | null;
 }
