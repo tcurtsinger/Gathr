@@ -52,6 +52,14 @@ impl Task {
             Some(Err(e)) => return Err(e.to_string()),
             None => return Err("the database didn't answer".into()),
         };
+        if gathr::local::runtime_copies::FETCHING.load(std::sync::atomic::Ordering::Relaxed)
+            && gathr::local::runtime_copies::storage(&self.chats.data)
+                .program()
+                .is_none()
+            && std::env::var_os("GATHR_LLAMA_SERVER_PATH").is_none()
+        {
+            return Ok(Pinned::Waiting);
+        }
         let request = ModelRequest {
             data: self.chats.data.clone(),
             files: model.paths(),
