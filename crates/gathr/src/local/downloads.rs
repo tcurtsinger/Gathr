@@ -219,12 +219,21 @@ pub fn begin(conn: &Connection, listed: &Listed, choice: &Choice) -> Result<Loca
     if let Some(name) = here {
         return Err(Error::Refused(format!("Already downloaded: {name}")));
     }
+    let target = |p: &Part| {
+        p.path
+            .split('/')
+            .fold(listed.folder.clone(), |d, part| d.join(part))
+    };
+    // A file already there isn't Gathr's to check or to delete with the model.
+    if let Some(there) = choice.parts.iter().map(target).find(|p| p.exists()) {
+        return Err(Error::Refused(format!("File exists: {}", there.display())));
+    }
     let files: Vec<Value> = choice
         .parts
         .iter()
         .enumerate()
         .map(|(i, p)| {
-            let path = p.path.split('/').fold(listed.folder.clone(), |d, part| d.join(part));
+            let path = target(p);
             let role = if i == 0 { "main" } else { "split" };
             json!({ "path": path, "name": p.path, "size": p.size, "sha256": p.sha256, "role": role })
         })

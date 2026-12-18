@@ -19,8 +19,28 @@ use serde_json::json;
 use crate::api::{State, Trace};
 use crate::routes::{Answer, Fail, db, fail};
 
-/// Each download under way by its model's id, with the stop its curl watches.
-pub type Downloads = Mutex<HashMap<String, Arc<AtomicBool>>>;
+/// Each download under way by its model's id, and each model being removed: while its entry is
+/// here, no download of it starts.
+pub type Downloads = Mutex<HashMap<String, Arc<Run>>>;
+
+pub struct Run {
+    /// What its curl watches.
+    stop: Arc<AtomicBool>,
+    /// Set by Remove, which then takes the entry out once the files and the row are gone.
+    removing: AtomicBool,
+    /// True once the download has stopped writing.
+    ended: tokio::sync::watch::Sender<bool>,
+}
+
+impl Run {
+    fn new(ended: bool) -> Arc<Run> {
+        Arc::new(Run {
+            stop: Arc::new(AtomicBool::new(false)),
+            removing: AtomicBool::new(false),
+            ended: tokio::sync::watch::Sender::new(ended),
+        })
+    }
+}
 
 pub fn routes() -> Router<Arc<State>> {
     Router::new()
@@ -148,6 +168,8 @@ struct Download {
     revision: String,
     /// The model's first file, as the list named it.
     file: String,
+    /// Where the confirm said it would go.
+    folder: String,
 }
 
 async fn download(
@@ -165,6 +187,10 @@ async fn download(
         let why = format!("Not in {}: {}", listed.repo, body.file);
         return Err(fail(StatusCode::BAD_REQUEST, "Download failed", &why, &t.0));
     };
+    if listed.folder != std::path::Path::new(&body.folder) {
+        let why = "Models folder changed: confirm again";
+        return Err(fail(StatusCode::CONFLICT, "Download failed", why, &t.0));
+    }
     let answer = db(&s, &t, "Download failed", move |c| {
         Ok(json!(downloads::begin(c, &listed, &choice)?))
     })
@@ -218,69 +244,68 @@ pub async fn resume(s: Arc<State>) {
 }
 
 /// Downloads the model on a blocking thread, telling every window its progress each second.
-/// Shutdown stops it with the model left downloading, to carry on at the next start; removal
-/// stops it with its row gone, and its files are deleted here once curl has let go of them.
+/// Shutdown stops it with the model left downloading, to carry on at the next start; Remove
+/// stops it and deletes its files once it has ended.
 fn start(s: &Arc<State>, id: String) {
-    let stop = Arc::new(AtomicBool::new(false));
+    let run = Run::new(false);
     {
         let mut running = s.downloads.lock().unwrap_or_else(|e| e.into_inner());
         if running.contains_key(&id) {
             return;
         }
-        running.insert(id.clone(), stop.clone());
+        running.insert(id.clone(), run.clone());
     }
     let s = s.clone();
     tokio::spawn(async move {
-        let read = id.clone();
-        let model = s.writer.call(move |c| models::get(c, &read)).await;
-        let Some(Ok(Some(model))) = model else {
-            s.downloads
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&id);
-            return;
-        };
-        let ended = fetched(&s, &model, &stop).await;
-        s.downloads
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&id);
-        let read = id.clone();
-        let here = s.writer.call(move |c| models::get(c, &read)).await;
-        let removed = matches!(here, Some(Ok(None)));
-        let event = Event::point("gathr.local.download")
-            .attr("model", id.as_str())
-            .attr("bytes", model.bytes);
-        if removed {
-            let _ = tokio::task::spawn_blocking(move || downloads::delete_files(&model)).await;
-            s.writer.record(event.error("removed"));
-            return;
+        let event = downloaded(&s, &id, &run.stop).await;
+        run.ended.send_replace(true);
+        let mut running = s.downloads.lock().unwrap_or_else(|e| e.into_inner());
+        if !run.removing.load(Ordering::Relaxed) {
+            running.remove(&id);
         }
-        let event = match ended {
-            Ok(metadata) => {
-                let done = id.clone();
-                let saved = s
-                    .writer
-                    .call(move |c| downloads::finish(c, &done, &metadata))
-                    .await;
-                match saved {
-                    Some(Ok(_)) => event.ok(),
-                    _ => event.error("not_saved"),
-                }
-            }
-            Err(_) if stop.load(Ordering::Relaxed) => event.error("stopped"),
-            Err(why) => {
-                let failed = id.clone();
-                let _ = s
-                    .writer
-                    .call(move |c| downloads::set_state(c, &failed, "failed"))
-                    .await;
-                event.error("failed").attr("why", why)
-            }
-        };
-        s.writer.record(event);
+        drop(running);
+        if let Some(event) = event {
+            s.writer.record(event);
+        }
         s.chats.publish(json!({ "type": "local_models" }));
     });
+}
+
+/// The download run to its end, and the model saved ready or failed; its event.
+async fn downloaded(s: &State, id: &str, stop: &Arc<AtomicBool>) -> Option<Event> {
+    let read = id.to_string();
+    let model = s.writer.call(move |c| models::get(c, &read)).await;
+    let Some(Ok(Some(model))) = model else {
+        return None;
+    };
+    let ended = fetched(s, &model, stop).await;
+    let id = id.to_string();
+    let event = Event::point("gathr.local.download")
+        .attr("model", id.as_str())
+        .attr("bytes", model.bytes);
+    let event = match ended {
+        Ok(metadata) => {
+            let done = id.clone();
+            let saved = s
+                .writer
+                .call(move |c| downloads::finish(c, &done, &metadata))
+                .await;
+            match saved {
+                Some(Ok(_)) => event.ok(),
+                _ => event.error("not_saved"),
+            }
+        }
+        Err(_) if stop.load(Ordering::Relaxed) => event.error("stopped"),
+        Err(why) => {
+            let failed = id.clone();
+            let _ = s
+                .writer
+                .call(move |c| downloads::set_state(c, &failed, "failed"))
+                .await;
+            event.error("failed").attr("why", why)
+        }
+    };
+    Some(event)
 }
 
 /// The files downloaded and checked, then their header read; or why not.
@@ -323,36 +348,42 @@ async fn remove(
     Path(id): Path<String>,
 ) -> Answer {
     let read = id.clone();
-    let model = s.writer.call(move |c| models::get(c, &read)).await;
-    let model = model.and_then(Result::ok).flatten();
-    let gone = id.clone();
-    let answer = db(&s, &t, "Remove failed", move |c| {
+    let _: Json<serde_json::Value> = db(&s, &t, "Remove failed", move |c| {
         let used: Option<String> = rusqlite::OptionalExtension::optional(c.query_row(
             "SELECT name FROM agents WHERE model = ?1 AND removed_ts IS NULL",
-            [&gone],
+            [&read],
             |r| r.get(0),
         ))?;
         if let Some(agent) = used {
             return Err(gathr::Error::Refused(format!("{agent} uses it")));
         }
-        Ok(json!({ "removed": models::remove(c, &gone)? }))
+        Ok(serde_json::Value::Null)
     })
     .await?;
-    let running = s
-        .downloads
+    // The model stays listed, and no download of it starts, until its files are gone: a new
+    // download of the same file never meets this one's cleanup.
+    let run = {
+        let mut running = s.downloads.lock().unwrap_or_else(|e| e.into_inner());
+        let run = running.entry(id.clone()).or_insert_with(|| Run::new(true));
+        run.removing.store(true, Ordering::Relaxed);
+        run.stop.store(true, Ordering::Relaxed);
+        run.clone()
+    };
+    let _ = run.ended.subscribe().wait_for(|ended| *ended).await;
+    let read = id.clone();
+    let found = s.writer.call(move |c| models::get(c, &read)).await;
+    if let Some(Ok(Some(model))) = found {
+        let _ = tokio::task::spawn_blocking(move || downloads::delete_files(&model)).await;
+    }
+    let gone = id.clone();
+    let answer = db(&s, &t, "Remove failed", move |c| {
+        Ok(json!({ "removed": models::remove(c, &gone)? }))
+    })
+    .await;
+    s.downloads
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .get(&id)
-        .cloned();
-    match running {
-        // Its task deletes the files once curl has stopped writing them.
-        Some(stop) => stop.store(true, Ordering::Relaxed),
-        None => {
-            if let Some(model) = model {
-                let _ = tokio::task::spawn_blocking(move || downloads::delete_files(&model)).await;
-            }
-        }
-    }
+        .remove(&id);
     s.chats.publish(json!({ "type": "local_models" }));
-    Ok(answer)
+    answer
 }
