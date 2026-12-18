@@ -10,7 +10,8 @@ repository = "https://github.com/tcurtsinger/Gathr"
 publish = false
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+# ToolHelp process enumeration has one function-scoped exception.
+unsafe_code = "deny"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

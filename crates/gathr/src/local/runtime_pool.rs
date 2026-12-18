@@ -257,12 +257,19 @@ impl Pool {
             let Some(pool) = weak.upgrade() else {
                 return;
             };
-            if pool.idle_generation.load(Ordering::SeqCst) != generation {
+            if pool.idle_generation.load(Ordering::SeqCst) != generation
+                || pool.idle_timeout_ms.load(Ordering::SeqCst) != millis
+            {
                 return;
             }
-            let Ok(mut loaded) = pool.loaded.try_write() else {
+            let mut loaded = pool.loaded.write().await;
+            // An update or pin may outlive the deadline. Never and newer idle periods
+            // invalidate this timer even while it is waiting for that guard.
+            if pool.idle_generation.load(Ordering::SeqCst) != generation
+                || pool.idle_timeout_ms.load(Ordering::SeqCst) != millis
+            {
                 return;
-            };
+            }
             if loaded.is_none() {
                 return;
             }
@@ -620,6 +627,50 @@ impl Drop for ModelPin {
 #[cfg(test)]
 mod update_tests {
     use super::*;
+
+    #[tokio::test]
+    #[ignore = "needs an explicitly selected CPU runtime and model"]
+    async fn idle_deadline_survives_update_lock_and_never_cancels_it() {
+        let launch = Launch {
+            executable: std::env::var_os("GATHR_TEST_LOCAL_RUNTIME")
+                .expect("runtime")
+                .into(),
+            model: std::env::var_os("GATHR_TEST_LOCAL_MODEL")
+                .expect("model")
+                .into(),
+            runtime_version: None,
+            estimated_vram_bytes: None,
+            context: 512,
+            identity: None,
+            memory: Default::default(),
+            extra_args: Vec::new(),
+            model_id: None,
+        };
+        let pool = Pool::new(Vec::new(), Some(Duration::from_millis(100)));
+        let pin = pool
+            .pin("idle".into(), "idle-turn".into(), launch)
+            .await
+            .unwrap();
+        drop(pin);
+        let update = pool.try_update().unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        pool.set_idle_timeout(None);
+        drop(update);
+        assert!(pool.loaded.read().await.is_some());
+        let update = pool.try_update().unwrap();
+        pool.set_idle_timeout(Some(Duration::from_millis(100)));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        drop(update);
+        let mut events = pool.events();
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            events.wait_for(|e| e["state"] == "sleeping"),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(pool.loaded.read().await.is_none());
+    }
 
     #[tokio::test]
     async fn updates_wait_for_pins_and_startup_and_exclude_new_loads() {

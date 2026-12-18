@@ -132,33 +132,19 @@ pub async fn processes() -> Result<Vec<String>, Error> {
             })
             .collect());
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    {
+        tokio::task::spawn_blocking(windows_processes)
+            .await
+            .map_err(|e| Error::Other(e.to_string()))?
+    }
+    #[cfg(target_os = "macos")]
     {
         use std::{path::Path, time::Duration};
-        let env = tokio::task::spawn_blocking(|| {
-            crate::platform::env::fresh(std::env::vars_os().collect()).vars
-        })
-        .await
-        .map_err(|e| Error::Other(e.to_string()))?;
-        let (program, args): (&str, Vec<&str>) = if cfg!(windows) {
-            (
-                "powershell",
-                vec![
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-Command",
-                    concat!(
-                        "[Console]::OutputEncoding=[Text.UTF8Encoding]::new(); ",
-                        "Get-Process | Where-Object { $_.Id -ne $PID } | Select-Object -ExpandProperty ProcessName"
-                    ),
-                ],
-            )
-        } else {
-            ("ps", vec!["-axww", "-o", "comm="])
-        };
+        let env = std::env::vars_os().collect();
         let read = crate::run::run(
-            Path::new(program),
-            &args,
+            Path::new("/bin/ps"),
+            &["-axww", "-o", "comm="],
             Path::new("."),
             &env,
             Duration::from_secs(5),
@@ -178,6 +164,47 @@ pub async fn processes() -> Result<Vec<String>, Error> {
             .filter(|n| !n.is_empty())
             .map(str::to_string)
             .collect())
+    }
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn windows_processes() -> Result<Vec<String>, Error> {
+    use windows::Win32::{
+        Foundation::{CloseHandle, ERROR_NO_MORE_FILES},
+        System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+            TH32CS_SNAPPROCESS,
+        },
+    };
+    // SAFETY: the snapshot is owned here, each entry is initialized with the required
+    // size, and its writable storage lives across each call. Close exactly once.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+            .map_err(|e| Error::Other(e.to_string()))?;
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut result = Process32FirstW(snapshot, &mut entry);
+        let mut names = Vec::new();
+        while result.is_ok() {
+            let end = entry
+                .szExeFile
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(entry.szExeFile.len());
+            names.push(String::from_utf16_lossy(&entry.szExeFile[..end]));
+            result = Process32NextW(snapshot, &mut entry);
+        }
+        let closed = CloseHandle(snapshot);
+        if let Err(error) = result
+            && error.code() != ERROR_NO_MORE_FILES.to_hresult()
+        {
+            return Err(Error::Other(error.to_string()));
+        }
+        closed.map_err(|e| Error::Other(e.to_string()))?;
+        Ok(names)
     }
 }
 
