@@ -76,6 +76,7 @@ impl Task {
             progress_at: Instant::now(),
             stalled: false,
             gate,
+            _pin: self.pin.take(),
         });
     }
 
@@ -113,6 +114,7 @@ impl Task {
             turn.reading = messages.is_empty();
         }
         self.set_turn(&ids, "running", None).await;
+        self.admit_engine_turn().await;
     }
 
     /// Moves the messages the engine read to the turn that answers them.

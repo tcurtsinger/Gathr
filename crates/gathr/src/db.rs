@@ -109,6 +109,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0099_remote_chats.sql"),
     include_str!("../migrations/0100_unread.sql"),
     include_str!("../migrations/0101_schedule_run_name.sql"),
+    include_str!("../migrations/0102_local_pauses.sql"),
+    include_str!("../migrations/0103_local_models.sql"),
 ];
 
 /// The schema version this build writes.

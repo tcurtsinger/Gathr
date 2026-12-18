@@ -140,6 +140,7 @@ pub struct Failed {
 }
 
 pub struct Chats {
+    pub local: Arc<gathr::local::runtime_pool::Pool>,
     pub writer: Writer,
     pub data: DataDir,
     /// The service's port, where engines reach Gathr's tools.
@@ -214,6 +215,10 @@ impl Chats {
         (live, states): (broadcast::Sender<Value>, Arc<crate::chat_state::States>),
     ) -> Arc<Chats> {
         Arc::new(Chats {
+            local: gathr::local::runtime_pool::Pool::new(
+                Vec::new(),
+                Some(Duration::from_secs(300)),
+            ),
             browser: gathr::browser::Browser::new(data.path().join("browser"), writer.clone()),
             terminals: gathr::terminal::Terminals::load(data.path().join("terminals")),
             writer,
@@ -561,6 +566,7 @@ impl Chats {
     /// where things stand.
     pub async fn pauses_changed(&self) {
         if let Some(Ok(saved)) = self.writer.call(|c| gathr::pauses::list(c)).await {
+            self.local.set_pauses(saved.clone());
             *self.pauses.lock().expect("never poisoned") = saved;
         }
         self.retry_waiting();
@@ -639,6 +645,7 @@ impl Chats {
     pub async fn close_all(&self) {
         self.ask_all(true, |done| Cmd::Close { done }).await;
         self.tasks.lock().expect("never poisoned").clear();
+        let _ = self.local.unload().await;
     }
 
     /// An account folder's sign-in state and expiry, off the async threads: on macOS it may run
@@ -646,6 +653,17 @@ impl Chats {
     pub async fn login_status(&self, folder: &Path) -> (Login, Option<i64>) {
         let folder = folder.to_path_buf();
         if folder.file_name().is_some_and(|n| n == "codex") {
+            // A local account has no sign-in: its folder's parent is named by its id.
+            let id = folder.parent().and_then(Path::file_name);
+            let id = id.map(|n| n.to_string_lossy().into_owned());
+            let read = self
+                .writer
+                .call(move |conn| accounts::get(conn, &id.unwrap_or_default()));
+            if let Some(Ok(Some(account))) = read.await
+                && account.local()
+            {
+                return (Login::SignedIn, None);
+            }
             return (gathr::codex::login::status(&folder), None);
         }
         if antigravity(&folder) {

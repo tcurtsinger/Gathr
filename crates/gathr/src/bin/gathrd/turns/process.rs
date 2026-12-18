@@ -210,6 +210,10 @@ impl Task {
             args.extend(gathr::codex::command::outside(&outside));
             let model = assigned.model.as_deref();
             args.extend(gathr::codex::command::bedrock(assigned.bedrock, model));
+            if let (true, Some(agent), Some(pin)) = (assigned.local, &self.agent, &self.pin) {
+                let relay = format!("http://127.0.0.1:{}/local/{agent}/v1", self.chats.port);
+                args.extend(gathr::codex::command::local(&relay, pin.context()));
+            }
             let opening = gathr::codex::rpc::Opening {
                 resume: session.clone(),
                 cwd: cwd.display().to_string(),

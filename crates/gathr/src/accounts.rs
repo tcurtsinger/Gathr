@@ -16,7 +16,7 @@ pub struct Account {
     pub id: String,
     pub name: String,
     pub engine: String,
-    /// How it signs in when not by its engine's own sign-in: [`BEDROCK`], [`GEMINI`]. None for Antigravity is a
+    /// How it signs in when not by its engine's own sign-in: [`BEDROCK`], [`GEMINI`], [`LOCAL`]. None for Antigravity is a
     /// Google sign-in, which agy does and keeps in the account's folder.
     pub kind: Option<String>,
 }
@@ -25,6 +25,8 @@ pub struct Account {
 pub const BEDROCK: &str = "bedrock";
 /// An Antigravity account on a Gemini API key, which Gathr keeps sealed: Antigravity keeps none on disk.
 pub const GEMINI: &str = "gemini";
+/// A Codex account on models that run on this computer, through Gathr's relay: it has no sign-in.
+pub const LOCAL: &str = "local";
 
 /// The engines Gathr runs, as accounts name them.
 pub const ENGINES: [&str; 3] = ["claude", "codex", "antigravity"];
@@ -36,6 +38,10 @@ impl Account {
 
     pub fn gemini(&self) -> bool {
         self.kind.as_deref() == Some(GEMINI)
+    }
+
+    pub fn local(&self) -> bool {
+        self.kind.as_deref() == Some(LOCAL)
     }
 
     /// The engine's own folder for this account: `CLAUDE_CONFIG_DIR` for Claude Code. Named by
@@ -70,7 +76,9 @@ impl Refused {
             Refused::Taken => "That name is taken.",
             Refused::Unknown => "no such account",
             Refused::Engine => "Choose Claude Code, Codex or Antigravity",
-            Refused::Kind => "Amazon Bedrock is a Codex account, and Gemini an Antigravity one",
+            Refused::Kind => {
+                "Amazon Bedrock and local models are Codex accounts, and Gemini an Antigravity one"
+            }
         }
     }
 }
@@ -108,7 +116,7 @@ pub fn add(conn: &Connection, engine: &str, name: &str, kind: Option<&str>) -> C
     }
     if !matches!(
         (engine, kind),
-        (_, None) | ("codex", Some(BEDROCK)) | ("antigravity", Some(GEMINI))
+        (_, None) | ("codex", Some(BEDROCK | LOCAL)) | ("antigravity", Some(GEMINI))
     ) {
         return Ok(Err(Refused::Kind));
     }

@@ -48,6 +48,33 @@ pub fn bedrock(on: bool, model: Option<&str>) -> Vec<String> {
         .collect()
 }
 
+/// What a local account's Codex runs on: Gathr's relay for the agent, which forwards to the model
+/// loaded on this computer and takes the engine's token, the one Gathr's tools take. Codex 0.178.0
+/// speaks only the Responses API to a provider (`wire_api = "chat"` is refused) and has no
+/// metadata for a local model, so its window is given. Its hosted web search can't run there.
+pub fn local(relay: &str, context: u32) -> Vec<String> {
+    let quoted = |s: &str| serde_json::Value::from(s).to_string();
+    let provider = "model_providers.gathr_local";
+    [
+        ("model_provider".to_string(), quoted("gathr_local")),
+        (format!("{provider}.name"), quoted("Local")),
+        (format!("{provider}.base_url"), quoted(relay)),
+        (format!("{provider}.wire_api"), quoted("responses")),
+        (format!("{provider}.requires_openai_auth"), "false".into()),
+        (format!("{provider}.env_key"), quoted(TOKEN_VAR)),
+        // A request waits in Gathr's relay while another agent's runs on the same model.
+        (
+            format!("{provider}.stream_idle_timeout_ms"),
+            "3600000".into(),
+        ),
+        ("web_search".to_string(), quoted("disabled")),
+        ("model_context_window".to_string(), context.to_string()),
+    ]
+    .into_iter()
+    .flat_map(|(key, value)| ["-c".to_string(), format!("{key}={value}")])
+    .collect()
+}
+
 /// Gathr's tools may hold a call a while: `update_pr` waits for GitHub's new head.
 const TOOL_TIMEOUT_SEC: u32 = 3600;
 

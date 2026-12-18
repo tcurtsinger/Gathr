@@ -72,6 +72,20 @@ async fn models(
 
 /// The account's models, asked of its engine once per engine copy and sign-in state.
 pub async fn list(s: &State, trace: &str, account: &Account) -> Result<Value, String> {
+    // Codex would list OpenAI's own catalogue for a local account: its models are Gathr's.
+    if account.local() {
+        let listed = s.writer.call(|c| gathr::local::models::list(c)).await;
+        let models = listed
+            .ok_or("the database didn't answer")?
+            .map_err(|e| e.to_string())?;
+        let rows: Vec<Value> = (models.into_iter().filter(|m| m.state == "ready"))
+            .map(|m| {
+                json!({ "id": m.id, "resolved": m.id, "latest": false, "name": m.name,
+                "description": null, "efforts": [] })
+            })
+            .collect();
+        return Ok(json!({ "models": rows }));
+    }
     let folder = account.folder(&s.data);
     // One ask at a time per account: a second request waits for the first's list instead of
     // starting another.

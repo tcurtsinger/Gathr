@@ -1,0 +1,331 @@
+//! Resolves an installed runtime and a profile without machine-specific defaults.
+use super::{
+    runtime::MemoryOptions,
+    runtime_hardware::{self, Hardware},
+    runtime_pool::Launch,
+};
+use crate::{Error, data::DataDir};
+use serde_json::Value;
+use std::path::PathBuf;
+
+pub(super) fn identity(
+    data: &DataDir,
+    files: &[PathBuf],
+    bytes: u64,
+    metadata: &Value,
+    profile: &Value,
+) -> String {
+    let binary = if cfg!(windows) {
+        "llama-server.exe"
+    } else {
+        "llama-server"
+    };
+    let current =
+        crate::claude::copies::Copies::for_engine(data, "llama", PathBuf::from(binary)).current();
+    serde_json::json!([
+        data.path(),
+        files,
+        bytes,
+        metadata,
+        profile,
+        current,
+        std::env::var_os("GATHR_LLAMA_SERVER_PATH").map(PathBuf::from)
+    ])
+    .to_string()
+}
+
+/// Call on a blocking thread. GGUF metadata uses its original keys; the primary model file
+/// precedes split companions. An explicit profile context overrides automatic sizing.
+pub fn launch(
+    data: &DataDir,
+    model_files: &[PathBuf],
+    bytes: u64,
+    metadata: &Value,
+    profile_launch: &Value,
+) -> Result<Launch, Error> {
+    if let Some(settings) = profile_launch.as_object()
+        && settings.keys().any(|key| {
+            !matches!(
+                key.as_str(),
+                "context"
+                    | "reserve_ram_bytes"
+                    | "reserve_vram_bytes"
+                    | "cache_type_k"
+                    | "cache_type_v"
+                    | "kv_on_cpu"
+            )
+        })
+    {
+        return Err(refused(
+            "This runtime profile contains unsupported launch settings",
+        ));
+    }
+    if profile_launch
+        .get("reserve_ram_bytes")
+        .is_some_and(|value| value.as_u64().is_none())
+    {
+        return Err(refused("RAM reserve must be bytes"));
+    }
+    let model = model_files
+        .first()
+        .ok_or_else(|| refused("No model file selected"))?
+        .canonicalize()?;
+    for file in model_files {
+        if !file.is_file() {
+            return Err(refused("A model file is missing"));
+        }
+    }
+    let binary = if cfg!(windows) {
+        "llama-server.exe"
+    } else {
+        "llama-server"
+    };
+    let installed =
+        crate::claude::copies::Copies::for_engine(data, "llama", PathBuf::from(binary)).program();
+    let executable = std::env::var_os("GATHR_LLAMA_SERVER_PATH")
+        .map(PathBuf::from)
+        .or(installed)
+        .ok_or_else(|| refused("Install or locate a local runtime"))?
+        .canonicalize()?;
+    if !executable.is_file() {
+        return Err(refused("The local runtime is missing"));
+    }
+    let hardware = runtime_hardware::detect();
+    let devices = runtime_hardware::devices(&executable);
+    let architecture = metadata["general.architecture"]
+        .as_str()
+        .unwrap_or_default();
+    let moe = metadata[format!("{architecture}.expert_count")]
+        .as_u64()
+        .is_some_and(|count| count > 1);
+    let cuda_moe = moe && devices.iter().any(|device| device.backend == "cuda");
+    let default_cache = if cuda_moe { "q8_0" } else { "f16" };
+    let cache_type = |key: &str| -> Result<String, Error> {
+        let value = profile_launch
+            .get(key)
+            .map(|value| {
+                value
+                    .as_str()
+                    .ok_or_else(|| refused("Cache type must be a name"))
+            })
+            .transpose()?
+            .unwrap_or(default_cache);
+        if !matches!(value, "f16" | "bf16" | "f32" | "q8_0" | "q4_0") {
+            return Err(refused("Unsupported cache type"));
+        }
+        Ok(value.into())
+    };
+    let reserve_vram = profile_launch
+        .get("reserve_vram_bytes")
+        .map(|value| {
+            value
+                .as_u64()
+                .ok_or_else(|| refused("VRAM reserve must be bytes"))
+        })
+        .transpose()?
+        .unwrap_or_else(|| {
+            devices
+                .iter()
+                .filter_map(|device| device.memory_total_bytes)
+                .max()
+                .unwrap_or(0)
+                .div_ceil(8)
+                .max(1024 * 1024 * 1024)
+        });
+    let mut memory = MemoryOptions {
+        cache_type_k: cache_type("cache_type_k")?,
+        cache_type_v: cache_type("cache_type_v")?,
+        kv_on_cpu: profile_launch
+            .get("kv_on_cpu")
+            .map(|value| {
+                value
+                    .as_bool()
+                    .ok_or_else(|| refused("Cache placement must be true or false"))
+            })
+            .transpose()?
+            .unwrap_or(false),
+        gpu_reserve_mib: reserve_vram.div_ceil(1024 * 1024),
+        cpu_expert_layers: None,
+        expert_cache_mib: None,
+    };
+    let context = match profile_launch.get("context") {
+        Some(value) => u32::try_from(
+            value
+                .as_u64()
+                .ok_or_else(|| refused("Context must be a positive integer"))?,
+        )
+        .ok()
+        .filter(|c| *c > 0)
+        .ok_or_else(|| refused("Context is out of range"))?,
+        None => automatic_context(
+            bytes,
+            metadata,
+            profile_launch,
+            &hardware,
+            &devices,
+            &mut memory,
+        )?,
+    };
+    Ok(Launch {
+        executable,
+        model,
+        context,
+        identity: Some(identity(data, model_files, bytes, metadata, profile_launch)),
+        memory,
+        model_id: None,
+    })
+}
+
+fn automatic_context(
+    bytes: u64,
+    metadata: &Value,
+    profile: &Value,
+    hardware: &Hardware,
+    devices: &[runtime_hardware::Device],
+    memory: &mut MemoryOptions,
+) -> Result<u32, Error> {
+    let available = hardware
+        .ram_available_bytes
+        .ok_or_else(|| refused("Available memory is unknown; set a context size"))?;
+    let total = hardware
+        .ram_total_bytes
+        .ok_or_else(|| refused("System memory is unknown; set a context size"))?;
+    let reserve = profile
+        .get("reserve_ram_bytes")
+        .map(|v| {
+            v.as_u64()
+                .ok_or_else(|| refused("RAM reserve must be bytes"))
+        })
+        .transpose()?
+        .unwrap_or((total / 10).max(1024 * 1024 * 1024));
+    let architecture = metadata["general.architecture"]
+        .as_str()
+        .ok_or_else(|| refused("Model architecture is unknown; set a context size"))?;
+    let field = |suffix: &str| {
+        metadata[format!("{architecture}.{suffix}")]
+            .as_u64()
+            .filter(|v| *v > 0)
+            .ok_or_else(|| refused("Model cache layout is unknown; set a context size"))
+    };
+    let layers = field("block_count")?.saturating_sub(
+        metadata[format!("{architecture}.nextn_predict_layers")]
+            .as_u64()
+            .unwrap_or(0),
+    );
+    let attention_layers = metadata[format!("{architecture}.full_attention_interval")]
+        .as_u64()
+        .filter(|interval| *interval > 0)
+        .map_or(layers, |interval| layers.div_ceil(interval));
+    let heads = field("attention.head_count_kv")?;
+    let key = field("attention.key_length")?;
+    let value = field("attention.value_length")?;
+    let vector_bytes = |length: u64, kind: &str| -> Option<u64> {
+        match kind {
+            "q8_0" => length.div_ceil(32).checked_mul(34),
+            "q4_0" => length.div_ceil(32).checked_mul(18),
+            "f32" => length.checked_mul(4),
+            _ => length.checked_mul(2),
+        }
+    };
+    let cache = attention_layers
+        .checked_mul(heads)
+        .and_then(|n| {
+            vector_bytes(key, &memory.cache_type_k)?
+                .checked_add(vector_bytes(value, &memory.cache_type_v)?)?
+                .checked_mul(n)
+        })
+        .filter(|n| *n > 0)
+        .ok_or_else(|| refused("Model cache layout is out of range"))?;
+    let expert_count = metadata[format!("{architecture}.expert_count")]
+        .as_u64()
+        .filter(|count| *count > 1);
+    let active_weights = expert_count
+        .and_then(|count| {
+            metadata[format!("{architecture}.expert_used_count")]
+                .as_u64()
+                .filter(|used| *used > 0 && *used <= count)
+                .map(|used| bytes / count * used)
+        })
+        .unwrap_or(bytes);
+    let buffers = active_weights / 10 + 256 * 1024 * 1024;
+    let gpu = if hardware.unified_memory {
+        0
+    } else {
+        devices
+            .iter()
+            .filter(|device| !device.unified)
+            .filter_map(|device| {
+                let free = device.memory_available_bytes?;
+                Some(
+                    hardware
+                        .gpus
+                        .iter()
+                        .find(|driver| driver.id == device.id)
+                        .and_then(|driver| driver.memory_available_bytes)
+                        .map_or(free, |driver| free.min(driver)),
+                )
+            })
+            .max()
+            .unwrap_or(0)
+            .saturating_sub(memory.gpu_reserve_mib.saturating_mul(1024 * 1024))
+    };
+    let gpu_cache = gpu.saturating_sub(bytes).saturating_sub(buffers);
+    let moe = metadata[format!("{architecture}.expert_count")]
+        .as_u64()
+        .is_some_and(|count| count > 1);
+    let budget = if moe && gpu > 0 && bytes > gpu && !memory.kv_on_cpu {
+        let expert_cache = devices
+            .iter()
+            .filter_map(|device| device.memory_total_bytes)
+            .max()
+            .unwrap_or(0)
+            / 16;
+        let weight_budget = gpu
+            .saturating_sub(buffers)
+            .saturating_sub(cache.saturating_mul(65_536))
+            .saturating_sub(expert_cache);
+        let cpu_weights = bytes.saturating_sub(weight_budget);
+        let cpu_layers = layers
+            .saturating_mul(cpu_weights)
+            .div_ceil(bytes.max(1))
+            .min(layers);
+        memory.cpu_expert_layers = Some(cpu_layers as u32);
+        memory.expert_cache_mib = Some(expert_cache / (1024 * 1024));
+        if available.saturating_sub(reserve) < cpu_weights.saturating_add(buffers) {
+            return Err(refused(
+                "Insufficient RAM for automatic CPU expert placement within the reserve",
+            ));
+        }
+        cache.saturating_mul(65_536)
+    } else if !memory.kv_on_cpu && gpu_cache / cache >= 65_536 {
+        gpu_cache
+    } else {
+        if profile.get("kv_on_cpu") == Some(&Value::Bool(false)) && gpu > 0 {
+            return Err(refused(
+                "Too small for an agent: GPU cache cannot hold 65,536 tokens within its reserve",
+            ));
+        }
+        memory.kv_on_cpu = !hardware.unified_memory;
+        let cpu_weights = bytes.saturating_sub(gpu.saturating_sub(buffers));
+        available
+            .saturating_sub(reserve)
+            .saturating_sub(cpu_weights)
+            .saturating_sub(buffers)
+    };
+    let limit = field("context_length")?;
+    if limit < 65_536 {
+        return Err(refused(
+            "Too small for an agent: the model's context limit is below 65,536 tokens",
+        ));
+    }
+    let context = (budget / cache).min(limit).min(u32::MAX as u64) / 256 * 256;
+    if context < 65_536 {
+        return Err(refused(
+            "Too small for an agent: RAM cannot hold the weights, cache and reserve at 65,536 tokens",
+        ));
+    }
+    Ok(65_536)
+}
+fn refused(message: &str) -> Error {
+    Error::Refused(message.into())
+}

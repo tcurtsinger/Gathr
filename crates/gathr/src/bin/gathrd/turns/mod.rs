@@ -29,6 +29,7 @@ mod heard;
 mod holds;
 mod in_hand;
 mod liked;
+mod local;
 mod message;
 mod opening;
 mod process;
@@ -44,6 +45,7 @@ mod thinking;
 mod workspace;
 
 pub use holds::STOP_NOW;
+pub use local::wake_on_local;
 pub use process::CLOSE_GRACE;
 
 /// How often a turn waiting for sign-in looks at the login again.
@@ -83,6 +85,8 @@ struct Assignment {
     bedrock: bool,
     /// An Antigravity account on a Gemini API key.
     gemini: bool,
+    /// A Codex account on a model that runs on this computer.
+    local: bool,
     folder: PathBuf,
     model: Option<String>,
     effort: Option<String>,
@@ -174,6 +178,8 @@ struct Running {
     stalled: bool,
     /// The account's renewal gate, held until the provider first answers (0016).
     gate: login::Hold,
+    /// A local model held loaded for it: its end lets the model switch or unload.
+    _pin: Option<Arc<gathr::local::runtime_pool::ModelPin>>,
 }
 
 impl Running {
@@ -244,6 +250,10 @@ struct Task {
     shared: Option<PathBuf>,
     /// Set while a turn starts: the task reads no command until it's done (`Chats::ask_all`).
     starting: watch::Sender<bool>,
+    /// Its account runs a local model, as last read: a local pause holds its turns.
+    local: bool,
+    /// The pin taken for the turn about to open, which takes it.
+    pin: Option<Arc<gathr::local::runtime_pool::ModelPin>>,
 }
 
 pub async fn run(
@@ -270,6 +280,8 @@ pub async fn run(
         context_model: None,
         point_model: None,
         model_moved: false,
+        local: false,
+        pin: None,
         closing: None,
         leaving: Vec::new(),
         idle_since: Instant::now(),
@@ -535,6 +547,9 @@ impl Task {
         self.starting.send_replace(true);
         let started = self.send_turn(next).await;
         self.starting.send_replace(false);
+        if !matches!(started, Ok("running")) {
+            self.pin = None;
+        }
         started
     }
 
@@ -560,6 +575,12 @@ impl Task {
             return Ok(self.hold_back(next, "queued").await);
         }
         let mut assigned = self.assignment(next).await?;
+        self.local = assigned.as_ref().is_some_and(|a| a.local);
+        if self.local_paused() {
+            self.hold_back(next, "queued").await;
+            self.mark_holds().await;
+            return Ok("queued");
+        }
         // Changed tools or skills never close it under its background commands: their end and the
         // turn it starts would go with it. It starts again once they have ended.
         if let (Some(now), Some(was)) = (&mut assigned, &self.assigned)
@@ -645,6 +666,17 @@ impl Task {
             return Ok(self.hold_back(next, "waiting_sign_in").await);
         }
         let gate = self.chats.gate(&assigned.folder).pass().await;
+        if assigned.local {
+            match self.pin_model(&assigned, &next.ids).await? {
+                local::Pinned::Ready => {}
+                local::Pinned::Waiting => return Ok(self.hold_back(next, "queued").await),
+                local::Pinned::Paused => {
+                    self.hold_back(next, "queued").await;
+                    self.mark_holds().await;
+                    return Ok("queued");
+                }
+            }
+        }
         // Before the spawn: a turn dropped here leaves no engine waiting with nothing sent, whose
         // first frame (Codex's thread opening) would read as a turn it began by itself.
         if let Some(why) = self.gate(&next.ids).await {
@@ -820,6 +852,7 @@ impl Task {
             folder: account.folder(&self.chats.data),
             bedrock: account.bedrock(),
             gemini: account.gemini(),
+            local: account.local(),
             account: account.id,
             engine: account.engine,
             agent,

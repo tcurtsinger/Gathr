@@ -157,6 +157,10 @@ async fn start(
     body: Option<Json<Value>>,
 ) -> Answer {
     let account = find(&s, &t, &account, "Sign-in failed").await?;
+    if account.local() {
+        let why = "Local models need no sign-in";
+        return Err(failed(StatusCode::BAD_REQUEST, why, &t.0));
+    }
     if account.gemini() {
         let key = body
             .as_ref()

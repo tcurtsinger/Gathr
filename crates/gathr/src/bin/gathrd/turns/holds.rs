@@ -39,10 +39,14 @@ impl Running {
 
 impl Task {
     /// What holds the queued turn from starting: the update the person asked for, installing now
-    /// (0032), whose hand-over would cut it off; else a pause (0010), never the person's message.
+    /// (0032), whose hand-over would cut it off; else a pause (0010), never the person's message
+    /// but for a local model's pause, which holds everything that would run on it.
     pub(super) fn holder(&self, ids: &Ids) -> Option<&'static str> {
         if self.chats.updating().is_some() {
             return Some("update");
+        }
+        if self.local_paused() {
+            return Some("pause");
         }
         if ids.person {
             return None;
@@ -189,7 +193,7 @@ impl Task {
 
     /// Queues a turn that carries on from `ids` in the same session: for its agent, or for none in
     /// a chat sent to no agent. Whether it was saved.
-    async fn carry_on(&mut self, ids: &Ids, text: String) -> bool {
+    pub(super) async fn carry_on(&mut self, ids: &Ids, text: String) -> bool {
         let (chat, agent) = (ids.chat.clone(), ids.agent.clone());
         let (answers, said) = (ids.turn.clone(), text.clone());
         let saved = self.chats.writer.call(move |c| {
@@ -252,7 +256,8 @@ impl Task {
         let Some(chat) = self.assigned.as_ref().map(|a| a.chat.clone()) else {
             return;
         };
-        if self.engine.is_none() || pauses::holding(&pause, &chat).is_none() {
+        let local = self.local && pauses::local_holding(&pause).is_some();
+        if self.engine.is_none() || (pauses::holding(&pause, &chat).is_none() && !local) {
             return;
         }
         // A time limit's wrap-up asks the agent to end its background commands itself.
@@ -446,6 +451,7 @@ impl Task {
             turn.engine_began = true;
         }
         self.set_turn(&ids, "running", None).await;
+        self.admit_engine_turn().await;
     }
 
     /// A turn that goes silent is flagged, once, in the event record: never stopped (F10).

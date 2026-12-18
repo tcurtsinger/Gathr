@@ -22,6 +22,8 @@ mod documents;
 mod files;
 mod github;
 mod likes;
+mod local;
+mod local_models;
 mod logs;
 mod memory;
 mod mentions;
@@ -280,6 +282,8 @@ async fn serve(
     recover(&chats).await;
     // Before the queues fill: what a pause holds stays held after a restart.
     chats.pauses_changed().await;
+    tokio::spawn(local::events(chats.clone()));
+    tokio::spawn(turns::wake_on_local(chats.clone()));
     chats.take_over().await;
     // After the turns left waiting are taken over: a run queued now is never taken over twice.
     tokio::spawn(scheduled::every(chats.clone()));
