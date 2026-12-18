@@ -14,6 +14,9 @@ pub struct LocalModel {
     pub id: String,
     pub name: String,
     pub source: String,
+    /// Where a downloaded model came from: its Hugging Face repo and commit.
+    pub repo: Option<String>,
+    pub revision: Option<String>,
     pub files: Value,
     pub bytes: u64,
     pub metadata: Value,
@@ -41,8 +44,7 @@ impl LocalModel {
     }
 }
 
-const COLUMNS: &str =
-    "SELECT id, name, source, files, bytes, metadata, state, owned FROM local_models";
+const COLUMNS: &str = "SELECT id, name, source, files, bytes, metadata, state, owned, repo, revision FROM local_models";
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<LocalModel> {
     let json = |i| -> rusqlite::Result<Value> {
@@ -58,6 +60,8 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<LocalModel> {
         metadata: json(5)?,
         state: r.get(6)?,
         owned: r.get(7)?,
+        repo: r.get(8)?,
+        revision: r.get(9)?,
         quant: None,
         efforts: Vec::new(),
     })
@@ -81,9 +85,34 @@ pub fn get(conn: &Connection, id: &str) -> Result<Option<LocalModel>, Error> {
     Ok(found)
 }
 
-/// Whether there was such a model. The files of an imported one stay.
+/// Whether there was such a model. Its files stay: see [`super::downloads::delete_files`].
 pub fn remove(conn: &Connection, id: &str) -> Result<bool, Error> {
     Ok(conn.execute("DELETE FROM local_models WHERE id = ?1", [id])? > 0)
+}
+
+const FOLDER: &str = "local_models_folder";
+
+/// Where downloads go: the Models folder setting, else `models` in Gathr's data folder.
+pub fn folder(conn: &Connection, data: &Path) -> Result<PathBuf, Error> {
+    let saved: Option<String> = conn
+        .query_row("SELECT value FROM settings WHERE key = ?1", [FOLDER], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    Ok(saved.map_or_else(|| data.join("models"), PathBuf::from))
+}
+
+/// `None` puts downloads back in the data folder. Models already downloaded stay where they are.
+pub fn set_folder(conn: &Connection, folder: Option<&Path>) -> Result<(), Error> {
+    match folder {
+        Some(f) => conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            params![FOLDER, f.to_string_lossy()],
+        )?,
+        None => conn.execute("DELETE FROM settings WHERE key = ?1", [FOLDER])?,
+    };
+    Ok(())
 }
 
 /// A GGUF file as it is on disk, read before it's saved: blocking, so off the async threads.
@@ -125,6 +154,8 @@ pub fn import(conn: &Connection, found: Found) -> Result<LocalModel, Error> {
         id: ids::span_id(),
         name,
         source: "file".into(),
+        repo: None,
+        revision: None,
         bytes: found.files.iter().map(|(_, size)| size).sum(),
         files: Value::Array(files),
         efforts: efforts(&found.metadata),
@@ -188,7 +219,7 @@ fn efforts(metadata: &Value) -> Vec<&'static str> {
 }
 
 /// The quantization in the first file's name: the header's own number names no Unsloth `UD-` kind.
-fn quant(paths: &[PathBuf]) -> Option<String> {
+pub(super) fn quant(paths: &[PathBuf]) -> Option<String> {
     let name = paths.first()?.file_stem()?.to_string_lossy().into_owned();
     let parts: Vec<&str> = name.split(['-', '.', '_']).collect();
     let start = parts.iter().position(|p| {

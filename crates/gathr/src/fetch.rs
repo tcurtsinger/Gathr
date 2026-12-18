@@ -211,6 +211,30 @@ pub(crate) fn transfer(
     redirects: Redirects,
     stop: &AtomicBool,
 ) -> Result<(), String> {
+    copy(url, to, max_size, redirects, stop, &[])
+}
+
+/// [`transfer`] that carries on from the bytes already in `to`, over followed redirects: each try
+/// after a dropped connection starts where the last one ended.
+pub fn resumed(url: &str, to: &Path, size: u64, stop: &AtomicBool) -> Result<(), String> {
+    copy(
+        url,
+        to,
+        size,
+        Redirects::Followed,
+        stop,
+        &["--continue-at", "-"],
+    )
+}
+
+fn copy(
+    url: &str,
+    to: &Path,
+    max_size: u64,
+    redirects: Redirects,
+    stop: &AtomicBool,
+    extra: &[&str],
+) -> Result<(), String> {
     let size = max_size.to_string();
     retried(stop, || {
         let mut command = curl(
@@ -218,7 +242,9 @@ pub(crate) fn transfer(
             &["--max-filesize", &size, "--speed-limit", "1024"],
         );
         command
-            .args(["--speed-time", "60", "--output"])
+            .args(["--speed-time", "60"])
+            .args(extra)
+            .arg("--output")
             .arg(to)
             .arg(url);
         command

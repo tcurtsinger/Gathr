@@ -72,6 +72,9 @@ struct Change {
     background_model: Option<Option<Picked>>,
     /// Keep awake: whether the system stays awake while agents work; left out, unchanged.
     keep_awake: Option<bool>,
+    /// Where models download to, or `null` for the data folder's `models`; left out, unchanged.
+    #[serde(default, deserialize_with = "present")]
+    models_folder: Option<Option<String>>,
 }
 
 /// A field that, when there, has a value: `null` is refused as a wrong type.
@@ -121,6 +124,17 @@ async fn change(s: &Arc<State>, t: &Trace, body: Change) -> Answer {
             return Err(fail(StatusCode::BAD_REQUEST, "Save failed", &why, &trace));
         }
     }
+    let models_folder = body
+        .models_folder
+        .map(|f| f.map(|f| std::path::PathBuf::from(f.trim())));
+    if let Some(Some(folder)) = models_folder.clone() {
+        let data = s.data.path().to_path_buf();
+        let checked = tokio::task::spawn_blocking(move || folders::usable(&folder, &data)).await;
+        let refused = checked.unwrap_or_else(|e| Err(format!("the folder wasn't checked: {e}")));
+        if let Err(why) = refused {
+            return Err(fail(StatusCode::BAD_REQUEST, "Save failed", &why, &trace));
+        }
+    }
     let data = s.data.path().to_path_buf();
     let picked = body.assistant.is_some();
     let answer = db(s, t, "Save failed", move |c| {
@@ -148,6 +162,9 @@ async fn change(s: &Arc<State>, t: &Trace, body: Change) -> Answer {
         }
         if let (Ok(()), Some(folder)) = (&saved, &folder) {
             folders::set_root(c, folder)?;
+        }
+        if let (Ok(()), Some(folder)) = (&saved, &models_folder) {
+            gathr::local::models::set_folder(c, folder.as_deref())?;
         }
         let event = Event::point("gathr.settings.change").trace(&trace);
         let event = match &saved {
@@ -191,6 +208,7 @@ fn shown(
         "handoff_limit": handoff_limit,
         "auto_compact": auto_compact,
         "keep_awake": gathr::awake::keep_awake(c)?,
+        "models_folder": gathr::local::models::folder(c, data)?,
         "person_name": assistant::person_name(c)?,
         "assistant": assistant::assistant(c)?,
         "background_model": gathr::titles::model(c)?
