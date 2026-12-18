@@ -267,7 +267,7 @@ export function AgentPage(props: Props) {
           <Row
             name="Sends to"
             id={`${id}sends`}
-            line="Cloud agents in the same chat or project can see its messages."
+            line="Cloud agents in the same chat or project can see your messages and the agent's replies."
           >
             <p id={`${id}sends`} className="agent-value">
               This computer
