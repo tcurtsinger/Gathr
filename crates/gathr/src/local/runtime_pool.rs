@@ -6,7 +6,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as SyncMutex, Weak};
 use std::time::Duration;
-use tokio::sync::{Mutex, OwnedRwLockReadGuard, OwnedSemaphorePermit, RwLock, Semaphore, watch};
+use tokio::sync::{
+    Mutex, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, OwnedSemaphorePermit, RwLock, Semaphore,
+    watch,
+};
 
 pub use super::runtime_queue::ModelRequest;
 
@@ -26,6 +29,7 @@ struct Loaded {
 pub struct Pool {
     loaded: Arc<RwLock<Option<Loaded>>>,
     arrivals: Mutex<()>,
+    pub(super) updating: AtomicBool,
     slots: Arc<Semaphore>,
     pins: SyncMutex<HashMap<String, Weak<ModelPin>>>,
     pauses: watch::Sender<Vec<Pause>>,
@@ -67,6 +71,7 @@ impl Pool {
         Arc::new(Self {
             loaded: Arc::new(RwLock::new(None)),
             arrivals: Mutex::new(()),
+            updating: AtomicBool::new(false),
             slots: Arc::new(Semaphore::new(1)),
             pins: SyncMutex::new(HashMap::new()),
             pauses: watch::channel(pauses).0,
@@ -120,6 +125,19 @@ impl Pool {
     }
     pub fn snapshot(&self) -> serde_json::Value {
         self.events.borrow().clone()
+    }
+    /// Exclusively reserve the runtime files only while no load or turn holds the model.
+    pub fn try_update(self: &Arc<Self>) -> Option<RuntimeUpdate> {
+        let queue = self.queue.lock().expect("runtime queue");
+        if self.updating.load(Ordering::Acquire) || !queue.is_empty() {
+            return None;
+        }
+        let loaded = self.loaded.clone().try_write_owned().ok()?;
+        self.updating.store(true, Ordering::Release);
+        Some(RuntimeUpdate {
+            loaded: Some(loaded),
+            pool: self.clone(),
+        })
     }
     pub fn changes(&self) -> watch::Receiver<u64> {
         self.changes.subscribe()
@@ -250,7 +268,7 @@ impl Pool {
             }
             admission(&pauses.borrow())?;
             let pin = Arc::new(ModelPin {
-                loaded,
+                loaded: Some(loaded),
                 pool: Arc::downgrade(self),
                 agent: agent.clone(),
                 turn,
@@ -326,6 +344,18 @@ impl Pool {
         })
     }
 }
+pub struct RuntimeUpdate {
+    loaded: Option<OwnedRwLockWriteGuard<Option<Loaded>>>,
+    pool: Arc<Pool>,
+}
+impl Drop for RuntimeUpdate {
+    fn drop(&mut self) {
+        self.loaded.take();
+        self.pool.updating.store(false, Ordering::Release);
+        self.pool.notify_change();
+    }
+}
+
 struct Loading(watch::Sender<serde_json::Value>);
 impl Drop for Loading {
     fn drop(&mut self) {
@@ -359,7 +389,7 @@ pub fn strict(pauses: &[Pause]) -> bool {
 pub struct ModelPin {
     revoked: Arc<AtomicBool>,
     attempt: Option<u64>,
-    loaded: OwnedRwLockReadGuard<Option<Loaded>>,
+    loaded: Option<OwnedRwLockReadGuard<Option<Loaded>>>,
     pool: Weak<Pool>,
     pub agent: String,
     pub turn: String,
@@ -372,14 +402,25 @@ impl ModelPin {
         self.revoked.store(true, Ordering::Release);
     }
     pub fn context(&self) -> u32 {
-        self.loaded.as_ref().expect("pinned model").launch.context
+        self.loaded
+            .as_deref()
+            .and_then(Option::as_ref)
+            .expect("pinned model")
+            .launch
+            .context
     }
     pub fn server(&self) -> &Server {
-        &self.loaded.as_ref().expect("pinned model").server
+        &self
+            .loaded
+            .as_deref()
+            .and_then(Option::as_ref)
+            .expect("pinned model")
+            .server
     }
 }
 impl Drop for ModelPin {
     fn drop(&mut self) {
+        self.loaded.take();
         let Some(pool) = self.pool.upgrade() else {
             return;
         };
@@ -412,5 +453,34 @@ impl Drop for ModelPin {
             *loaded = None;
             pool.state("sleeping");
         });
+    }
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn updates_wait_for_pins_and_startup_and_exclude_new_loads() {
+        let pool = Pool::new(Vec::new(), None);
+        let pin = ModelPin {
+            loaded: Some(pool.loaded.clone().read_owned().await),
+            pool: Arc::downgrade(&pool),
+            agent: "fixture".into(),
+            turn: "fixture-turn".into(),
+            attempt: None,
+            revoked: Arc::new(AtomicBool::new(false)),
+        };
+        let changes = pool.changes();
+        assert!(pool.try_update().is_none());
+        drop(pin);
+        assert!(changes.has_changed().unwrap());
+        let update = pool.try_update().expect("pin released before notification");
+        assert!(pool.loaded.try_read().is_err());
+        drop(update);
+        let startup = pool.loaded.write().await;
+        assert!(pool.try_update().is_none());
+        drop(startup);
+        assert!(pool.try_update().is_some());
     }
 }

@@ -28,6 +28,7 @@ pub struct State {
     pub stop: tokio::sync::Notify,
     pub chats: Arc<crate::chats::Chats>,
     pub updates: Arc<crate::updates::Updates>,
+    pub llama_updates: Arc<crate::updates::Updates>,
     pub codex_updates: Arc<crate::updates::Updates>,
     pub antigravity_updates: Arc<crate::updates::Updates>,
     pub app: Arc<crate::app_update::AppUpdates>,

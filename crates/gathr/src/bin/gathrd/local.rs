@@ -3,7 +3,7 @@ use crate::{api, tools::Caller};
 use axum::http::StatusCode;
 use axum::{
     Extension, Router,
-    extract::{Path, Request, State},
+    extract::{Path, Query, Request, State},
     response::{IntoResponse, Response},
     routing::{any, get, post},
 };
@@ -13,8 +13,54 @@ pub fn routes() -> Router<Arc<api::State>> {
     Router::new()
         .route("/local/{agent}/v1/{*path}", any(relay))
         .route("/api/local/runtime", get(runtime))
+        .route(
+            "/api/local/runtime/install",
+            get(installation).post(install),
+        )
         .route("/api/local/hardware", get(hardware))
         .route("/api/local/runtime/unload", post(unload))
+}
+
+#[derive(serde::Deserialize)]
+struct InstallQuery {
+    preview: Option<String>,
+}
+async fn installation(
+    State(s): State<Arc<api::State>>,
+    Query(query): Query<InstallQuery>,
+) -> axum::Json<serde_json::Value> {
+    let mut view = s.llama_updates.view();
+    if query.preview.is_none() || view["state"] == "checking" {
+        return axum::Json(view);
+    }
+    let updates = s.llama_updates.clone();
+    let found = tokio::task::spawn_blocking(move || updates.prepare_runtime()).await;
+    match found {
+        Ok(Ok(())) => view = s.llama_updates.view(),
+        Ok(Err(why)) => view["failed"] = serde_json::json!({"why":why}),
+        Err(_) => {
+            view["failed"] = serde_json::json!({"why":"Runtime information could not be read"})
+        }
+    }
+    axum::Json(view)
+}
+
+#[derive(serde::Deserialize)]
+struct Install {
+    selection: String,
+}
+async fn install(
+    State(s): State<Arc<api::State>>,
+    axum::Json(body): axum::Json<Install>,
+) -> Response {
+    match s.llama_updates.approve_runtime(&body.selection) {
+        Ok(()) => (StatusCode::ACCEPTED, axum::Json(s.llama_updates.view())).into_response(),
+        Err(why) => (
+            StatusCode::CONFLICT,
+            axum::Json(serde_json::json!({"why":why})),
+        )
+            .into_response(),
+    }
 }
 
 async fn unload(State(s): State<Arc<api::State>>) -> Response {

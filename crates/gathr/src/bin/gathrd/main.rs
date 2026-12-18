@@ -235,6 +235,11 @@ async fn serve(
     let _ = std::fs::remove_dir_all(data.path().join("code"));
     let chats = chats::Chats::new(writer.clone(), data.clone(), port, (live, states));
     let updates = Arc::new(updates::Updates::new(data.clone(), writer.clone()));
+    let llama_updates = Arc::new(updates::Updates::for_engine(
+        data.clone(),
+        writer.clone(),
+        "llama",
+    ));
     let codex_updates = Arc::new(updates::Updates::for_engine(
         data.clone(),
         writer.clone(),
@@ -251,6 +256,7 @@ async fn serve(
     let state = Arc::new(api::State {
         chats: chats.clone(),
         updates: updates.clone(),
+        llama_updates: llama_updates.clone(),
         codex_updates: codex_updates.clone(),
         antigravity_updates: antigravity_updates.clone(),
         app: app.clone(),
@@ -293,6 +299,7 @@ async fn serve(
     tokio::spawn(async move { awake.run(records).await });
     tokio::spawn(cleanup::every(chats.clone()));
     tokio::spawn(updates::run(updates.clone(), chats.clone()));
+    tokio::spawn(updates::run(llama_updates.clone(), chats.clone()));
     tokio::spawn(updates::run(codex_updates.clone(), chats.clone()));
     tokio::spawn(updates::run(antigravity_updates.clone(), chats.clone()));
     app.started(started);
@@ -327,6 +334,7 @@ async fn serve(
         writer.record(event);
     }
     updates.stop();
+    llama_updates.stop();
     codex_updates.stop();
     antigravity_updates.stop();
     app.stop();

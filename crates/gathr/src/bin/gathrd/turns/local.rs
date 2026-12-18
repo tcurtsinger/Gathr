@@ -52,6 +52,9 @@ impl Task {
             Some(Err(e)) => return Err(e.to_string()),
             None => return Err("the database didn't answer".into()),
         };
+        if gathr::local::runtime_copies::FETCHING.load(std::sync::atomic::Ordering::Relaxed) {
+            return Ok(Pinned::Waiting);
+        }
         let request = ModelRequest {
             data: self.chats.data.clone(),
             files: model.paths(),
