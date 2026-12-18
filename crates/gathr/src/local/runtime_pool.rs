@@ -222,6 +222,7 @@ impl Pool {
                     event["state"] = "loading".into();
                     event["model_path"] = launch.model.to_string_lossy().as_ref().into();
                     event["context"] = launch.context.into();
+                    event["memory"] = serde_json::to_value(&launch.memory).expect("memory options");
                     event["model_id"] = launch.model_id.clone().into();
                 });
                 let _loading = Loading(self.events.clone());
