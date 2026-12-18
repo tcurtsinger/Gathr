@@ -91,7 +91,7 @@ export function AgentPage(props: Props) {
   /** Delete's button while its confirm is open: focus goes back to it on Cancel. */
   const [deleting, setDeleting] = useState<HTMLElement | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
-  /** A local account's agent runs on this computer: no effort, and nothing leaves it. */
+  /** A local account's agent runs on this computer: nothing leaves it. */
   const local = accounts.find((a) => a.id === account)?.kind === 'local';
   const models = useModels(account, local);
   useCard(failure);
@@ -288,22 +288,20 @@ export function AgentPage(props: Props) {
             />
           )}
         </Row>
-        {!local && (
-          <Row name="Effort" id={`${id}effort`}>
-            <Dropdown
-              id={`${id}effort`}
-              value={effort ?? ''}
-              onChange={(v) => edit({ effort: v || null })}
-              choices={[
-                { value: '', label: engineDefault },
-                ...offered.map((level) => ({ value: level, label: level })),
-                ...(effort && !offered.includes(effort)
-                  ? [{ value: effort, label: `${effort} / Unavailable` }]
-                  : []),
-              ]}
-            />
-          </Row>
-        )}
+        <Row name="Effort" id={`${id}effort`}>
+          <Dropdown
+            id={`${id}effort`}
+            value={effort ?? ''}
+            onChange={(v) => edit({ effort: v || null })}
+            choices={[
+              { value: '', label: local ? 'Model default' : engineDefault },
+              ...offered.map((level) => ({ value: level, label: level })),
+              ...(effort && !offered.includes(effort)
+                ? [{ value: effort, label: `${effort} / Unavailable` }]
+                : []),
+            ]}
+          />
+        </Row>
         <Row
           name="Approvals"
           id={`${id}approvals`}
