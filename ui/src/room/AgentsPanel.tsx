@@ -25,6 +25,8 @@ export function AgentsPanel(props: {
   background: Background[];
   turns: Record<string, Turn>;
   people: People;
+  /** What the agent waits on before its local model runs its turn: `Queued · Kit`. */
+  waitOf?: (agent: string) => string | undefined;
   /** The name of the agent's account when it is signed out. */
   signedOut?: (agent: string) => string | undefined;
   /** Settings > Engines, to sign in. */
@@ -69,6 +71,7 @@ export function AgentsPanel(props: {
               turns={props.turns}
               people={props.people}
               alone={members.length < 2}
+              wait={props.waitOf?.(m.agent)}
               signedOut={!!signedOut?.(m.agent)}
               onSignIn={props.onSignIn}
               onAsked={setAsked}
@@ -123,9 +126,9 @@ function fillOf(member: Member) {
 
 /**
  * One agent: its face and name, what it is doing, the bar "96K of 500K" once it has used any, and the commands it left
- * running. Signed out comes first, then a compaction under way or Compact once nearly full, then New before it has
- * used any; idle says nothing. A turning mark after its name while it works or runs anything in the background; the
- * hourglass when all it has going are waits.
+ * running. Signed out comes first, then what it waits on before its local model runs it, then a compaction under way or
+ * Compact once nearly full, then New before it has used any; idle says nothing. A turning mark after its name while it
+ * works or runs anything in the background; the hourglass when all it has going are waits.
  */
 function Block(props: {
   chat: string;
@@ -134,6 +137,7 @@ function Block(props: {
   turns: Record<string, Turn>;
   people: People;
   alone: boolean;
+  wait?: string;
   signedOut: boolean;
   onSignIn?: () => void;
   onAsked: (turn: string) => void;
@@ -145,7 +149,7 @@ function Block(props: {
   const fill = fillOf(member);
   const mine = Object.values(props.turns).filter((t) => t.agent === member.agent);
   const compacting = mine.some((t) => t.opened === 'compaction' && UNDER.includes(t.status));
-  const working = mine.some((t) => t.opened !== 'compaction' && t.status === 'running');
+  const working = !props.wait && mine.some((t) => t.opened !== 'compaction' && t.status === 'running');
   return (
     <section className="agents-block" aria-label={member.name}>
       <div className="agents-head">
@@ -175,6 +179,8 @@ function Block(props: {
               </Button>
             )}
           </>
+        ) : props.wait ? (
+          <span className="agents-word">{props.wait}</span>
         ) : used !== null && (compacting || fill >= NEAR) ? (
           <Compact chat={chat} agent={member.agent} turns={props.turns} onAsked={props.onAsked} />
         ) : (
