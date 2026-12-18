@@ -46,6 +46,12 @@ pub(super) struct Queue {
     next: u64,
 }
 
+impl Queue {
+    pub(super) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
 impl Pool {
     pub(super) fn cancel_pending(&self) {
         let mut queue = self.queue.lock().expect("runtime queue");
@@ -66,11 +72,7 @@ impl Pool {
         turn: String,
         launch: Launch,
     ) -> Result<Option<Arc<ModelPin>>, Error> {
-        let configuration = launch
-            .identity
-            .clone()
-            .unwrap_or_else(|| serde_json::to_string(&launch).expect("launch"));
-        self.register(agent, turn, configuration, Preparation::Launch(launch))
+        self.register(agent, turn, Preparation::Launch(launch))
     }
     /// Both hardware resolution and loading stay outside the turn command loop.
     pub fn try_pin_model(
@@ -79,25 +81,34 @@ impl Pool {
         turn: String,
         request: ModelRequest,
     ) -> Result<Option<Arc<ModelPin>>, Error> {
-        let configuration = super::runtime_launch::identity(
-            &request.data,
-            &request.files,
-            request.bytes,
-            &request.metadata,
-            &request.profile,
-        );
-        self.register(agent, turn, configuration, Preparation::Model(request))
+        self.register(agent, turn, Preparation::Model(request))
     }
     fn register(
         self: &Arc<Self>,
         agent: String,
         turn: String,
-        configuration: String,
         prepare: Preparation,
     ) -> Result<Option<Arc<ModelPin>>, Error> {
         super::runtime::admission(&self.pause_changes().borrow())?;
         let key = (agent, turn);
         let mut queue = self.queue.lock().expect("runtime queue");
+        if self.updating.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        // Runtime activation and registration share this lock; don't cache an old runtime identity.
+        let configuration = match &prepare {
+            Preparation::Launch(launch) => launch
+                .identity
+                .clone()
+                .unwrap_or_else(|| serde_json::to_string(launch).expect("launch")),
+            Preparation::Model(request) => super::runtime_launch::identity(
+                &request.data,
+                &request.files,
+                request.bytes,
+                &request.metadata,
+                &request.profile,
+            ),
+        };
         if let Some(entry) = queue.entries.get_mut(&key) {
             if entry.configuration != configuration {
                 return Err(Error::Refused(
@@ -274,5 +285,62 @@ impl Pool {
             drop(queue);
             self.notify_change();
         }
+    }
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+    use crate::claude::copies::Current;
+
+    #[tokio::test]
+    async fn a_turn_waiting_on_an_update_registers_only_the_activated_runtime() {
+        let root =
+            std::env::temp_dir().join(format!("runtime-admission-{}", crate::ids::span_id()));
+        let data = DataDir::new(&root);
+        let storage = super::super::runtime_copies::storage(&data);
+        std::fs::create_dir_all(storage.root()).unwrap();
+        let activate = |version: &str| {
+            storage
+                .activate(Current {
+                    version: version.into(),
+                    sha256: "a".repeat(64),
+                    previous: None,
+                })
+                .unwrap()
+        };
+        activate("b1-cpu");
+        let pool = Pool::new(Vec::new(), None);
+        let update = pool.try_update().unwrap();
+        let request = ModelRequest {
+            data: data.clone(),
+            files: Vec::new(),
+            bytes: 0,
+            metadata: serde_json::Value::Null,
+            profile: serde_json::Value::Null,
+            model_id: "fixture".into(),
+        };
+        assert!(
+            pool.try_pin_model("agent".into(), "turn".into(), request.clone())
+                .unwrap()
+                .is_none()
+        );
+        assert!(pool.registered("agent", None).is_none());
+        activate("b2-cpu");
+        drop(update);
+        assert!(
+            pool.try_pin_model("agent".into(), "turn".into(), request.clone())
+                .unwrap()
+                .is_none()
+        );
+        assert!(pool.registered("agent", None).is_some());
+        assert!(
+            pool.try_pin_model("agent".into(), "turn".into(), request)
+                .unwrap()
+                .is_none()
+        );
+        assert!(pool.try_update().is_none());
+        pool.cancel("agent", "turn");
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

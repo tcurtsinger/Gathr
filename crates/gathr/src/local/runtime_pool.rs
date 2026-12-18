@@ -6,7 +6,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as SyncMutex, Weak};
 use std::time::Duration;
-use tokio::sync::{Mutex, OwnedRwLockReadGuard, OwnedSemaphorePermit, RwLock, Semaphore, watch};
+use tokio::sync::{
+    Mutex, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, OwnedSemaphorePermit, RwLock, Semaphore,
+    watch,
+};
 
 pub use super::runtime_queue::ModelRequest;
 
@@ -26,6 +29,7 @@ struct Loaded {
 pub struct Pool {
     loaded: Arc<RwLock<Option<Loaded>>>,
     arrivals: Mutex<()>,
+    pub(super) updating: AtomicBool,
     slots: Arc<Semaphore>,
     pins: SyncMutex<HashMap<String, Weak<ModelPin>>>,
     pauses: watch::Sender<Vec<Pause>>,
@@ -67,6 +71,7 @@ impl Pool {
         Arc::new(Self {
             loaded: Arc::new(RwLock::new(None)),
             arrivals: Mutex::new(()),
+            updating: AtomicBool::new(false),
             slots: Arc::new(Semaphore::new(1)),
             pins: SyncMutex::new(HashMap::new()),
             pauses: watch::channel(pauses).0,
@@ -122,8 +127,17 @@ impl Pool {
         self.events.borrow().clone()
     }
     /// Exclusively reserve the runtime files only while no load or turn holds the model.
-    pub fn try_update(&self) -> Option<impl Send + 'static> {
-        self.loaded.clone().try_write_owned().ok()
+    pub fn try_update(self: &Arc<Self>) -> Option<RuntimeUpdate> {
+        let queue = self.queue.lock().expect("runtime queue");
+        if self.updating.load(Ordering::Acquire) || !queue.is_empty() {
+            return None;
+        }
+        let loaded = self.loaded.clone().try_write_owned().ok()?;
+        self.updating.store(true, Ordering::Release);
+        Some(RuntimeUpdate {
+            loaded: Some(loaded),
+            pool: self.clone(),
+        })
     }
     pub fn changes(&self) -> watch::Receiver<u64> {
         self.changes.subscribe()
@@ -330,6 +344,18 @@ impl Pool {
         })
     }
 }
+pub struct RuntimeUpdate {
+    loaded: Option<OwnedRwLockWriteGuard<Option<Loaded>>>,
+    pool: Arc<Pool>,
+}
+impl Drop for RuntimeUpdate {
+    fn drop(&mut self) {
+        self.loaded.take();
+        self.pool.updating.store(false, Ordering::Release);
+        self.pool.notify_change();
+    }
+}
+
 struct Loading(watch::Sender<serde_json::Value>);
 impl Drop for Loading {
     fn drop(&mut self) {
