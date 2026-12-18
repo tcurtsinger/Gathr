@@ -53,8 +53,9 @@ impl Queue {
 }
 
 impl Pool {
-    /// Each turn still waiting for a pin, in order: its agent, whether it waits for the model
-    /// now `loading` with its own configuration, and the agent ahead of it in the queue.
+    /// Each turn still waiting for a pin, in order: its agent, whether it waits for its own model
+    /// to load (the one being prepared, or the model now `loading` with its configuration), and
+    /// the agent ahead of it in the queue.
     pub(super) fn queued(&self, loading: bool) -> Vec<(String, bool, Option<String>)> {
         let queue = self.queue.lock().expect("runtime queue");
         let front = queue.order.front().map(|((agent, _), _)| agent.clone());
@@ -66,11 +67,9 @@ impl Pool {
                 (entry.number == *number && entry.result.is_none()).then_some((key, entry))
             })
             .map(|((agent, _), entry)| {
-                let loads = loading
-                    && queue
-                        .current
-                        .as_ref()
-                        .is_some_and(|c| c.configuration == entry.configuration);
+                let loads = queue.current.as_ref().is_some_and(|c| {
+                    c.number == entry.number || (loading && c.configuration == entry.configuration)
+                });
                 let ahead = front.clone().filter(|f| f != agent);
                 (agent.clone(), loads, ahead)
             })

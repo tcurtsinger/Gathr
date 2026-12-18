@@ -169,10 +169,10 @@ impl Pool {
             .collect();
         let loading = self.events.borrow()["state"] == "loading";
         for (agent, loads, ahead) in self.queued(loading) {
-            let behind = match loads {
-                true => None,
-                false => pinned.iter().find(|a| **a != agent).cloned().or(ahead),
-            };
+            // An agent on another model holds the one loaded: it waits for that agent first.
+            let holder = pinned.iter().find(|a| **a != agent).cloned();
+            let loads = loads && (loading || holder.is_none());
+            let behind = if loads { None } else { holder.or(ahead) };
             waiting.push(serde_json::json!({"agent": agent, "behind": behind, "loading": loads}));
         }
         waiting
