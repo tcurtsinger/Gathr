@@ -87,6 +87,7 @@ pub fn get(conn: &Connection, id: &str) -> Result<Option<LocalModel>, Error> {
 
 /// Whether there was such a model. Its files stay: see [`super::downloads::delete_files`].
 pub fn remove(conn: &Connection, id: &str) -> Result<bool, Error> {
+    super::options::clear(conn, id)?;
     Ok(conn.execute("DELETE FROM local_models WHERE id = ?1", [id])? > 0)
 }
 

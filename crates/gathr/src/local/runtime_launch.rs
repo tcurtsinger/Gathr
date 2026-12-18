@@ -53,6 +53,7 @@ pub fn launch(
                     | "cache_type_k"
                     | "cache_type_v"
                     | "kv_on_cpu"
+                    | "extra_args"
             )
         })
     {
@@ -90,6 +91,42 @@ pub fn launch(
     if !executable.is_file() {
         return Err(refused("The local runtime is missing"));
     }
+    let extra_args = super::options::checked(
+        &executable,
+        profile_launch["extra_args"].as_str().unwrap_or_default(),
+    )?;
+    let launch_identity = identity(data, model_files, bytes, metadata, profile_launch);
+    let mut effective = profile_launch.as_object().cloned().unwrap_or_default();
+    if let Some(value) = super::options::value(&extra_args, &["--ctx-size", "-c"]) {
+        let context = value
+            .parse::<u32>()
+            .ok()
+            .filter(|n| *n > 0)
+            .ok_or_else(|| refused("Context must be a positive integer"))?;
+        effective.insert("context".into(), context.into());
+    }
+    for (key, names) in [
+        ("cache_type_k", &["--cache-type-k", "-ctk"][..]),
+        ("cache_type_v", &["--cache-type-v", "-ctv"][..]),
+    ] {
+        if let Some(value) = super::options::value(&extra_args, names)
+            && matches!(value, "f16" | "bf16" | "f32" | "q8_0" | "q4_0")
+        {
+            effective.insert(key.into(), value.into());
+        }
+    }
+    for arg in &extra_args {
+        match arg.as_str() {
+            "-nkvo" | "--no-kv-offload" => {
+                effective.insert("kv_on_cpu".into(), true.into());
+            }
+            "-kvo" | "--kv-offload" => {
+                effective.insert("kv_on_cpu".into(), false.into());
+            }
+            _ => {}
+        }
+    }
+    let profile_launch = &Value::Object(effective);
     let hardware = runtime_hardware::detect();
     let devices = runtime_hardware::devices(&executable);
     let architecture = metadata["general.architecture"]
@@ -166,12 +203,33 @@ pub fn launch(
             &mut memory,
         )?,
     };
+    if let Some(value) = super::options::value(&extra_args, &["--cache-type-k", "-ctk"]) {
+        memory.cache_type_k = value.into();
+    }
+    if let Some(value) = super::options::value(&extra_args, &["--cache-type-v", "-ctv"]) {
+        memory.cache_type_v = value.into();
+    }
+    if let Some(value) = super::options::value(&extra_args, &["--n-cpu-moe", "-ncmoe"]) {
+        memory.cpu_expert_layers = Some(
+            value
+                .parse()
+                .map_err(|_| refused("CPU expert layers must be a number"))?,
+        );
+    }
+    if let Some(value) = super::options::value(&extra_args, &["--moe-cache-mib"]) {
+        memory.expert_cache_mib = Some(
+            value
+                .parse()
+                .map_err(|_| refused("Expert cache must be a number"))?,
+        );
+    }
     Ok(Launch {
         executable,
         model,
         context,
-        identity: Some(identity(data, model_files, bytes, metadata, profile_launch)),
+        identity: Some(launch_identity),
         memory,
+        extra_args,
         model_id: None,
     })
 }

@@ -38,6 +38,7 @@ async fn shared_pins_relay_and_pause() {
         model: PathBuf::from(std::env::var_os("GATHR_TEST_LOCAL_MODEL").expect("model")),
         context: 512,
         identity: None,
+        extra_args: Vec::new(),
         model_id: None,
         memory: Default::default(),
     };
@@ -217,6 +218,7 @@ async fn cancelling_head_reservation_wakes_a_compatible_waiter() {
         model: PathBuf::from(std::env::var_os("GATHR_TEST_LOCAL_MODEL").expect("model")),
         context: 512,
         identity: None,
+        extra_args: Vec::new(),
         model_id: None,
         memory: Default::default(),
     };
@@ -281,6 +283,7 @@ async fn strict_pause_cancels_stalled_upload_and_both_pins() {
         model: PathBuf::from(std::env::var_os("GATHR_TEST_LOCAL_MODEL").expect("model")),
         context: 512,
         identity: None,
+        extra_args: Vec::new(),
         model_id: None,
         memory: Default::default(),
     };

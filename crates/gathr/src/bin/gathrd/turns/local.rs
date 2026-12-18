@@ -40,14 +40,21 @@ impl Task {
             return Err("a local model runs only for an agent".into());
         };
         let wanted = assigned.model.clone();
-        let read = self.chats.writer.call(move |c| match wanted {
-            Some(id) => gathr::local::models::get(c, &id),
-            None => Ok(gathr::local::models::list(c)?
-                .into_iter()
-                .find(|m| m.state == "ready")),
+        let read = self.chats.writer.call(move |c| {
+            let model = match wanted {
+                Some(id) => gathr::local::models::get(c, &id),
+                None => Ok(gathr::local::models::list(c)?
+                    .into_iter()
+                    .find(|m| m.state == "ready")),
+            }?;
+            let args = model
+                .as_ref()
+                .map(|m| gathr::local::options::get(c, &m.id))
+                .transpose()?;
+            Ok::<_, gathr::Error>(model.map(|m| (m, args.unwrap_or_default())))
         });
-        let model = match read.await {
-            Some(Ok(Some(model))) if model.state == "ready" => model,
+        let (model, extra_args) = match read.await {
+            Some(Ok(Some((model, args)))) if model.state == "ready" => (model, args),
             Some(Ok(_)) => return Err("the agent's local model isn't on this computer".into()),
             Some(Err(e)) => return Err(e.to_string()),
             None => return Err("the database didn't answer".into()),
@@ -60,7 +67,7 @@ impl Task {
             files: model.paths(),
             bytes: model.bytes,
             metadata: model.metadata,
-            profile: serde_json::Value::Null,
+            profile: serde_json::json!({"extra_args":extra_args}),
             model_id: model.id,
         };
         match (self.chats.local).try_pin_model(agent, ids.turn.clone(), request) {

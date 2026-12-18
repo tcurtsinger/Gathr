@@ -47,6 +47,7 @@ pub struct Server {
     child: Box<dyn ChildWrapper>,
     port: u16,
     token: String,
+    pub command: String,
 }
 
 impl Server {
@@ -58,6 +59,7 @@ impl Server {
         context: u32,
         startup_timeout: Duration,
         memory: &MemoryOptions,
+        extra: &[String],
     ) -> Result<Self, Error> {
         if context == 0 {
             return Err(Error::Refused("Context must be greater than zero".into()));
@@ -67,7 +69,7 @@ impl Server {
         let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
         let port = listener.local_addr()?.port();
         let token = crate::ids::token();
-        let mut command = Command::new(executable);
+        let mut command = Command::new(&executable);
         let environment = tokio::task::spawn_blocking(|| {
             crate::platform::env::fresh(std::env::vars_os().collect()).vars
         })
@@ -81,57 +83,27 @@ impl Server {
                     && !key.starts_with("OPENAI_")
                     && !key.starts_with("CODEX_")
             }));
+        let args = super::runtime_args::arguments(&model, context, memory, extra, port, &token);
+        let display =
+            super::runtime_args::arguments(&model, context, memory, extra, port, "[redacted]");
+        let display = super::runtime_args::command(&executable, &display);
         command
-            .arg("--model")
-            .arg(model)
-            .args(["--host", "127.0.0.1", "--port", &port.to_string()])
-            .args(["--api-key", &token, "--parallel", "1"])
-            .args(["--ctx-size", &context.to_string()])
-            .args([
-                "--cache-type-k",
-                &memory.cache_type_k,
-                "--cache-type-v",
-                &memory.cache_type_v,
-            ])
-            .args([
-                "--gpu-layers",
-                if memory.cpu_expert_layers.is_some() {
-                    "all"
-                } else {
-                    "auto"
-                },
-                "--fit",
-                if memory.cpu_expert_layers.is_some() {
-                    "off"
-                } else {
-                    "on"
-                },
-                "--fit-target",
-                &memory.gpu_reserve_mib.to_string(),
-            ])
+            .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        if memory.kv_on_cpu {
-            command.arg("--no-kv-offload");
-        }
-        if let Some(layers) = memory.cpu_expert_layers {
-            // llama.cpp fitting aborts when CPU expert overrides are set; placement is explicit.
-            command.args(["--n-cpu-moe", &layers.to_string()]);
-        }
-        if let Some(cache) = memory.expert_cache_mib {
-            command.args(["--moe-cache-mib", &cache.to_string()]);
-        }
-        if memory.cache_type_k.starts_with('q') || memory.cache_type_v.starts_with('q') {
-            command.args(["--flash-attn", "on"]);
-        }
         let mut wrapped = crate::platform::ending_together(command);
         wrapped.wrap(process_wrap::tokio::KillOnDrop);
         // llama-server cannot inherit the socket. Authentication prevents requests to another
         // process if something else claims this port before the server binds it.
         drop(listener);
         let child = wrapped.spawn()?;
-        let mut server = Self { child, port, token };
+        let mut server = Self {
+            child,
+            port,
+            token,
+            command: display,
+        };
         let deadline = Instant::now() + startup_timeout;
         loop {
             if let Some(status) = server.child.try_wait()? {
@@ -196,6 +168,7 @@ mod tests {
             512,
             Duration::from_secs(120),
             &MemoryOptions::default(),
+            &[],
         )
         .await
         .unwrap();
