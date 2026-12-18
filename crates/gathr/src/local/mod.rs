@@ -1,3 +1,4 @@
+pub mod downloads;
 pub mod gguf;
 pub mod models;
 pub mod runtime;

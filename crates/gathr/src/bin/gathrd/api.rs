@@ -36,6 +36,8 @@ pub struct State {
     pub terminals: gathr::terminal::Terminals,
     pub remote: Arc<crate::remote::Remote>,
     pub models: crate::models::Models,
+    /// Model downloads under way, each with its stop.
+    pub downloads: crate::local_models::Downloads,
     /// Set once shutdown starts, before the server waits on its requests: a request waiting on
     /// an engine ends at once instead of holding the stop.
     pub stopping: tokio::sync::watch::Sender<bool>,
