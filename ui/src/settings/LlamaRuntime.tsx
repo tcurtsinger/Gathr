@@ -6,12 +6,10 @@ import { Group, Row } from './Row';
 
 /** What the row says: the copy that runs, its download, or why the last one failed. */
 function line(c: RuntimeCopy) {
-  if (c.state === 'checking' && !c.version) return 'Downloading';
+  if (c.state === 'checking' && !c.version) return 'Downloading…';
   if (c.failed)
-    return c.version
-      ? `${c.version} · Update didn’t download: ${c.failed.why}`
-      : `Didn’t download: ${c.failed.why}`;
-  return c.version ?? 'Not here yet. Local models need it to run.';
+    return c.version ? `${c.version} · Update failed: ${c.failed.why}` : `Download failed: ${c.failed.why}`;
+  return c.version ?? 'Not installed';
 }
 
 /** Gathr's llama.cpp: hidden in a build with no release feed, where a dev copy brings its own. */
@@ -33,7 +31,7 @@ export function RuntimeGroup({ copy, onGet }: { copy: RuntimeCopy | null; onGet:
         >
           {get && (
             <Button type="button" variant="outline" size="sm" onClick={onGet}>
-              {copy.failed ? 'Retry' : 'Get'}
+              {copy.failed ? 'Retry' : 'Download'}
             </Button>
           )}
         </Row>
@@ -42,19 +40,18 @@ export function RuntimeGroup({ copy, onGet }: { copy: RuntimeCopy | null; onGet:
   );
 }
 
-/** Before anything downloads: what, from where, how big, and where it goes. */
+/** Before anything downloads: which build, how big, and from where. */
 export function GetRuntime({ copy, onClose }: { copy: RuntimeCopy | null; onClose: () => void }) {
   const p = copy?.preview;
   return (
     <Confirm
-      question="Get llama.cpp?"
-      body={
+      question={
         p
-          ? `Local models run on llama.cpp: ${p.release} for ${p.build}, ${Math.round(p.bytes / 1e6)} MB from ${p.source}, ` +
-            `into ${p.destination}.`
-          : undefined
+          ? `Download llama.cpp ${p.release} (${p.build}, ${Math.round(p.bytes / 1e6)} MB)?`
+          : 'Download llama.cpp?'
       }
-      verb="Get"
+      body={p ? `Required for local models. From ${p.source}.` : undefined}
+      verb="Download"
       waiting={!p}
       onCancel={onClose}
       onConfirm={() => (p ? local.install(p.selection).then(onClose) : Promise.resolve())}

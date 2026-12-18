@@ -413,7 +413,7 @@ export function RoomView(props: Props) {
                   <p className="room-run" role="status">
                     {localManual || !localApp
                       ? 'Local models paused'
-                      : `Local models paused while ${localApp} runs`}
+                      : `Local models paused · ${localApp} running`}
                     {localManual && (
                       <Button
                         size="sm"

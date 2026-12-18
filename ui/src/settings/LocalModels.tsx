@@ -21,9 +21,9 @@ const STATE: Record<LocalRuntime['state'], string> = {
   stopped: '',
   loading: 'Loading',
   ready: 'Loaded',
-  generating: 'Replying',
-  sleeping: 'Asleep',
-  failed: 'Didn’t start',
+  generating: 'Generating',
+  sleeping: 'Sleeping',
+  failed: 'Failed to load',
 };
 
 const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
@@ -37,9 +37,9 @@ const inUse = (total: number | null, free: number | null) =>
 /** Why local models are paused, in a few words: by the person, while an app runs, or on battery. */
 function pausedWords(paused: LocalRuntime['paused']) {
   const app = paused.find((p) => p.reason.startsWith('app:'));
-  if (paused.some((p) => p.reason === 'manual')) return 'Paused.';
-  if (app) return `Paused while ${app.reason.slice(4)} runs.`;
-  return paused.length ? 'Paused on battery.' : null;
+  if (paused.some((p) => p.reason === 'manual')) return 'Paused';
+  if (app) return `Paused · ${app.reason.slice(4)} running`;
+  return paused.length ? 'Paused · On battery' : null;
 }
 
 /**
@@ -251,7 +251,7 @@ export function LocalModels() {
             {hardware.gpus.map((g) => (
               <Row key={g.id} name={g.name}>
                 <span className="muted">
-                  {g.unified ? 'Shares memory' : inUse(g.memory_total_bytes, g.memory_available_bytes)}
+                  {g.unified ? 'Shared memory' : inUse(g.memory_total_bytes, g.memory_available_bytes)}
                 </span>
               </Row>
             ))}
@@ -262,7 +262,7 @@ export function LocalModels() {
       {removing && (
         <Confirm
           question={`Remove ${removing.name}?`}
-          body="Gathr forgets it. Its file stays where it is."
+          body="The file stays on disk."
           verb="Remove"
           danger
           onCancel={() => setRemoving(null)}
