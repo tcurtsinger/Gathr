@@ -31,7 +31,7 @@ export interface ModelRuntime {
     why?: string;
     /** What it would take on the GPU; null when that can't be told. */
     vram_bytes: number | null;
-    memory?: { kv_on_cpu: boolean; cpu_expert_layers: number | null };
+    memory?: { cpu_expert_layers: number | null };
   };
   installed_runtime_version: string | null;
   model_revision: string | null;

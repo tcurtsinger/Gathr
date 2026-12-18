@@ -6,17 +6,19 @@ import { useCard, useLoads } from '../components/Corner';
 import { listen } from '../live';
 import { gb, memory } from './HuggingFace';
 import { named } from './LlamaRuntime';
-import { type Hardware, type LocalModel, type LocalRuntime, local, type ModelRuntime } from './local';
+import { type LocalModel, type LocalRuntime, local, type ModelRuntime } from './local';
 import { Group, Page, Row } from './Row';
 import { CopyButton } from './SignIn';
 
-/** Where the next load would put the model: an estimate, said so. */
-function placed({ estimate }: ModelRuntime, hardware: Hardware | null) {
-  if (estimate.why) return estimate.why;
-  if (!estimate.fits || !hardware) return 'Unknown';
-  if (!hardware.gpus.length) return 'Fits in RAM (est.)';
-  const split = estimate.memory?.kv_on_cpu || estimate.memory?.cpu_expert_layers;
-  return split ? 'Partial offload (est.)' : 'Fits (est.)';
+/**
+ * Where the next load would put the model: an estimate, said so. VRAM only when the service places it on a GPU: a CPU
+ * build on a computer with a GPU loads it in RAM.
+ */
+function placed({ estimate }: ModelRuntime) {
+  const split = !!estimate.memory?.cpu_expert_layers;
+  const line =
+    estimate.why ?? (!estimate.fits ? 'Unknown' : split ? 'Partial offload (est.)' : 'Fits (est.)');
+  return { name: split || estimate.vram_bytes != null ? 'VRAM' : 'Memory', line };
 }
 
 const rate = (n: number) => `${n < 10 ? n.toFixed(1) : Math.round(n)} tok/s`;
@@ -25,7 +27,6 @@ const rate = (n: number) => `${n < 10 ? n.toFixed(1) : Math.round(n)} tok/s`;
 export function ModelPage(props: {
   model: LocalModel;
   runtime: LocalRuntime | null;
-  hardware: Hardware | null;
   /** At the title's right: Remove. */
   action: ReactNode;
   onBack: () => void;
@@ -59,7 +60,8 @@ export function ModelPage(props: {
       .setArguments(id, args)
       .then((r) => {
         setRead((was) => was && { ...was, extra_args: r.extra_args });
-        setTyped(null);
+        // What was typed while it saved stays, still to be saved.
+        setTyped((t) => (t === args ? null : t));
         setSaved(true);
       }, setFailure)
       .finally(() => setSaving(false));
@@ -89,10 +91,7 @@ export function ModelPage(props: {
           }}
         >
           <div className="settings-rows settings-top">
-            <Row
-              name={props.hardware?.gpus.some((g) => !g.unified) ? 'VRAM' : 'Memory'}
-              line={placed(read, props.hardware)}
-            >
+            <Row {...placed(read)}>
               {read.estimate.vram_bytes != null && (
                 <span className="muted">~{memory(read.estimate.vram_bytes)}</span>
               )}

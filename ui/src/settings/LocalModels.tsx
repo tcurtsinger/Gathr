@@ -230,7 +230,6 @@ export function LocalModels() {
         key={page.id}
         model={page}
         runtime={runtime}
-        hardware={hardware}
         action={<span ref={place}>{more(page)}</span>}
         onBack={() => setOpened(null)}
       >
