@@ -147,6 +147,12 @@ impl Pool {
         {
             return Ok(Some(pin));
         }
+        // An agent holds the model for one turn at a time: its other turn waits outside the queue,
+        // and tries again when that one lets the model go.
+        let busy = |(agent, turn): &Key| *agent == key.0 && *turn != key.1;
+        if self.active(&key.0).is_some() || queue.entries.keys().any(busy) {
+            return Ok(None);
+        }
         queue.next = queue.next.wrapping_add(1);
         let number = queue.next;
         queue.entries.insert(
