@@ -11,6 +11,29 @@ export interface LocalRuntime {
   model_id?: string;
   model_path?: string;
   context?: number;
+  /** Each model's last launch and request since Gathr started, by the model's id. */
+  model_details?: Record<string, ModelDetails>;
+}
+
+export interface ModelDetails {
+  /** The last launch: the command as it ran, its key hidden. */
+  launch?: { command: string };
+  /** From llama.cpp's own timings; no TTFT when the request answered with a tool call alone. */
+  speed?: { generation_tok_s: number; ttft_ms: number | null };
+}
+
+/** A model's own page, as `GET /api/local/models/<id>/runtime` gives it. */
+export interface ModelRuntime {
+  extra_args: string;
+  /** How the next load would place it; `fits` is null with custom arguments, or with `why` it can't be told. */
+  estimate: {
+    fits: boolean | null;
+    why?: string;
+    memory?: { kv_on_cpu: boolean; cpu_expert_layers: number | null };
+  };
+  runtime_version: string | null;
+  model_revision: string | null;
+  latest: ModelDetails;
 }
 
 /** This computer, as `GET /api/local/hardware` reads it; null where a reading failed. */
@@ -113,5 +136,8 @@ export const local = {
   /** Null puts it back in Gathr's data folder. */
   setFolder: (path: string | null) =>
     call<unknown>('Change', 'PATCH', '/api/settings', { models_folder: path }),
+  modelRuntime: (id: string) => call<ModelRuntime>('Local models', 'GET', `/api/local/models/${id}/runtime`),
+  setArguments: (id: string, extra_args: string) =>
+    call<{ extra_args: string }>('Save', 'PATCH', `/api/local/models/${id}/runtime`, { extra_args }),
   removeModel: (id: string) => call<{ removed: boolean }>('Remove', 'DELETE', `/api/local/models/${id}`),
 };
