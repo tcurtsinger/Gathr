@@ -9,6 +9,7 @@ import type { RemoteChatRow } from './RemoteChat';
 import type { Computer } from './room/useComputer';
 import type { Schedule, ScheduleShown } from './scheduled/schedule';
 import type { Connect } from './settings/Connect';
+import type { LocalSettings } from './settings/local';
 import type { Paired, Remote } from './settings/Remote';
 import type { TraceRow, TurnEvent, TurnTimeline } from './settings/timeline';
 
@@ -349,7 +350,7 @@ export interface MessageHit {
 }
 
 /** Settings > General: the folder that holds every project's Shared and agent folders (M1), and the rest. */
-export interface Settings {
+export interface Settings extends LocalSettings {
   agent_folder: string;
   /** Messages between agents in a row before the chat pauses; null for no limit. */
   handoff_limit: number | null;

@@ -38,6 +38,14 @@ export interface ModelRuntime {
   latest: ModelDetails;
 }
 
+/** Local models' part of `GET /api/settings`. */
+export interface LocalSettings {
+  /** Executable names, such as `game.exe`: while one runs, local models stop and unload. */
+  local_pause_apps?: string[];
+  /** A loaded model unloads after this long idle; 0 for never. */
+  local_idle_seconds?: number;
+}
+
 /** This computer, as `GET /api/local/hardware` reads it; null where a reading failed. */
 export interface Hardware {
   ram_total_bytes: number | null;

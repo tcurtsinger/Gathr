@@ -11,6 +11,7 @@ import { desktop, pickFiles, pickFolder } from '../desktop';
 import { listen } from '../live';
 import { DownloadModel, gb, HuggingFace, memory } from './HuggingFace';
 import { GetRuntime, RuntimeGroup } from './LlamaRuntime';
+import { RunningGroup } from './LocalRunning';
 import {
   type Hardware,
   type LocalModel,
@@ -359,6 +360,7 @@ export function LocalModels() {
         </div>
       )}
       <RuntimeGroup copy={copy} onGet={getRuntime} />
+      <RunningGroup />
       <Group title="This computer" />
       <div className="settings-rows settings-top">
         {hardware?.ram_total_bytes && (
