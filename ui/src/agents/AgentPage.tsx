@@ -295,7 +295,7 @@ export function AgentPage(props: Props) {
             onChange={(v) => edit({ effort: v || null })}
             choices={[
               { value: '', label: local ? 'Model default' : engineDefault },
-              ...offered.map((level) => ({ value: level, label: level })),
+              ...offered.map((level) => ({ value: level, label: level === 'none' ? 'Off' : level })),
               ...(effort && !offered.includes(effort)
                 ? [{ value: effort, label: `${effort} / Unavailable` }]
                 : []),
