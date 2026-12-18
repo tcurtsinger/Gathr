@@ -68,7 +68,9 @@ export const local = {
   /** Adds a .gguf file where it lies; a split model's other parts are found beside it. */
   importModel: (path: string) => call<LocalModel>('Import', 'POST', '/api/local/models', { path }),
   /** Gathr forgets the model; an imported model's files stay. Refused while an agent uses it. */
-  copy: () => call<RuntimeCopy>('llama.cpp', 'GET', '/api/local/runtime/install'),
+  /** With `preview`, it also asks GitHub what Get would download. */
+  copy: (preview = false) =>
+    call<RuntimeCopy>('llama.cpp', 'GET', `/api/local/runtime/install${preview ? '?preview' : ''}`),
   /** Downloads exactly what the preview said; refused once the preview is out of date. */
   install: (selection: string) =>
     call<RuntimeCopy>('Get', 'POST', '/api/local/runtime/install', { selection }),

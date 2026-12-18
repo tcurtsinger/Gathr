@@ -88,7 +88,7 @@ export function LocalModels() {
   const getRuntime = () => {
     setFailure(null);
     setGetting(true);
-    local.copy().then(
+    local.copy(true).then(
       (c) => {
         setCopy(c);
         if (!c.preview) setGetting(false);
