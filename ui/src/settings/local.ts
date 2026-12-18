@@ -38,6 +38,25 @@ export interface LocalModel {
   owned: boolean;
   /** Its quantization, from the file name: `Q4_K_M`, `UD-Q4_K_XL`. */
   quant: string | null;
+  /** While it downloads: its bytes on disk. */
+  done?: number;
+}
+
+/** A pasted Hugging Face repo's GGUF models at its latest commit, and the folder they'd go to. */
+export interface Repo {
+  repo: string;
+  revision: string;
+  folder: string;
+  files: RepoFile[];
+}
+
+/** One model in a repo: a file, or a split model's parts as one. */
+export interface RepoFile {
+  file: string;
+  /** A split model's every part, first part first; one for a single file. */
+  parts: { path: string; size: number }[];
+  bytes: number;
+  quant: string | null;
 }
 
 /** Gathr's own copy of llama.cpp, as `GET /api/local/runtime/install` and the live `local_runtime` event give it. */
@@ -76,5 +95,21 @@ export const local = {
   /** Downloads exactly what the preview said; refused once the preview is out of date. */
   install: (selection: string) =>
     call<RuntimeCopy>('Download', 'POST', '/api/local/runtime/install', { selection }),
+  repo: (name: string) => call<Repo>('Find', 'GET', `/api/local/repo?repo=${encodeURIComponent(name)}`),
+  /** Downloads it as the confirm showed: refused when the Models folder changed since. */
+  download: (repo: Repo, file: string) =>
+    call<LocalModel>('Download', 'POST', '/api/local/models/download', {
+      repo: repo.repo,
+      revision: repo.revision,
+      file,
+      folder: repo.folder,
+    }),
+  /** A failed download, carried on from where it stopped. */
+  retry: (id: string) => call<LocalModel>('Retry', 'POST', `/api/local/models/${id}/download`),
+  folder: () =>
+    call<{ models_folder: string }>('Settings', 'GET', '/api/settings').then((s) => s.models_folder),
+  /** Null puts it back in Gathr's data folder. */
+  setFolder: (path: string | null) =>
+    call<unknown>('Change', 'PATCH', '/api/settings', { models_folder: path }),
   removeModel: (id: string) => call<{ removed: boolean }>('Remove', 'DELETE', `/api/local/models/${id}`),
 };
