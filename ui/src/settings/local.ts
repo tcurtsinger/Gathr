@@ -5,6 +5,8 @@ export interface LocalRuntime {
   state: 'stopped' | 'loading' | 'ready' | 'generating' | 'sleeping' | 'failed';
   /** Each reason local models are paused: `manual`, `battery` or `app:<exe>`; `stopped` after Stop now. */
   paused: { reason: string; stopped: boolean }[];
+  /** Each agent whose turn waits: for its own model to load, else for the agent `behind` names. */
+  waiting: { agent: string; behind: string | null; loading: boolean }[];
   /** The last launch's model, its file and context. */
   model_id?: string;
   model_path?: string;

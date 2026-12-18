@@ -32,6 +32,7 @@ import { linksInGathr } from '../links';
 import { runOf } from '../pauses';
 import { TopLine } from '../TopLine';
 import { AgentsPanel } from './AgentsPanel';
+import { localWait, useLocalWaiting } from './localWaits';
 import { browserMissing } from './pages';
 import { NeedsYou } from './Question';
 import { quotedIn } from './quoting';
@@ -244,11 +245,17 @@ export function RoomView(props: Props) {
   const stop = () => attempt(() => props.onPause('stop', thisChat));
   const run = runOf(props.pauses, chat.id);
   // Local models paused while an agent here runs on one: by the person (Resume here), else while an app runs.
-  const local = members.some((m) => props.onLocal?.(m.agent))
-    ? props.pauses.pauses.filter((p) => p.scope === 'local')
-    : [];
+  const hasLocal = members.some((m) => props.onLocal?.(m.agent));
+  const waiting = useLocalWaiting(hasLocal);
+  const local = hasLocal ? props.pauses.pauses.filter((p) => p.scope === 'local') : [];
   const localApp = local.find((p) => p.target.startsWith('app:'))?.target.slice(4);
   const localManual = local.some((p) => p.target === 'manual');
+  const waitOf = (agent: string) => {
+    if (!props.onLocal?.(agent)) return;
+    const app = localManual || !localApp ? 'Paused' : `Paused · ${localApp} running`;
+    const paused = local.length > 0 ? app : undefined;
+    return localWait(agent, Object.values(state.turns), waiting, team.name, paused);
+  };
   const resume = () => attempt(() => props.onPause('resume', run.scope ?? thisChat));
   const acts = useMemo(
     () => ({
@@ -325,6 +332,7 @@ export function RoomView(props: Props) {
                 background={state.background}
                 turns={state.turns}
                 people={team}
+                waitOf={waitOf}
                 signedOut={props.signedOut}
                 onSignIn={props.onSignIn}
                 open={acts}
