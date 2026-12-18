@@ -2,6 +2,7 @@ pub mod downloads;
 pub mod gguf;
 pub mod models;
 pub mod options;
+pub mod running;
 pub mod runtime;
 pub mod runtime_args;
 pub mod runtime_copies;

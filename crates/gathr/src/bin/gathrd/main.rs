@@ -25,6 +25,7 @@ mod likes;
 mod local;
 mod local_model_runtime;
 mod local_models;
+mod local_running;
 mod logs;
 mod memory;
 mod mentions;
@@ -287,10 +288,18 @@ async fn serve(
     );
     writer.record(health_event(data, port, early_lines));
     chats.pick_account().await;
+    if let Err(error) = local_running::apply(&chats).await {
+        chats.writer.record(
+            Event::point("gathr.local.app_pause")
+                .error("startup")
+                .attr("why", error.to_string()),
+        );
+    }
     recover(&chats).await;
     // Before the queues fill: what a pause holds stays held after a restart.
     chats.pauses_changed().await;
     tokio::spawn(local::events(chats.clone()));
+    tokio::spawn(local_running::every(chats.clone()));
     tokio::spawn(turns::wake_on_local(chats.clone()));
     tokio::spawn(local_models::resume(state.clone()));
     chats.take_over().await;

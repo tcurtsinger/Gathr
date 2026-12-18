@@ -42,8 +42,8 @@ minisign = "0.7"
 rmcp = { version = "3.9.0", default-features = false, features = ["transport-io"] }
 
 [target.'cfg(windows)'.dependencies]
-# Already in the build through process-wrap: only its creation flags' type is named here.
-windows = { version = "0.62.2", default-features = false, features = ["Win32_System_Threading"] }
+# Already in the build through process-wrap; also reads process names without launching a shell.
+windows = { version = "0.62.2", default-features = false, features = ["Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_Foundation"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Already in the build through native-tls: keeps a tool's key in the Keychain.
