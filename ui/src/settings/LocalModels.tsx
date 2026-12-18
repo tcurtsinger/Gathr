@@ -7,8 +7,9 @@ import { Confirm } from '../components/Confirm';
 import { useCard, useLoads } from '../components/Corner';
 import { DialogMenuContent } from '../components/DialogMenu';
 import { Face } from '../components/Face';
-import { desktop, pickFiles } from '../desktop';
+import { desktop, pickFiles, pickFolder } from '../desktop';
 import { listen } from '../live';
+import { DownloadModel, gb, HuggingFace } from './HuggingFace';
 import { GetRuntime, RuntimeGroup } from './LlamaRuntime';
 import {
   type Hardware,
@@ -16,6 +17,8 @@ import {
   type LocalRuntime,
   local,
   type Preview,
+  type Repo,
+  type RepoFile,
   type RuntimeCopy,
 } from './local';
 import { Group, Page, Row } from './Row';
@@ -33,7 +36,6 @@ const STATE: Record<LocalRuntime['state'], string> = {
   failed: 'Failed to load',
 };
 
-const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
 /** Memory in 1,024s, as the system counts it; file sizes in 1,000s, as Hugging Face gives them. */
 const memory = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1)} GB`;
 /** "61.7 GB · 15.0 GB free"; a reading that failed is left out, never shown as zero. */
@@ -47,6 +49,9 @@ function pausedWords(paused: LocalRuntime['paused']) {
   if (app && !paused.some((p) => p.reason === 'manual')) return `Paused · ${app.reason.slice(4)} running`;
   return paused.length ? 'Paused' : null;
 }
+
+/** The folder a downloaded model's files are in. */
+const folderOf = (m: LocalModel) => m.files[0]?.path.replace(/[\\/][^\\/]*$/, '') ?? '';
 
 /**
  * Settings > Local models (the owner's pick, 2026-12-17): Pause, Unload and Add at the top, the models on this
@@ -64,6 +69,11 @@ export function LocalModels() {
   const [getting, setGetting] = useState(false);
   /** Only a preview asked for this time: an earlier one may no longer be what Download would fetch. */
   const [preview, setPreview] = useState<Preview | null>(null);
+  const [hf, setHf] = useState(false);
+  const [picked, setPicked] = useState<{ repo: Repo; file: RepoFile } | null>(null);
+  const [folder, setFolder] = useState<string | null>(null);
+  /** The Models folder typed in a browser, which has no folder picker. */
+  const [folderTyping, setFolderTyping] = useState<string | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
   useCard(failure);
   const loaded = useLoads(setFailure);
@@ -79,10 +89,13 @@ export function LocalModels() {
     load();
     loaded('hardware', local.hardware(), setHardware);
     loaded('llama.cpp', local.copy(), setCopy);
+    loaded('models folder', local.folder(), setFolder);
     return listen((event) => {
       if (event.type === 'local') setRuntime(event);
       if (event.type === 'local_models') loaded('models', local.models(), setModels);
       if (event.type === 'local_runtime') setCopy(event.copy);
+      if (event.type === 'local_download')
+        setModels((ms) => ms?.map((m) => (m.id === event.id ? { ...m, done: event.done } : m)) ?? null);
       if (event.type === 'agents') loaded('agents', api.agents(), (a) => setAgents(a.agents));
       if (event.type === 'lagged') load();
     });
@@ -119,19 +132,30 @@ export function LocalModels() {
     );
   };
   // The first model also makes the account an agent picks it on: Local · This computer.
+  const account = () =>
+    api.accounts().then((accounts) => {
+      if (!accounts.some((a) => a.kind === 'local')) return api.addAccount('codex', 'This computer', 'local');
+    });
   const importFile = (path: string) => {
     setFailure(null);
     local
       .importModel(path)
-      .then(() => api.accounts())
-      .then((accounts) => {
-        if (!accounts.some((a) => a.kind === 'local'))
-          return api.addAccount('codex', 'This computer', 'local');
-      })
+      .then(account)
       .then(() => {
         setTyping(null);
         if (!copy?.version) getRuntime();
       }, setFailure);
+  };
+  const changeFolder = (path: string) =>
+    act(
+      local.setFolder(path).then(() => {
+        setFolder(path);
+        setFolderTyping(null);
+      }),
+    );
+  const change = () => {
+    if (!desktop()) return setFolderTyping(folder ?? '');
+    pickFolder('Models folder', folder).then((path) => path && changeFolder(path));
   };
   const add = () => {
     if (!desktop()) return setTyping('');
@@ -180,10 +204,23 @@ export function LocalModels() {
             <Power />
             Unload
           </Button>
-          <Button ref={place} type="button" variant="outline" onClick={add}>
-            <Plus />
-            Add
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button ref={place} type="button" variant="outline">
+                <Plus />
+                Add
+              </Button>
+            </DropdownMenuTrigger>
+            <DialogMenuContent
+              host={host}
+              align="end"
+              sideOffset={8}
+              onCloseAutoFocus={(e) => e.preventDefault()}
+            >
+              <DropdownMenuItem onSelect={add}>Model file</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setHf(true)}>Hugging Face</DropdownMenuItem>
+            </DialogMenuContent>
+          </DropdownMenu>
         </span>
       }
     >
@@ -220,19 +257,44 @@ export function LocalModels() {
         <div className="settings-rows settings-top">
           {models?.map((m) => {
             const state =
-              m.state === 'missing' ? 'File missing' : runtime?.model_id === m.id ? STATE[runtime.state] : '';
+              m.state === 'missing'
+                ? 'File missing'
+                : m.state === 'downloading'
+                  ? `Downloading ${gb(m.done ?? 0)} / ${gb(m.bytes)}`
+                  : m.state === 'failed'
+                    ? 'Download failed'
+                    : runtime?.model_id === m.id
+                      ? STATE[runtime.state]
+                      : '';
             const using = agents.filter((a) => a.model === m.id);
             return (
               <Row
                 key={m.id}
                 name={m.name}
-                line={[m.quant, gb(m.bytes), state].filter(Boolean).join(' · ')}
+                line={[m.quant, m.state === 'downloading' ? '' : gb(m.bytes), state]
+                  .filter(Boolean)
+                  .join(' · ')}
                 lead={
                   <span className="project-tile" aria-hidden="true">
                     <Box />
                   </span>
                 }
               >
+                {m.state === 'downloading' && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => act(local.removeModel(m.id))}
+                  >
+                    Cancel
+                  </Button>
+                )}
+                {m.state === 'failed' && (
+                  <Button type="button" variant="outline" size="sm" onClick={() => act(local.retry(m.id))}>
+                    Retry
+                  </Button>
+                )}
                 <span className="project-faces">
                   {using.map((a) => (
                     <Face key={a.id} agent={a} size={24} label={a.name} />
@@ -260,10 +322,10 @@ export function LocalModels() {
         </div>
       )}
       <RuntimeGroup copy={copy} onGet={getRuntime} />
-      {hardware?.ram_total_bytes && (
-        <>
-          <Group title="This computer" />
-          <div className="settings-rows settings-top">
+      <Group title="This computer" />
+      <div className="settings-rows settings-top">
+        {hardware?.ram_total_bytes && (
+          <>
             <Row name="Memory">
               <span className="muted">{inUse(hardware.ram_total_bytes, hardware.ram_available_bytes)}</span>
             </Row>
@@ -274,14 +336,66 @@ export function LocalModels() {
                 </span>
               </Row>
             ))}
-          </div>
-        </>
-      )}
+          </>
+        )}
+        <Row name="Models folder">
+          {folderTyping === null ? (
+            <>
+              <span className="agent-folder-now">{folder}</span>
+              <Button type="button" variant="outline" size="sm" onClick={change}>
+                Change
+              </Button>
+            </>
+          ) : (
+            <form
+              className="local-folder"
+              onSubmit={(e) => {
+                e.preventDefault();
+                changeFolder(folderTyping);
+              }}
+            >
+              <input
+                value={folderTyping}
+                onChange={(e) => setFolderTyping(e.target.value)}
+                aria-label="Models folder"
+                spellCheck={false}
+                autoComplete="off"
+                // biome-ignore lint/a11y/noAutofocus: opened by Change, to type the path at once
+                autoFocus
+              />
+              <Button type="submit" size="sm" disabled={!folderTyping.trim()}>
+                Save
+              </Button>
+            </form>
+          )}
+        </Row>
+      </div>
       {getting && <GetRuntime preview={preview} onClose={closeRuntime} />}
+      {hf && (
+        <HuggingFace
+          hardware={hardware}
+          onClose={() => setHf(false)}
+          onPick={(repo, file) => {
+            setHf(false);
+            setPicked({ repo, file });
+          }}
+        />
+      )}
+      {picked && (
+        <DownloadModel
+          repo={picked.repo}
+          file={picked.file}
+          copy={copy}
+          onClose={() => setPicked(null)}
+          onStarted={() => act(account())}
+        />
+      )}
       {removing && (
         <Confirm
           question={`Remove ${removing.name}?`}
-          body="Files kept on disk"
+          body={
+            removing.owned ? `Deletes ${gb(removing.bytes)} from ${folderOf(removing)}` : 'Files kept on disk'
+          }
           verb="Remove"
           danger
           onCancel={() => setRemoving(null)}

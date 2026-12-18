@@ -93,6 +93,7 @@ export type LiveEvent =
   // A local model was imported or removed: reload them.
   | { type: 'local_models' }
   | { type: 'local_runtime'; copy: RuntimeCopy }
+  | { type: 'local_download'; id: string; done: number; bytes: number }
   // An account was added, renamed, or signed in or out: reload accounts.
   | { type: 'accounts' }
   // An agent was added, changed or deleted: reload agents.

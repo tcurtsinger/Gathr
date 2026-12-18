@@ -29,3 +29,21 @@
   height: 14px;
   margin-left: -3px;
 }
+/* Add > Hugging Face: the repo field and Find above the repo's models. */
+.local-hf {
+  width: min(560px, calc(var(--vw) - 40px));
+}
+.local-hf-find,
+.local-folder {
+  display: flex;
+  gap: 8px;
+}
+.local-hf-find {
+  padding: 0 24px 12px;
+}
+.local-hf-find input {
+  flex: 1;
+}
+.local-hf .settings-rows {
+  padding: 0 24px 16px;
+}
