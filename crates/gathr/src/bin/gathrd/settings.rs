@@ -75,6 +75,10 @@ struct Change {
     /// Where models download to, or `null` for the data folder's `models`; left out, unchanged.
     #[serde(default, deserialize_with = "present")]
     models_folder: Option<Option<String>>,
+    #[serde(default, deserialize_with = "not_null")]
+    local_pause_apps: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "not_null")]
+    local_idle_seconds: Option<u32>,
 }
 
 /// A field that, when there, has a value: `null` is refused as a wrong type.
@@ -166,6 +170,9 @@ async fn change(s: &Arc<State>, t: &Trace, body: Change) -> Answer {
         if let (Ok(()), Some(folder)) = (&saved, &models_folder) {
             gathr::local::models::set_folder(c, folder.as_deref())?;
         }
+        if saved.is_ok() && (body.local_pause_apps.is_some() || body.local_idle_seconds.is_some()) {
+            gathr::local::running::save(c, body.local_pause_apps, body.local_idle_seconds)?;
+        }
         let event = Event::point("gathr.settings.change").trace(&trace);
         let event = match &saved {
             Ok(()) => event.ok(),
@@ -188,6 +195,11 @@ async fn change(s: &Arc<State>, t: &Trace, body: Change) -> Answer {
     if let Some(on) = answer.0["keep_awake"].as_bool() {
         s.chats.states.awake.set_on(on);
     }
+    if let Some(seconds) = answer.0["local_idle_seconds"].as_u64() {
+        s.chats
+            .local
+            .set_idle_timeout((seconds > 0).then(|| std::time::Duration::from_secs(seconds)));
+    }
     // The new assistant takes its chat over now, and every window shows it.
     if picked {
         crate::team::take_over(s, t).await;
@@ -203,10 +215,13 @@ fn shown(
     let folder = folders::root(c, data)?.display().to_string();
     let handoff_limit = gathr::handoffs::limit(c)?;
     let auto_compact = gathr::context::auto_compact(c)?;
+    let local = gathr::local::running::read(c)?;
     Ok(json!({
         "agent_folder": folder,
         "handoff_limit": handoff_limit,
         "auto_compact": auto_compact,
+        "local_pause_apps": local.local_pause_apps,
+        "local_idle_seconds": local.local_idle_seconds,
         "keep_awake": gathr::awake::keep_awake(c)?,
         "models_folder": gathr::local::models::folder(c, data)?,
         "person_name": assistant::person_name(c)?,

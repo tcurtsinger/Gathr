@@ -42,6 +42,14 @@ and option names and required values are checked against the installed binary's 
 and the request limit remain managed by Gathr. Saving publishes `local_models`.
 Equals-form options such as `--threads=4` are normalized to separate arguments before validation and launch.
 
+Local resource controls use `GET`/`PATCH /api/settings`: `local_pause_apps` is a list of executable names
+(paths are reduced to names; Windows matching ignores case and `.exe`), and `local_idle_seconds` is an unsigned
+integer, default 300; 0 disables idle unload. Omitted fields stay unchanged. Saving an idle timeout restarts its timer
+from the save. A turn finishing also starts the idle timer; active pins prevent idle unload.
+App rules are checked before recovered turns start and every two seconds. Each running program sets its own strict
+`local` pause, `app:<name>`, using Stop now to cancel work and unload. Its exit or removal from the list clears only
+that reason; manual and other app pauses remain. A failed process query retains the existing app reasons.
+
 `latest.launch` contains the last actual launch's `command` (key redacted), executable path, `runtime_version`, context,
 memory configuration, PID and timestamp. A stopped process's launch remains available for inspection.
 `latest.speed` contains the most recent completed inference request's native `generation_tok_s`,

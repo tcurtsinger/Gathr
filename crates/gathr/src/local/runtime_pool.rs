@@ -37,7 +37,7 @@ pub struct Pool {
     slots: Arc<Semaphore>,
     pins: SyncMutex<HashMap<String, Weak<ModelPin>>>,
     pauses: watch::Sender<Vec<Pause>>,
-    idle_timeout: Option<Duration>,
+    idle_timeout_ms: AtomicU64,
     idle_generation: AtomicU64,
     pin_ready: tokio::sync::Notify,
     events: watch::Sender<serde_json::Value>,
@@ -118,7 +118,9 @@ impl Pool {
             slots: Arc::new(Semaphore::new(1)),
             pins: SyncMutex::new(HashMap::new()),
             pauses: watch::channel(pauses).0,
-            idle_timeout,
+            idle_timeout_ms: AtomicU64::new(
+                idle_timeout.map_or(0, |d| d.as_millis().try_into().unwrap_or(u64::MAX)),
+            ),
             idle_generation: AtomicU64::new(0),
             pin_ready: tokio::sync::Notify::new(),
             queue: SyncMutex::default(),
@@ -232,6 +234,46 @@ impl Pool {
             .get(model)
             .cloned()
             .unwrap_or_else(|| serde_json::json!({}))
+    }
+    pub fn set_idle_timeout(self: &Arc<Self>, timeout: Option<Duration>) {
+        let millis = timeout.map_or(0, |d| d.as_millis().try_into().unwrap_or(u64::MAX));
+        if self.idle_timeout_ms.swap(millis, Ordering::SeqCst) != millis {
+            self.idle_generation.fetch_add(1, Ordering::SeqCst);
+            self.arm_idle();
+        }
+    }
+    fn arm_idle(self: &Arc<Self>) {
+        let millis = self.idle_timeout_ms.load(Ordering::SeqCst);
+        if millis == 0 {
+            return;
+        }
+        let generation = self
+            .idle_generation
+            .fetch_add(1, Ordering::SeqCst)
+            .wrapping_add(1);
+        let weak = Arc::downgrade(self);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(millis)).await;
+            let Some(pool) = weak.upgrade() else {
+                return;
+            };
+            if pool.idle_generation.load(Ordering::SeqCst) != generation {
+                return;
+            }
+            let Ok(mut loaded) = pool.loaded.try_write() else {
+                return;
+            };
+            if loaded.is_none() {
+                return;
+            }
+            if let Some(model) = loaded.as_mut()
+                && model.server.stop().await.is_err()
+            {
+                return;
+            }
+            *loaded = None;
+            pool.state("sleeping");
+        });
     }
     pub(super) fn record_detail(&self, model: &str, key: &str, value: serde_json::Value) {
         let mut details = self.details.lock().expect("model details");
@@ -571,34 +613,7 @@ impl Drop for ModelPin {
             return;
         };
         pool.notify_change();
-        let Some(timeout) = pool.idle_timeout else {
-            return;
-        };
-        let generation = pool
-            .idle_generation
-            .fetch_add(1, Ordering::SeqCst)
-            .wrapping_add(1);
-        let weak = Arc::downgrade(&pool);
-        tokio::spawn(async move {
-            tokio::time::sleep(timeout).await;
-            let Some(pool) = weak.upgrade() else { return };
-            if pool.idle_generation.load(Ordering::SeqCst) != generation {
-                return;
-            }
-            let Ok(mut loaded) = pool.loaded.try_write() else {
-                return;
-            };
-            if loaded.is_none() {
-                return;
-            }
-            if let Some(model) = loaded.as_mut()
-                && model.server.stop().await.is_err()
-            {
-                return;
-            }
-            *loaded = None;
-            pool.state("sleeping");
-        });
+        pool.arm_idle();
     }
 }
 
