@@ -224,8 +224,13 @@ pub fn begin(conn: &Connection, listed: &Listed, choice: &Choice) -> Result<Loca
             .split('/')
             .fold(listed.folder.clone(), |d, part| d.join(part))
     };
-    // A file already there isn't Gathr's to check or to delete with the model.
-    if let Some(there) = choice.parts.iter().map(target).find(|p| p.exists()) {
+    // A file already there, or a part of one, isn't Gathr's to check or to delete with the model.
+    let there = choice
+        .parts
+        .iter()
+        .map(target)
+        .find(|p| p.exists() || partial(p).exists());
+    if let Some(there) = there {
         return Err(Error::Refused(format!("File exists: {}", there.display())));
     }
     let files: Vec<Value> = choice
