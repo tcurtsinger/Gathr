@@ -149,15 +149,21 @@ pub fn folder(models_folder: &Path, repo: &str) -> PathBuf {
         .fold(models_folder.to_path_buf(), |p, part| p.join(part))
 }
 
-/// GGUF files, a split model's parts as one. Vision projectors (`mmproj`) aren't models alone.
+/// GGUF files, a split model's parts as one. Vision projectors (`mmproj`) and draft heads (an
+/// `MTP` folder, `mtp-` and `dflash-` files) don't run alone, and Gathr runs no draft.
 fn choices(entries: Vec<Entry>) -> Vec<Choice> {
+    let alone = |path: &str| {
+        let path = path.to_ascii_lowercase();
+        let (folders, name) = path.rsplit_once('/').unwrap_or(("", &path));
+        !["mmproj", "mtp-", "dflash-"]
+            .iter()
+            .any(|p| name.starts_with(p))
+            && !folders.split('/').any(|f| f == "mtp")
+    };
     let mut files: Vec<Part> = entries
         .into_iter()
         .filter(|e| e.kind == "file" && e.path.to_ascii_lowercase().ends_with(".gguf"))
-        .filter(|e| {
-            let name = e.path.rsplit('/').next().unwrap_or_default();
-            !name.to_ascii_lowercase().starts_with("mmproj") && e.path.split('/').all(safe)
-        })
+        .filter(|e| alone(&e.path) && e.path.split('/').all(safe))
         .filter_map(|e| {
             let sha256 = e.lfs?.oid;
             fetch::is_sha256(&sha256).then_some(Part {
@@ -387,6 +393,7 @@ mod tests {
             file("Q8/m-Q8_0-00001-of-00002.gguf", 9),
             file("m-Q2_K.gguf", 3),
             file("mmproj-F16.gguf", 1),
+            file("MTP/mtp-m-Q4_K.gguf", 1),
             file("README.md", 1),
         ]);
         let files: Vec<_> = listed
