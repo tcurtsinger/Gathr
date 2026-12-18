@@ -193,12 +193,16 @@ impl Task {
             .await?;
         drop(making);
         let url = format!("http://127.0.0.1:{}/mcp", self.chats.port);
-        // Each enabled tool, on the web or on this PC, as it is at this engine's start.
-        let outside = self
-            .chats
-            .writer
-            .call(|c| gathr::web_tools::entries(c))
-            .await;
+        // Each enabled tool, on the web or on this PC, as it is at this engine's start. None for a
+        // local model: every tool's definition goes with every request, and a few added tools
+        // fill its context before the first word.
+        let outside = match assigned.local {
+            true => None,
+            false => {
+                let read = self.chats.writer.call(|c| gathr::web_tools::entries(c));
+                read.await
+            }
+        };
         let outside: Vec<(String, String)> = (outside.and_then(Result::ok).unwrap_or_default())
             .into_iter()
             .map(|(name, id)| (name, format!("{url}/tools/{id}")))
