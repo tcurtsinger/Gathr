@@ -81,7 +81,7 @@ pub async fn list(s: &State, trace: &str, account: &Account) -> Result<Value, St
         let rows: Vec<Value> = (models.into_iter().filter(|m| m.state == "ready"))
             .map(|m| {
                 json!({ "id": m.id, "resolved": m.id, "latest": false, "name": m.name,
-                "description": null, "efforts": [] })
+                "description": null, "efforts": m.efforts })
             })
             .collect();
         return Ok(json!({ "models": rows }));
