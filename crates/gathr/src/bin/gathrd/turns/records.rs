@@ -159,6 +159,7 @@ impl Task {
     /// not from the write: a failed write still names the turn's agent, so Retry goes to it.
     pub(super) async fn set_turn(&self, ids: &Ids, status: &str, why: Option<&str>) {
         self.note_asking(ids);
+        self.release_model(ids, status);
         let (turn, status_saved, why_saved) =
             (ids.turn.clone(), status.to_string(), why.map(String::from));
         let saved = self

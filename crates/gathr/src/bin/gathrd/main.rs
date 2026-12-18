@@ -283,6 +283,7 @@ async fn serve(
     // Before the queues fill: what a pause holds stays held after a restart.
     chats.pauses_changed().await;
     tokio::spawn(local::events(chats.clone()));
+    tokio::spawn(turns::wake_on_local(chats.clone()));
     chats.take_over().await;
     // After the turns left waiting are taken over: a run queued now is never taken over twice.
     tokio::spawn(scheduled::every(chats.clone()));

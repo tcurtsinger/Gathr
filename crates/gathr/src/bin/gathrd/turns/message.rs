@@ -24,7 +24,9 @@ impl Task {
             .turn
             .as_ref()
             .filter(|t| !t.stopping && t.ids.chat == chat)
-            .filter(|t| !self.compactions.contains(&t.ids.turn) && !checks.contains(&t.ids.turn));
+            .filter(|t| !self.compactions.contains(&t.ids.turn) && !checks.contains(&t.ids.turn))
+            // A local pause lets the turn under way finish, but never with more to do.
+            .filter(|_| !self.local_paused());
         if let Some(ids) = running.map(|t| t.ids.clone()) {
             let Ok(mut message) = self.db_message(&ids, "gathr", "text", &ask).await else {
                 return "failed";

@@ -45,6 +45,7 @@ mod thinking;
 mod workspace;
 
 pub use holds::STOP_NOW;
+pub use local::wake_on_local;
 pub use process::CLOSE_GRACE;
 
 /// How often a turn waiting for sign-in looks at the login again.
@@ -665,10 +666,16 @@ impl Task {
             return Ok(self.hold_back(next, "waiting_sign_in").await);
         }
         let gate = self.chats.gate(&assigned.folder).pass().await;
-        if assigned.local && !self.pin_model(&assigned, &next.ids).await? {
-            self.hold_back(next, "queued").await;
-            self.mark_holds().await;
-            return Ok("queued");
+        if assigned.local {
+            match self.pin_model(&assigned, &next.ids).await? {
+                local::Pinned::Ready => {}
+                local::Pinned::Waiting => return Ok(self.hold_back(next, "queued").await),
+                local::Pinned::Paused => {
+                    self.hold_back(next, "queued").await;
+                    self.mark_holds().await;
+                    return Ok("queued");
+                }
+            }
         }
         // Before the spawn: a turn dropped here leaves no engine waiting with nothing sent, whose
         // first frame (Codex's thread opening) would read as a turn it began by itself.
