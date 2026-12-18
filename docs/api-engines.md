@@ -33,13 +33,15 @@ for its own model to load; else `behind` is the agent it waits for: the one gene
 holding another model, or the one ahead in the queue. Sent again whenever it changes.
 
 Per-model runtime settings: `GET /api/local/models/<id>/runtime` returns `extra_args`,
-`estimate: {fits, estimated, context, memory, why?}`, `runtime_version`, `model_revision` and `latest`.
+`estimate: {fits, estimated, context, memory, vram_bytes, why?}`, `installed_runtime_version`, `model_revision` and `latest`.
 The estimate never loads weights; `fits` is unknown (`null`) with custom arguments or when it cannot be estimated.
+`vram_bytes` estimates a full dense-model GPU load, including cache and buffers; it is null for custom arguments,
+split/expert placement, unified memory or insufficient information.
 `PATCH` on the same route saves `{"extra_args":"--threads 8"}` for the next turn. Arguments are parsed without a shell,
-and option names are checked against the installed binary's help. Model selection, loopback host, port, credentials
+and option names and required values are checked against the installed binary's help. Model selection, loopback host, port, credentials
 and the request limit remain managed by Gathr. Saving publishes `local_models`.
 
-`latest.launch` contains the last actual launch's `command` (key redacted), executable path, context,
+`latest.launch` contains the last actual launch's `command` (key redacted), executable path, `runtime_version`, context,
 memory configuration, PID and timestamp. A stopped process's launch remains available for inspection.
 `latest.speed` contains the most recent completed inference request's native `generation_tok_s`,
 `prompt_tokens`, `generated_tokens`, `prompt_ms`, `generation_ms`, `recorded`, and `ttft_ms`.
@@ -47,3 +49,4 @@ Here TTFT measures relay arrival to the first visible output-text delta, includi
 prefill and reasoning; it excludes model loading before the relay request. Tool-only responses have null TTFT.
 These are per-request samples, not averages or the elapsed time of a whole agent turn. No prompt or answer is retained
 in the samples. Details are kept until service shutdown and included in the existing `local` event as `model_details`.
+Queued turns keep the configuration they first reserved; subsequent setting changes apply to a later turn.

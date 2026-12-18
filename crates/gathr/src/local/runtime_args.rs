@@ -64,6 +64,23 @@ pub fn command(program: &Path, args: &[String]) -> String {
     let command = std::iter::once(program.display().to_string())
         .chain(args.iter().cloned())
         .map(|arg| {
+            let arg = if cfg!(windows) {
+                arg.strip_prefix(r"\\?\UNC\")
+                    .map(|p| format!(r"\\{p}"))
+                    .or_else(|| arg.strip_prefix(r"\\?\").map(str::to_string))
+                    .unwrap_or(arg)
+            } else {
+                arg
+            };
+            if !arg.is_empty()
+                && arg.chars().all(|c| {
+                    c.is_ascii_alphanumeric()
+                        || "-_.:/=,".contains(c)
+                        || (cfg!(windows) && c == '\\')
+                })
+            {
+                return arg;
+            }
             if cfg!(windows) {
                 format!("'{}'", arg.replace('\'', "''"))
             } else {

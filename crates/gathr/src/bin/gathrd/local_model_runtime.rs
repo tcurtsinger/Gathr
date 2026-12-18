@@ -67,13 +67,14 @@ async fn shown(
     {
         Ok(launch) => {
             let custom = !launch.extra_args.is_empty();
-            json!({"fits":if custom {Value::Null}else{true.into()},"estimated":true,"context":launch.context,"memory":launch.memory})
+            json!({"fits":if custom {Value::Null}else{true.into()},"estimated":true,"context":launch.context,
+                "memory":launch.memory,"vram_bytes":launch.estimated_vram_bytes})
         }
         Err(error) => json!({"fits":Value::Null,"why":error.to_string()}),
     };
     let current = runtime_copies::storage(&s.data).current();
     Ok(Json(
-        json!({"extra_args":extra_args,"estimate":estimate,"runtime_version":current.map(|c|c.version),
+        json!({"extra_args":extra_args,"estimate":estimate,"installed_runtime_version":current.map(|c|c.version),
         "model_revision":revision,"latest":s.chats.local.details(&id)}),
     ))
 }

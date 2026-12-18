@@ -16,6 +16,8 @@ pub use super::runtime_queue::ModelRequest;
 #[derive(Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Launch {
     pub executable: PathBuf,
+    pub runtime_version: Option<String>,
+    pub estimated_vram_bytes: Option<u64>,
     pub model: PathBuf,
     pub context: u32,
     pub identity: Option<String>,
@@ -52,6 +54,35 @@ struct Slot {
     waiting: Vec<String>,
 }
 impl Pool {
+    /// Only the queue worker calls this: a replacement is estimated after the old model frees memory.
+    pub(super) async fn release_replaced(&self, request: &ModelRequest) -> Result<(), Error> {
+        let identity = super::runtime_launch::identity(
+            &request.data,
+            &request.files,
+            request.bytes,
+            &request.metadata,
+            &request.profile,
+        );
+        let loaded = self.loaded.read().await;
+        if loaded
+            .as_ref()
+            .is_none_or(|m| m.launch.identity.as_deref() == Some(&identity))
+        {
+            return Ok(());
+        }
+        drop(loaded);
+        let mut loaded = self.loaded.write().await;
+        if loaded
+            .as_ref()
+            .is_some_and(|m| m.launch.identity.as_deref() != Some(&identity))
+        {
+            let mut old = loaded.take().expect("old model");
+            self.idle_generation.fetch_add(1, Ordering::SeqCst);
+            self.state("stopped");
+            old.server.stop().await?;
+        }
+        Ok(())
+    }
     /// Reuse the effective loaded configuration before sampling available memory again.
     pub async fn resolve(
         &self,
@@ -340,7 +371,8 @@ impl Pool {
                 });
                 if let Some(id) = &launch.model_id {
                     self.record_detail(id,"launch",serde_json::json!({"command":server.command,"executable":launch.executable,
-                        "context":launch.context,"memory":launch.memory,"pid":server.pid(),"recorded":crate::ids::utc(crate::ids::now_us())}));
+                        "runtime_version":launch.runtime_version,"context":launch.context,"memory":launch.memory,
+                        "pid":server.pid(),"recorded":crate::ids::utc(crate::ids::now_us())}));
                 }
                 *write = Some(Loaded { launch, server });
                 loaded = tokio::sync::OwnedRwLockWriteGuard::downgrade(write);

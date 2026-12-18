@@ -120,6 +120,14 @@ impl Pool {
         if self.updating.load(Ordering::Acquire) {
             return Ok(None);
         }
+        // A turn keeps its first reservation's configuration; edits apply to a later turn.
+        if let Some(entry) = queue.entries.get_mut(&key) {
+            if let Some(result) = entry.result.take() {
+                queue.entries.remove(&key);
+                return result.map(Some).map_err(Error::Other);
+            }
+            return Ok(None);
+        }
         // Runtime activation and registration share this lock; don't cache an old runtime identity.
         let configuration = match &prepare {
             Preparation::Launch(launch) => launch
@@ -134,18 +142,6 @@ impl Pool {
                 &request.profile,
             ),
         };
-        if let Some(entry) = queue.entries.get_mut(&key) {
-            if entry.configuration != configuration {
-                return Err(Error::Refused(
-                    "Queued local configuration changed; cancel it before retrying".into(),
-                ));
-            }
-            if let Some(result) = entry.result.take() {
-                queue.entries.remove(&key);
-                return result.map(Some).map_err(Error::Other);
-            }
-            return Ok(None);
-        }
         if let Some(pin) = self.active(&key.0)
             && pin.turn == key.1
         {
@@ -265,6 +261,7 @@ impl Pool {
                 let launch = match prepare {
                     Preparation::Launch(launch) => launch,
                     Preparation::Model(request) => {
+                        self.release_replaced(&request).await?;
                         let mut launch = self
                             .resolve(
                                 request.data,
@@ -317,6 +314,44 @@ impl Pool {
 mod update_tests {
     use super::*;
     use crate::claude::copies::Current;
+
+    #[tokio::test]
+    async fn a_queued_turn_keeps_its_configuration_and_position_after_settings_change() {
+        let pool = Pool::new(Vec::new(), None);
+        pool.queue.lock().unwrap().worker = true;
+        let mut request = ModelRequest {
+            data: DataDir::new(std::env::temp_dir()),
+            files: Vec::new(),
+            bytes: 0,
+            metadata: serde_json::Value::Null,
+            profile: serde_json::json!({"extra_args":"--threads 4"}),
+            model_id: "fixture".into(),
+        };
+        pool.try_pin_model("agent".into(), "turn".into(), request.clone())
+            .unwrap();
+        pool.try_pin_model("other".into(), "next".into(), request.clone())
+            .unwrap();
+        request.profile = serde_json::json!({"extra_args":"--threads 6"});
+        assert!(
+            pool.try_pin_model("agent".into(), "turn".into(), request)
+                .unwrap()
+                .is_none()
+        );
+        let queue = pool.queue.lock().unwrap();
+        assert_eq!(
+            queue.order.front().unwrap().0,
+            ("agent".into(), "turn".into())
+        );
+        let Preparation::Model(original) = &queue
+            .entries
+            .get(&("agent".into(), "turn".into()))
+            .unwrap()
+            .prepare
+        else {
+            panic!("model reservation")
+        };
+        assert_eq!(original.profile["extra_args"], "--threads 4");
+    }
 
     #[tokio::test]
     async fn a_turn_waiting_on_an_update_registers_only_the_activated_runtime() {

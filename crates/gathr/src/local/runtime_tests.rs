@@ -34,6 +34,8 @@ async fn draining_keeps_slots_available_and_strict_pause_blocks_them() {
 #[ignore = "needs an explicitly selected runtime and model; runs synthetic inference"]
 async fn shared_pins_relay_and_pause() {
     let launch = Launch {
+        runtime_version: None,
+        estimated_vram_bytes: None,
         executable: PathBuf::from(std::env::var_os("GATHR_TEST_LOCAL_RUNTIME").expect("runtime")),
         model: PathBuf::from(std::env::var_os("GATHR_TEST_LOCAL_MODEL").expect("model")),
         context: 512,
@@ -214,6 +216,8 @@ async fn replacement_reservation_survives_old_cleanup_and_last_cancel_stops_load
 #[ignore = "needs an explicitly selected CPU runtime and model"]
 async fn cancelling_head_reservation_wakes_a_compatible_waiter() {
     let launch = Launch {
+        runtime_version: None,
+        estimated_vram_bytes: None,
         executable: PathBuf::from(std::env::var_os("GATHR_TEST_LOCAL_RUNTIME").expect("runtime")),
         model: PathBuf::from(std::env::var_os("GATHR_TEST_LOCAL_MODEL").expect("model")),
         context: 512,
@@ -279,6 +283,8 @@ impl HttpBody for StalledUpload {
 #[ignore = "needs an explicitly selected runtime and model"]
 async fn strict_pause_cancels_stalled_upload_and_both_pins() {
     let launch = Launch {
+        runtime_version: None,
+        estimated_vram_bytes: None,
         executable: PathBuf::from(std::env::var_os("GATHR_TEST_LOCAL_RUNTIME").expect("runtime")),
         model: PathBuf::from(std::env::var_os("GATHR_TEST_LOCAL_MODEL").expect("model")),
         context: 512,

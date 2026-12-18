@@ -85,12 +85,17 @@ pub fn launch(
         crate::claude::copies::Copies::for_engine(data, "llama", PathBuf::from(binary)).program();
     let executable = std::env::var_os("GATHR_LLAMA_SERVER_PATH")
         .map(PathBuf::from)
-        .or(installed)
+        .or(installed.clone())
         .ok_or_else(|| refused("Install or locate a local runtime"))?
         .canonicalize()?;
     if !executable.is_file() {
         return Err(refused("The local runtime is missing"));
     }
+    let runtime_version = installed
+        .and_then(|path| path.canonicalize().ok())
+        .filter(|path| *path == executable)
+        .and_then(|_| super::runtime_copies::storage(data).current())
+        .map(|c| c.version);
     let extra_args = super::options::checked(
         &executable,
         profile_launch["extra_args"].as_str().unwrap_or_default(),
@@ -224,6 +229,12 @@ pub fn launch(
         );
     }
     Ok(Launch {
+        runtime_version,
+        estimated_vram_bytes: if extra_args.is_empty() {
+            estimated_vram(bytes, metadata, context, &memory, &hardware, &devices)
+        } else {
+            None
+        },
         executable,
         model,
         context,
@@ -270,30 +281,8 @@ fn automatic_context(
             .as_u64()
             .unwrap_or(0),
     );
-    let attention_layers = metadata[format!("{architecture}.full_attention_interval")]
-        .as_u64()
-        .filter(|interval| *interval > 0)
-        .map_or(layers, |interval| layers.div_ceil(interval));
-    let heads = field("attention.head_count_kv")?;
-    let key = field("attention.key_length")?;
-    let value = field("attention.value_length")?;
-    let vector_bytes = |length: u64, kind: &str| -> Option<u64> {
-        match kind {
-            "q8_0" => length.div_ceil(32).checked_mul(34),
-            "q4_0" => length.div_ceil(32).checked_mul(18),
-            "f32" => length.checked_mul(4),
-            _ => length.checked_mul(2),
-        }
-    };
-    let cache = attention_layers
-        .checked_mul(heads)
-        .and_then(|n| {
-            vector_bytes(key, &memory.cache_type_k)?
-                .checked_add(vector_bytes(value, &memory.cache_type_v)?)?
-                .checked_mul(n)
-        })
-        .filter(|n| *n > 0)
-        .ok_or_else(|| refused("Model cache layout is out of range"))?;
+    let mut cache = cache_bytes(metadata, memory)
+        .ok_or_else(|| refused("Model cache layout is unknown or out of range"))?;
     let expert_count = metadata[format!("{architecture}.expert_count")]
         .as_u64()
         .filter(|count| *count > 1);
@@ -306,28 +295,23 @@ fn automatic_context(
         })
         .unwrap_or(bytes);
     let buffers = active_weights / 10 + 256 * 1024 * 1024;
-    let gpu = if hardware.unified_memory {
-        0
-    } else {
-        devices
-            .iter()
-            .filter(|device| !device.unified)
-            .filter_map(|device| {
-                let free = device.memory_available_bytes?;
-                Some(
-                    hardware
-                        .gpus
-                        .iter()
-                        .find(|driver| driver.id == device.id)
-                        .and_then(|driver| driver.memory_available_bytes)
-                        .map_or(free, |driver| free.min(driver)),
-                )
-            })
-            .max()
-            .unwrap_or(0)
-            .saturating_sub(memory.gpu_reserve_mib.saturating_mul(1024 * 1024))
-    };
+    let gpu = gpu_budget(hardware, devices, memory);
     let gpu_cache = gpu.saturating_sub(bytes).saturating_sub(buffers);
+    if !memory.kv_on_cpu && gpu_cache < cache.saturating_mul(65_536) {
+        let mut quantized = memory.clone();
+        if profile.get("cache_type_k").is_none() && quantized.cache_type_k == "f16" {
+            quantized.cache_type_k = "q8_0".into();
+        }
+        if profile.get("cache_type_v").is_none() && quantized.cache_type_v == "f16" {
+            quantized.cache_type_v = "q8_0".into();
+        }
+        if let Some(smaller) = cache_bytes(metadata, &quantized)
+            && gpu_cache >= smaller.saturating_mul(65_536)
+        {
+            *memory = quantized;
+            cache = smaller;
+        }
+    }
     let moe = metadata[format!("{architecture}.expert_count")]
         .as_u64()
         .is_some_and(|count| count > 1);
@@ -386,4 +370,91 @@ fn automatic_context(
 }
 fn refused(message: &str) -> Error {
     Error::Refused(message.into())
+}
+
+fn gpu_budget(
+    hardware: &Hardware,
+    devices: &[runtime_hardware::Device],
+    memory: &MemoryOptions,
+) -> u64 {
+    if hardware.unified_memory {
+        return 0;
+    }
+    devices
+        .iter()
+        .filter(|device| !device.unified)
+        .filter_map(|device| {
+            let free = device.memory_available_bytes?;
+            Some(
+                hardware
+                    .gpus
+                    .iter()
+                    .find(|driver| driver.id == device.id)
+                    .and_then(|driver| driver.memory_available_bytes)
+                    .map_or(free, |driver| free.min(driver)),
+            )
+        })
+        .max()
+        .unwrap_or(0)
+        .saturating_sub(memory.gpu_reserve_mib.saturating_mul(1024 * 1024))
+}
+
+fn cache_bytes(metadata: &Value, memory: &MemoryOptions) -> Option<u64> {
+    let arch = metadata["general.architecture"].as_str()?;
+    let field = |suffix: &str| {
+        metadata[format!("{arch}.{suffix}")]
+            .as_u64()
+            .filter(|v| *v > 0)
+    };
+    let layers = field("block_count")?.checked_sub(
+        metadata[format!("{arch}.nextn_predict_layers")]
+            .as_u64()
+            .unwrap_or(0),
+    )?;
+    let layers =
+        field("full_attention_interval").map_or(layers, |interval| layers.div_ceil(interval));
+    let vector = |length: u64, kind: &str| -> Option<u64> {
+        match kind {
+            "q8_0" => length.div_ceil(32).checked_mul(34),
+            "q4_0" => length.div_ceil(32).checked_mul(18),
+            "f32" => length.checked_mul(4),
+            "f16" | "bf16" => length.checked_mul(2),
+            _ => None,
+        }
+    };
+    vector(field("attention.key_length")?, &memory.cache_type_k)?
+        .checked_add(vector(
+            field("attention.value_length")?,
+            &memory.cache_type_v,
+        )?)?
+        .checked_mul(field("attention.head_count_kv")?)?
+        .checked_mul(layers)
+        .filter(|n| *n > 0)
+}
+
+fn estimated_vram(
+    bytes: u64,
+    metadata: &Value,
+    context: u32,
+    memory: &MemoryOptions,
+    hardware: &Hardware,
+    devices: &[runtime_hardware::Device],
+) -> Option<u64> {
+    // Automatic fitting may split weights or experts; report unknown unless the complete dense model fits.
+    let arch = metadata["general.architecture"].as_str()?;
+    if memory.kv_on_cpu
+        || memory.cpu_expert_layers.is_some()
+        || hardware.unified_memory
+        || metadata[format!("{arch}.expert_count")]
+            .as_u64()
+            .is_some_and(|n| n > 1)
+    {
+        return None;
+    }
+    let buffers = bytes.checked_div(10)?.checked_add(256 * 1024 * 1024)?;
+    let required = cache_bytes(metadata, memory)?
+        .checked_mul(context.into())?
+        .checked_add(bytes)?
+        .checked_add(buffers)?;
+    (required <= gpu_budget(hardware, devices, memory)).then_some(required)
 }
