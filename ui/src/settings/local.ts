@@ -40,6 +40,23 @@ export interface LocalModel {
   quant: string | null;
 }
 
+/** Gathr's own copy of llama.cpp, as `GET /api/local/runtime/install` and the live `local_runtime` event give it. */
+export interface RuntimeCopy {
+  version: string | null;
+  /** `off` in a build with no release feed; `checking` while it looks for, or downloads, a release. */
+  state: 'off' | 'idle' | 'checking';
+  failed: { why: string } | null;
+  /** What Get downloads, said before it does. */
+  preview: {
+    release: string;
+    build: string;
+    bytes: number;
+    source: string;
+    destination: string;
+    selection: string;
+  } | null;
+}
+
 /** Settings > Local models' calls to the service: the model server, this computer and its models. */
 export const local = {
   runtime: () => call<LocalRuntime>('Local models', 'GET', '/api/local/runtime'),
@@ -51,5 +68,9 @@ export const local = {
   /** Adds a .gguf file where it lies; a split model's other parts are found beside it. */
   importModel: (path: string) => call<LocalModel>('Import', 'POST', '/api/local/models', { path }),
   /** Gathr forgets the model; an imported model's files stay. Refused while an agent uses it. */
+  copy: () => call<RuntimeCopy>('llama.cpp', 'GET', '/api/local/runtime/install'),
+  /** Downloads exactly what the preview said; refused once the preview is out of date. */
+  install: (selection: string) =>
+    call<RuntimeCopy>('Get', 'POST', '/api/local/runtime/install', { selection }),
   removeModel: (id: string) => call<{ removed: boolean }>('Remove', 'DELETE', `/api/local/models/${id}`),
 };

@@ -9,7 +9,8 @@ import { DialogMenuContent } from '../components/DialogMenu';
 import { Face } from '../components/Face';
 import { desktop, pickFiles } from '../desktop';
 import { listen } from '../live';
-import { type Hardware, type LocalModel, type LocalRuntime, local } from './local';
+import { GetRuntime, RuntimeGroup } from './LlamaRuntime';
+import { type Hardware, type LocalModel, type LocalRuntime, local, type RuntimeCopy } from './local';
 import { Group, Page, Row } from './Row';
 import './local-models.css';
 
@@ -52,6 +53,9 @@ export function LocalModels() {
   const [hardware, setHardware] = useState<Hardware | null>(null);
   const [typing, setTyping] = useState<string | null>(null);
   const [removing, setRemoving] = useState<LocalModel | null>(null);
+  const [copy, setCopy] = useState<RuntimeCopy | null>(null);
+  /** Get llama.cpp's question is open: it waits for the preview it asks about. */
+  const [getting, setGetting] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
   useCard(failure);
   const loaded = useLoads(setFailure);
@@ -66,9 +70,11 @@ export function LocalModels() {
   useEffect(() => {
     load();
     loaded('hardware', local.hardware(), setHardware);
+    loaded('llama.cpp', local.copy(), setCopy);
     return listen((event) => {
       if (event.type === 'local') setRuntime(event);
       if (event.type === 'local_models') loaded('models', local.models(), setModels);
+      if (event.type === 'local_runtime') setCopy(event.copy);
       if (event.type === 'agents') loaded('agents', api.agents(), (a) => setAgents(a.agents));
       if (event.type === 'lagged') load();
     });
@@ -77,6 +83,21 @@ export function LocalModels() {
   const act = (doing: Promise<unknown>) => {
     setFailure(null);
     doing.catch(setFailure);
+  };
+  // Asks again each time: the release, or the build this computer can run, may have changed since.
+  const getRuntime = () => {
+    setFailure(null);
+    setGetting(true);
+    local.copy().then(
+      (c) => {
+        setCopy(c);
+        if (!c.preview) setGetting(false);
+      },
+      (f: Failure) => {
+        setGetting(false);
+        setFailure(f);
+      },
+    );
   };
   // The first model also makes the account an agent picks it on: Local · This computer.
   const importFile = (path: string) => {
@@ -88,7 +109,10 @@ export function LocalModels() {
         if (!accounts.some((a) => a.kind === 'local'))
           return api.addAccount('codex', 'This computer', 'local');
       })
-      .then(() => setTyping(null), setFailure);
+      .then(() => {
+        setTyping(null);
+        if (!copy?.version) getRuntime();
+      }, setFailure);
   };
   const add = () => {
     if (!desktop()) return setTyping('');
@@ -216,6 +240,7 @@ export function LocalModels() {
           })}
         </div>
       )}
+      <RuntimeGroup copy={copy} onGet={getRuntime} />
       {hardware?.ram_total_bytes && (
         <>
           <Group title="This computer" />
@@ -233,6 +258,7 @@ export function LocalModels() {
           </div>
         </>
       )}
+      {getting && <GetRuntime copy={copy} onClose={() => setGetting(false)} />}
       {removing && (
         <Confirm
           question={`Remove ${removing.name}?`}
