@@ -258,7 +258,7 @@ fn automatic_context(
             "Too small for an agent: RAM cannot hold the weights, cache and reserve at 65,536 tokens",
         ));
     }
-    Ok(context as u32)
+    Ok(65_536)
 }
 fn refused(message: &str) -> Error {
     Error::Refused(message.into())
