@@ -10,15 +10,22 @@ export function useLocalWaiting(on: boolean): Waiting {
   const [waiting, setWaiting] = useState<Waiting>([]);
   useEffect(() => {
     if (!on) return;
-    // A read that fails leaves the list as it was: the next event carries it whole.
-    const load = () =>
+    // An event is newer than any read asked for before it, so that read's answer is dropped. A read that fails
+    // leaves the list as it was: the next event carries it whole.
+    let told = 0;
+    const load = () => {
+      const asked = told;
       local.runtime().then(
-        (r) => setWaiting(r.waiting),
+        (r) => asked === told && setWaiting(r.waiting),
         () => {},
       );
+    };
     load();
     return listen((event) => {
-      if (event.type === 'local') setWaiting(event.waiting);
+      if (event.type === 'local') {
+        told += 1;
+        setWaiting(event.waiting);
+      }
       if (event.type === 'lagged') load();
     });
   }, [on]);
