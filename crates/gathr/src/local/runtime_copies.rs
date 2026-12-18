@@ -61,13 +61,14 @@ pub fn prepare(
     let assets = release["assets"]
         .as_array()
         .ok_or_else(|| failed("manifest")("No release files".into()))?;
-    let hardware = super::runtime_hardware::detect();
+    let hardware = super::runtime_hardware::detect_for(data);
     let selected = candidates(
         assets,
         tag,
         hardware.os,
         hardware.architecture,
-        !hardware.gpus.is_empty(),
+        hardware.gpus.iter().any(|d| d.backend == "cuda"),
+        hardware.gpus.iter().any(|d| d.backend == "vulkan"),
     );
     let asset = selected
         .into_iter()
@@ -175,6 +176,7 @@ fn candidates<'a>(
     os: &str,
     arch: &str,
     nvidia: bool,
+    vulkan: bool,
 ) -> Vec<&'a Value> {
     let arch = match arch {
         "x86_64" => "x64",
@@ -206,7 +208,7 @@ fn candidates<'a>(
                 .strip_suffix(&format!(".{extension}"))?;
             let rank = if nvidia && flavor.starts_with("cuda-") {
                 0
-            } else if flavor.starts_with("vulkan-") {
+            } else if vulkan && flavor.starts_with("vulkan-") {
                 1
             } else if flavor == format!("cpu-{arch}") || flavor == arch {
                 2
@@ -216,7 +218,7 @@ fn candidates<'a>(
             Some((rank, a))
         })
         .collect();
-    // Newer CUDA is tried first; an incompatible driver fails the device probe before activation.
+    // Prefer the newest CUDA candidate; compatibility is checked before activation.
     selected.sort_by(|(ar, a), (br, b)| {
         ar.cmp(br)
             .then_with(|| b["name"].as_str().cmp(&a["name"].as_str()))
@@ -399,6 +401,17 @@ fn probe(program: &Path, tag: &str, flavor: &str) -> Result<(), Failure> {
 mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Write};
+
+    #[test]
+    fn unknown_acceleration_selects_cpu_instead_of_vulkan() {
+        let assets = vec![
+            serde_json::json!({"name":"llama-b2-bin-win-vulkan-x64.zip"}),
+            serde_json::json!({"name":"llama-b2-bin-win-cpu-x64.zip"}),
+        ];
+        let selected = candidates(&assets, "b2", "windows", "x86_64", false, false);
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0]["name"], assets[1]["name"]);
+    }
 
     #[test]
     fn a_bad_archive_keeps_the_working_runtime_and_leaves_no_partial_install() {

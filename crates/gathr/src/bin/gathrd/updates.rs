@@ -179,8 +179,24 @@ pub async fn run(updates: std::sync::Arc<Updates>, chats: std::sync::Arc<crate::
     let Some(feed) = updates.feed() else {
         return;
     };
+    let mut changes = chats.local.changes();
     loop {
+        changes.borrow_and_update();
         if updates.wanted().await {
+            let reservation = if updates.engine == "llama" {
+                match chats.local.try_update() {
+                    Some(guard) => Some(guard),
+                    None => {
+                        tokio::select! {
+                            _ = changes.changed() => {}
+                            _ = updates.wake.notified() => {}
+                        }
+                        continue;
+                    }
+                }
+            } else {
+                None
+            };
             updates.checking().store(true, Ordering::Relaxed);
             // A turn held for a first copy says it is downloading now, and after, how that ended.
             chats.retry_waiting();
@@ -189,7 +205,11 @@ pub async fn run(updates: std::sync::Arc<Updates>, chats: std::sync::Arc<crate::
             }
             let check = updates.clone();
             let feed = feed.clone();
-            let _ = tokio::task::spawn_blocking(move || check.check(&feed)).await;
+            let _ = tokio::task::spawn_blocking(move || {
+                let _reservation = reservation;
+                check.check(&feed);
+            })
+            .await;
             if updates.engine == "llama" {
                 chats.publish(json!({"type":"local_runtime", "copy":updates.view()}));
             }

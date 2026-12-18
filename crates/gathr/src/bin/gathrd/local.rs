@@ -3,7 +3,7 @@ use crate::{api, tools::Caller};
 use axum::http::StatusCode;
 use axum::{
     Extension, Router,
-    extract::{Path, Request, State},
+    extract::{Path, Query, Request, State},
     response::{IntoResponse, Response},
     routing::{any, get, post},
 };
@@ -21,9 +21,16 @@ pub fn routes() -> Router<Arc<api::State>> {
         .route("/api/local/runtime/unload", post(unload))
 }
 
-async fn installation(State(s): State<Arc<api::State>>) -> axum::Json<serde_json::Value> {
+#[derive(serde::Deserialize)]
+struct InstallQuery {
+    preview: Option<String>,
+}
+async fn installation(
+    State(s): State<Arc<api::State>>,
+    Query(query): Query<InstallQuery>,
+) -> axum::Json<serde_json::Value> {
     let mut view = s.llama_updates.view();
-    if view["state"] == "checking" {
+    if query.preview.is_none() || view["state"] == "checking" {
         return axum::Json(view);
     }
     let updates = s.llama_updates.clone();
