@@ -68,3 +68,13 @@
   font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
   font-size: 12px;
 }
+/* Pause while these run: each app with its own X, side by side. */
+.local-apps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+}
+.local-apps > span {
+  display: inline-flex;
+  align-items: center;
+}
