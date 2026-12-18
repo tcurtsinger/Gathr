@@ -66,7 +66,7 @@ export function ModelPage(props: {
   };
   // The live event carries each launch and request as it happens; what was read before it stands until then.
   const { launch, speed } = props.runtime?.model_details?.[id] ?? read?.latest ?? {};
-  const command = launch?.command.replace('[redacted:flag]', '••••');
+  const command = launch?.command.replace('[redacted]', '••••');
   return (
     <Page
       title={name}
