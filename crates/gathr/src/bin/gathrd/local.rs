@@ -89,11 +89,18 @@ async fn hardware(State(s): State<Arc<api::State>>) -> Response {
         Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
 }
+/// The runtime's state to every window, with who waits for the model, whenever either changes.
 pub async fn events(chats: Arc<crate::chats::Chats>) {
-    let mut events = chats.local.events();
+    let (mut events, mut waits) = (chats.local.events(), chats.local.wait_changes());
     loop {
-        chats.publish(events.borrow_and_update().clone());
-        if events.changed().await.is_err() {
+        events.mark_unchanged();
+        waits.mark_unchanged();
+        chats.publish(chats.local.snapshot());
+        let changed = tokio::select! {
+            changed = events.changed() => changed,
+            changed = waits.changed() => changed,
+        };
+        if changed.is_err() {
             break;
         }
     }

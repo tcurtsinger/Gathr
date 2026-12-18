@@ -39,6 +39,15 @@ pub struct Pool {
     events: watch::Sender<serde_json::Value>,
     pub(super) queue: SyncMutex<super::runtime_queue::Queue>,
     changes: watch::Sender<u64>,
+    /// Who generates now, and who waits for that: one request runs at a time.
+    slot: SyncMutex<Slot>,
+    /// Bumped whenever who waits, or on what, may have changed.
+    waits: watch::Sender<u64>,
+}
+#[derive(Default)]
+struct Slot {
+    holder: Option<String>,
+    waiting: Vec<String>,
 }
 impl Pool {
     /// Reuse the effective loaded configuration before sampling available memory again.
@@ -80,6 +89,8 @@ impl Pool {
             pin_ready: tokio::sync::Notify::new(),
             queue: SyncMutex::default(),
             changes: watch::channel(0).0,
+            slot: SyncMutex::default(),
+            waits: watch::channel(0).0,
             events: watch::channel(
                 serde_json::json!({"type":"local", "state":"stopped", "paused":[]}),
             )
@@ -123,8 +134,49 @@ impl Pool {
     pub fn events(&self) -> watch::Receiver<serde_json::Value> {
         self.events.subscribe()
     }
+    /// The runtime's state, with `waiting`: each agent whose turn waits for the model, and why.
     pub fn snapshot(&self) -> serde_json::Value {
-        self.events.borrow().clone()
+        let mut snapshot = self.events.borrow().clone();
+        snapshot["waiting"] = self.waiting().into();
+        snapshot
+    }
+    pub fn wait_changes(&self) -> watch::Receiver<u64> {
+        self.waits.subscribe()
+    }
+    fn waits_changed(&self) {
+        self.waits.send_modify(|n| *n = n.wrapping_add(1));
+    }
+    /// `{agent, behind, loading}`: `behind` the agent it waits for (generating, holding another
+    /// model, or ahead in the queue), `loading` when it waits for its own model to load.
+    fn waiting(&self) -> Vec<serde_json::Value> {
+        let slot = self.slot.lock().expect("slot lock");
+        let mut waiting: Vec<_> = slot
+            .waiting
+            .iter()
+            .map(|agent| serde_json::json!({"agent": agent, "behind": slot.holder, "loading": false}))
+            .collect();
+        drop(slot);
+        let pinned: Vec<String> = self
+            .pins
+            .lock()
+            .expect("pins lock")
+            .iter()
+            .filter(|(_, pin)| {
+                pin.upgrade()
+                    .is_some_and(|p| !p.revoked.load(Ordering::Acquire))
+            })
+            .map(|(agent, _)| agent.clone())
+            .collect();
+        let loading = self.events.borrow()["state"] == "loading";
+        for (agent, loads, ahead) in self.queued(loading) {
+            // A turn behind another in the queue waits for that one; the first waits for an agent
+            // holding another model, or for its own to load.
+            let holder = pinned.iter().find(|a| **a != agent).cloned();
+            let loads = loads && (loading || holder.is_none());
+            let behind = if loads { None } else { ahead.or(holder) };
+            waiting.push(serde_json::json!({"agent": agent, "behind": behind, "loading": loads}));
+        }
+        waiting
     }
     /// Exclusively reserve the runtime files only while no load or turn holds the model.
     pub fn try_update(self: &Arc<Self>) -> Option<RuntimeUpdate> {
@@ -145,9 +197,11 @@ impl Pool {
     pub(super) fn notify_change(&self) {
         self.changes
             .send_modify(|generation| *generation = generation.wrapping_add(1));
+        self.waits_changed();
         self.pin_ready.notify_waiters();
     }
     fn state(&self, state: &str) {
+        self.waits_changed();
         self.events.send_modify(|event| {
             event["state"] = state.into();
             if matches!(state, "stopped" | "sleeping" | "failed") {
@@ -324,7 +378,8 @@ impl Pool {
         Ok(())
     }
     /// Only pinned turns reach this method. Finish-current-work leaves them eligible.
-    pub async fn request_slot(self: &Arc<Self>) -> Result<RequestSlot, Error> {
+    pub async fn request_slot(self: &Arc<Self>, agent: &str) -> Result<RequestSlot, Error> {
+        let _waits = SlotWait::new(self, agent);
         let mut pauses = self.pauses.subscribe();
         if strict(&pauses.borrow()) {
             return Err(Error::Refused("Local models are stopped".into()));
@@ -337,6 +392,7 @@ impl Pool {
         if strict(&pauses.borrow()) {
             return Err(Error::Refused("Local models are stopped".into()));
         }
+        self.slot.lock().expect("slot lock").holder = Some(agent.to_string());
         self.state("generating");
         Ok(RequestSlot {
             permit: Some(permit),
@@ -367,19 +423,46 @@ impl Drop for Loading {
         });
     }
 }
+/// An agent counted as waiting for the slot until it has it, or stops asking.
+struct SlotWait<'a>(&'a Pool, String);
+impl<'a> SlotWait<'a> {
+    fn new(pool: &'a Pool, agent: &str) -> Self {
+        pool.slot
+            .lock()
+            .expect("slot lock")
+            .waiting
+            .push(agent.to_string());
+        pool.waits_changed();
+        SlotWait(pool, agent.to_string())
+    }
+}
+impl Drop for SlotWait<'_> {
+    fn drop(&mut self) {
+        let mut slot = self.0.slot.lock().expect("slot lock");
+        if let Some(i) = slot.waiting.iter().position(|a| *a == self.1) {
+            slot.waiting.remove(i);
+        }
+        drop(slot);
+        self.0.waits_changed();
+    }
+}
 pub struct RequestSlot {
     permit: Option<OwnedSemaphorePermit>,
     pool: Weak<Pool>,
 }
 impl Drop for RequestSlot {
+    /// This request's status is cleared before the slot is let go, so the next request's
+    /// `generating` and holder are never overwritten.
     fn drop(&mut self) {
-        self.permit.take();
         if let Some(pool) = self.pool.upgrade() {
+            pool.slot.lock().expect("slot lock").holder = None;
             pool.events.send_modify(|event| {
                 if event["state"] == "generating" {
                     event["state"] = "ready".into();
                 }
             });
+            self.permit.take();
+            pool.waits_changed();
         }
     }
 }

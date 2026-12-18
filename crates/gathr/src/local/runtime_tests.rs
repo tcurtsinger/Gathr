@@ -23,11 +23,11 @@ fn pause(stopped: bool) -> Vec<Pause> {
 async fn draining_keeps_slots_available_and_strict_pause_blocks_them() {
     let pool = Pool::new(Vec::new(), None);
     pool.set_pauses(pause(false));
-    drop(pool.request_slot().await.unwrap());
+    drop(pool.request_slot("agent").await.unwrap());
     pool.set_pauses(pause(true));
-    assert!(pool.request_slot().await.is_err());
+    assert!(pool.request_slot("agent").await.is_err());
     pool.set_pauses(Vec::new());
-    drop(pool.request_slot().await.unwrap());
+    drop(pool.request_slot("agent").await.unwrap());
 }
 
 #[tokio::test]
@@ -115,7 +115,7 @@ async fn shared_pins_relay_and_pause() {
     let ended = std::future::poll_fn(|cx| Pin::new(&mut stream).poll_frame(cx)).await;
     assert!(ended.is_none());
     drop(stream);
-    assert!(pool.request_slot().await.is_err());
+    assert!(pool.request_slot("agent").await.is_err());
 }
 
 struct StalledUpload(Option<tokio::sync::oneshot::Sender<()>>);
