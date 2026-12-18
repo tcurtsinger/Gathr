@@ -34,12 +34,11 @@ const inUse = (total: number | null, free: number | null) =>
   [total !== null && memory(total), free !== null && `${memory(free)} free`].filter(Boolean).join(' · ') ||
   'Unknown';
 
-/** Why local models are paused, in a few words: by the person, while an app runs, or on battery. */
+/** Why local models are paused: by the person, or while an app runs. */
 function pausedWords(paused: LocalRuntime['paused']) {
   const app = paused.find((p) => p.reason.startsWith('app:'));
-  if (paused.some((p) => p.reason === 'manual')) return 'Paused';
-  if (app) return `Paused · ${app.reason.slice(4)} running`;
-  return paused.length ? 'Paused · On battery' : null;
+  if (app && !paused.some((p) => p.reason === 'manual')) return `Paused · ${app.reason.slice(4)} running`;
+  return paused.length ? 'Paused' : null;
 }
 
 /**
