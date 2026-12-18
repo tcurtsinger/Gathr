@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 pub fn routes() -> Router<Arc<api::State>> {
     Router::new()
+        .merge(crate::local_model_runtime::routes())
         .route("/local/{agent}/v1/{*path}", any(relay))
         .route("/api/local/runtime", get(runtime))
         .route(

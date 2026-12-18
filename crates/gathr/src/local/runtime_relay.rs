@@ -25,6 +25,13 @@ pub async fn forward(
     ) {
         return empty(StatusCode::NOT_FOUND);
     }
+    let measured = pin.model_id().map(|id| {
+        (
+            pool.clone(),
+            id.to_string(),
+            super::runtime_metrics::RequestMetrics::default(),
+        )
+    });
     let revoked = pin.revocation();
     if revoked.load(Ordering::Acquire) {
         return empty(StatusCode::SERVICE_UNAVAILABLE);
@@ -136,6 +143,7 @@ pub async fn forward(
                     _watcher: Abort(watcher.abort_handle()),
                     stopped,
                     tools,
+                    measured,
                     buffer: Vec::new(),
                     sse,
                     ended: false,
@@ -178,6 +186,7 @@ struct Stream {
     _watcher: Abort,
     stopped: Pin<Box<dyn std::future::Future<Output = ()> + Send>>,
     tools: Tools,
+    measured: Option<(Arc<Pool>, String, super::runtime_metrics::RequestMetrics)>,
     buffer: Vec<u8>,
     sse: bool,
     ended: bool,
@@ -217,6 +226,11 @@ impl HttpBody for Stream {
                         let lines = std::mem::replace(&mut self.buffer, rest);
                         let mut output = Vec::new();
                         for line in lines.split_inclusive(|b| *b == b'\n') {
+                            if let Some((pool, model, metrics)) = &mut self.measured
+                                && let Some(value) = metrics.observe(line)
+                            {
+                                pool.record_detail(model, "speed", value);
+                            }
                             output.extend(self.tools.line(line));
                         }
                         return Poll::Ready(Some(Ok(Frame::data(Bytes::from(output)))));

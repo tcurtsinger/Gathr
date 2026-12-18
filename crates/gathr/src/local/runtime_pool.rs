@@ -16,10 +16,13 @@ pub use super::runtime_queue::ModelRequest;
 #[derive(Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Launch {
     pub executable: PathBuf,
+    pub runtime_version: Option<String>,
+    pub estimated_vram_bytes: Option<u64>,
     pub model: PathBuf,
     pub context: u32,
     pub identity: Option<String>,
     pub memory: super::runtime::MemoryOptions,
+    pub extra_args: Vec<String>,
     pub model_id: Option<String>,
 }
 struct Loaded {
@@ -28,6 +31,7 @@ struct Loaded {
 }
 pub struct Pool {
     loaded: Arc<RwLock<Option<Loaded>>>,
+    details: SyncMutex<HashMap<String, serde_json::Value>>,
     arrivals: Mutex<()>,
     pub(super) updating: AtomicBool,
     slots: Arc<Semaphore>,
@@ -50,6 +54,35 @@ struct Slot {
     waiting: Vec<String>,
 }
 impl Pool {
+    /// Only the queue worker calls this: a replacement is estimated after the old model frees memory.
+    pub(super) async fn release_replaced(&self, request: &ModelRequest) -> Result<(), Error> {
+        let identity = super::runtime_launch::identity(
+            &request.data,
+            &request.files,
+            request.bytes,
+            &request.metadata,
+            &request.profile,
+        );
+        let loaded = self.loaded.read().await;
+        if loaded
+            .as_ref()
+            .is_none_or(|m| m.launch.identity.as_deref() == Some(&identity))
+        {
+            return Ok(());
+        }
+        drop(loaded);
+        let mut loaded = self.loaded.write().await;
+        if loaded
+            .as_ref()
+            .is_some_and(|m| m.launch.identity.as_deref() != Some(&identity))
+        {
+            let mut old = loaded.take().expect("old model");
+            self.idle_generation.fetch_add(1, Ordering::SeqCst);
+            self.state("stopped");
+            old.server.stop().await?;
+        }
+        Ok(())
+    }
     /// Reuse the effective loaded configuration before sampling available memory again.
     pub async fn resolve(
         &self,
@@ -79,6 +112,7 @@ impl Pool {
     pub fn new(pauses: Vec<Pause>, idle_timeout: Option<Duration>) -> Arc<Self> {
         Arc::new(Self {
             loaded: Arc::new(RwLock::new(None)),
+            details: SyncMutex::default(),
             arrivals: Mutex::new(()),
             updating: AtomicBool::new(false),
             slots: Arc::new(Semaphore::new(1)),
@@ -190,6 +224,23 @@ impl Pool {
             loaded: Some(loaded),
             pool: self.clone(),
         })
+    }
+    pub fn details(&self, model: &str) -> serde_json::Value {
+        self.details
+            .lock()
+            .expect("model details")
+            .get(model)
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!({}))
+    }
+    pub(super) fn record_detail(&self, model: &str, key: &str, value: serde_json::Value) {
+        let mut details = self.details.lock().expect("model details");
+        details
+            .entry(model.into())
+            .or_insert_with(|| serde_json::json!({}))[key] = value;
+        self.events.send_modify(|event| {
+            event["model_details"] = serde_json::to_value(&*details).expect("model details JSON")
+        });
     }
     pub fn changes(&self) -> watch::Receiver<u64> {
         self.changes.subscribe()
@@ -304,6 +355,7 @@ impl Pool {
                     launch.context,
                     Duration::from_secs(120),
                     &launch.memory,
+                    &launch.extra_args,
                 )
                 .await
                 {
@@ -317,6 +369,11 @@ impl Pool {
                     event["state"] = "ready".into();
                     event["pid"] = server.pid().into();
                 });
+                if let Some(id) = &launch.model_id {
+                    self.record_detail(id,"launch",serde_json::json!({"command":server.command,"executable":launch.executable,
+                        "runtime_version":launch.runtime_version,"context":launch.context,"memory":launch.memory,
+                        "pid":server.pid(),"recorded":crate::ids::utc(crate::ids::now_us())}));
+                }
                 *write = Some(Loaded { launch, server });
                 loaded = tokio::sync::OwnedRwLockWriteGuard::downgrade(write);
             }
@@ -483,6 +540,12 @@ impl ModelPin {
     }
     pub(super) fn revoke(&self) {
         self.revoked.store(true, Ordering::Release);
+    }
+    pub fn model_id(&self) -> Option<&str> {
+        self.loaded
+            .as_deref()
+            .and_then(Option::as_ref)
+            .and_then(|m| m.launch.model_id.as_deref())
     }
     pub fn context(&self) -> u32 {
         self.loaded
