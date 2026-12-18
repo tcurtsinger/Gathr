@@ -8,6 +8,8 @@ import { Dialog } from '../components/Dialog';
 import { type Hardware, local, type Preview, type Repo, type RepoFile, type RuntimeCopy } from './local';
 import { Row } from './Row';
 
+/** Memory in 1,024s, as the system counts it; file sizes in 1,000s, as Hugging Face gives them. */
+export const memory = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1)} GB`;
 export const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
 
 /**

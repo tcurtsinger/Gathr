@@ -9,7 +9,7 @@ import { DialogMenuContent } from '../components/DialogMenu';
 import { Face } from '../components/Face';
 import { desktop, pickFiles, pickFolder } from '../desktop';
 import { listen } from '../live';
-import { DownloadModel, gb, HuggingFace } from './HuggingFace';
+import { DownloadModel, gb, HuggingFace, memory } from './HuggingFace';
 import { GetRuntime, RuntimeGroup } from './LlamaRuntime';
 import {
   type Hardware,
@@ -21,6 +21,7 @@ import {
   type RepoFile,
   type RuntimeCopy,
 } from './local';
+import { ModelPage } from './ModelPage';
 import { Group, Page, Row } from './Row';
 import './local-models.css';
 
@@ -36,8 +37,6 @@ const STATE: Record<LocalRuntime['state'], string> = {
   failed: 'Failed to load',
 };
 
-/** Memory in 1,024s, as the system counts it; file sizes in 1,000s, as Hugging Face gives them. */
-const memory = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1)} GB`;
 /** "61.7 GB · 15.0 GB free"; a reading that failed is left out, never shown as zero. */
 const inUse = (total: number | null, free: number | null) =>
   [total !== null && memory(total), free !== null && `${memory(free)} free`].filter(Boolean).join(' · ') ||
@@ -63,6 +62,8 @@ export function LocalModels() {
   const [agents, setAgents] = useState<Agent[]>([]);
   const [hardware, setHardware] = useState<Hardware | null>(null);
   const [typing, setTyping] = useState<string | null>(null);
+  /** The model whose own page is open. */
+  const [opened, setOpened] = useState<string | null>(null);
   const [removing, setRemoving] = useState<LocalModel | null>(null);
   const [copy, setCopy] = useState<RuntimeCopy | null>(null);
   /** Download llama.cpp's question is open: it waits for the preview it asks about. */
@@ -78,7 +79,7 @@ export function LocalModels() {
   useCard(failure);
   const loaded = useLoads(setFailure);
   const [host, setHost] = useState<HTMLElement | null>(null);
-  const place = useCallback((b: HTMLButtonElement | null) => setHost(b?.closest('dialog') ?? null), []);
+  const place = useCallback((b: HTMLElement | null) => setHost(b?.closest('dialog') ?? null), []);
 
   const load = useCallback(() => {
     loaded('runtime', local.runtime(), setRuntime);
@@ -193,6 +194,49 @@ export function LocalModels() {
     </DropdownMenu>
   );
 
+  const more = (m: LocalModel) => (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" variant="ghost" size="icon-sm" className="settings-more" aria-label="More">
+          <Ellipsis />
+        </Button>
+      </DropdownMenuTrigger>
+      <DialogMenuContent host={host} align="end" onCloseAutoFocus={(e) => e.preventDefault()}>
+        <DropdownMenuItem onSelect={() => setRemoving(m)}>Remove</DropdownMenuItem>
+      </DialogMenuContent>
+    </DropdownMenu>
+  );
+  const remove = removing && (
+    <Confirm
+      question={`Remove ${removing.name}?`}
+      body={
+        removing.owned ? `Deletes ${gb(removing.bytes)} from ${folderOf(removing)}` : 'Files kept on disk'
+      }
+      verb="Remove"
+      danger
+      onCancel={() => setRemoving(null)}
+      onConfirm={() =>
+        local.removeModel(removing.id).then(() => {
+          setRemoving(null);
+          setOpened(null);
+        })
+      }
+    />
+  );
+  const page = models?.find((m) => m.id === opened);
+  if (page)
+    return (
+      <ModelPage
+        key={page.id}
+        model={page}
+        runtime={runtime}
+        action={<span ref={place}>{more(page)}</span>}
+        onBack={() => setOpened(null)}
+      >
+        {remove}
+      </ModelPage>
+    );
+
   return (
     <Page
       title="Local models"
@@ -270,7 +314,15 @@ export function LocalModels() {
             return (
               <Row
                 key={m.id}
-                name={m.name}
+                name={
+                  m.state === 'ready' ? (
+                    <button type="button" className="local-open" onClick={() => setOpened(m.id)}>
+                      {m.name}
+                    </button>
+                  ) : (
+                    m.name
+                  )
+                }
                 line={[m.quant, m.state === 'downloading' ? '' : gb(m.bytes), state]
                   .filter(Boolean)
                   .join(' · ')}
@@ -300,22 +352,7 @@ export function LocalModels() {
                     <Face key={a.id} agent={a} size={24} label={a.name} />
                   ))}
                 </span>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      className="settings-more"
-                      aria-label="More"
-                    >
-                      <Ellipsis />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DialogMenuContent host={host} align="end" onCloseAutoFocus={(e) => e.preventDefault()}>
-                    <DropdownMenuItem onSelect={() => setRemoving(m)}>Remove</DropdownMenuItem>
-                  </DialogMenuContent>
-                </DropdownMenu>
+                {more(m)}
               </Row>
             );
           })}
@@ -394,18 +431,7 @@ export function LocalModels() {
           }}
         />
       )}
-      {removing && (
-        <Confirm
-          question={`Remove ${removing.name}?`}
-          body={
-            removing.owned ? `Deletes ${gb(removing.bytes)} from ${folderOf(removing)}` : 'Files kept on disk'
-          }
-          verb="Remove"
-          danger
-          onCancel={() => setRemoving(null)}
-          onConfirm={() => local.removeModel(removing.id).then(() => setRemoving(null))}
-        />
-      )}
+      {remove}
     </Page>
   );
 }

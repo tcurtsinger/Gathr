@@ -13,7 +13,7 @@ const BUILDS: [string, string][] = [
 ];
 
 /** "b13418 · CUDA" from the copy's folder name, `b13418-win-cuda-13.5-x64`. */
-function named(version: string) {
+export function named(version: string) {
   const build = BUILDS.find(([part]) => `${version}-`.includes(part))?.[1];
   return [version.split('-')[0], build].filter(Boolean).join(' · ');
 }
