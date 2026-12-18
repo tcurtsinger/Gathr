@@ -26,3 +26,8 @@ installed copies receive daily checks, deferred while a model is loading or pinn
 and an unsuccessful update keeps the working copy. A failed GPU compatibility probe offers a CPU preview on the
 next GET, requiring another confirmation. `GATHR_LLAMA_RELEASES` supplies release metadata for debug/tests;
 release builds use llama.cpp's GitHub releases. No debug feed means no runtime downloads in a debug build.
+
+The runtime's state, `GET /api/local/runtime` and the live `{"type": "local"}` event (`state`, `paused`), carries
+`waiting`: each agent whose turn waits for the model, `{"agent", "behind", "loading"}`. `loading` is true while it waits
+for its own model to load; else `behind` is the agent it waits for: the one generating (one request runs at a time), one
+holding another model, or the one ahead in the queue. Sent again whenever it changes.
