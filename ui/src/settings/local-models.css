@@ -45,5 +45,8 @@
   flex: 1;
 }
 .local-hf .settings-rows {
+  /* A repo can hold dozens of models: they scroll, the field stays. */
+  max-height: min(420px, calc(var(--vh, 100vh) - 220px));
+  overflow-y: auto;
   padding: 0 24px 16px;
 }
