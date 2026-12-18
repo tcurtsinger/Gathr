@@ -77,10 +77,10 @@ pub fn repo_name(pasted: &str) -> Result<String, Error> {
     let text = text.strip_prefix("huggingface.co/").unwrap_or(text);
     let mut parts = text.split('/');
     let (Some(owner), Some(name)) = (parts.next(), parts.next()) else {
-        return Err(Error::Refused("paste a repo as owner/name".into()));
+        return Err(Error::Refused("Enter a repo as owner/name".into()));
     };
     if !safe(owner) || !safe(name) {
-        return Err(Error::Refused(format!("{owner}/{name} isn't a repo name")));
+        return Err(Error::Refused(format!("Not a repo: {owner}/{name}")));
     }
     Ok(format!("{owner}/{name}"))
 }
@@ -107,14 +107,10 @@ pub fn list(
         .unwrap_or_default();
     let info: Info = get(&format!("{HUB}/api/models/{repo}{at}"), repo, stop)?;
     if info.private || !matches!(info.gated, Value::Bool(false) | Value::Null) {
-        return Err(Error::Refused(format!(
-            "{repo} asks for a Hugging Face login, which Gathr doesn't use"
-        )));
+        return Err(Error::Refused(format!("Gated or private repo: {repo}")));
     }
     if info.sha.len() != 40 || !info.sha.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(Error::Other(format!(
-            "Hugging Face named no commit for {repo}"
-        )));
+        return Err(Error::Other(format!("No commit for {repo}")));
     }
     let tree = format!("{HUB}/api/models/{repo}/tree/{}?recursive=true", info.sha);
     let entries: Vec<Entry> = get(&tree, repo, stop)?;
@@ -134,9 +130,9 @@ fn get<T: serde::de::DeserializeOwned>(
     let text = fetch::fetch(url, Redirects::Followed, stop).map_err(|why| {
         // curl's `--fail` exit: Hugging Face answers 401 for a repo that isn't there or is private.
         if why.contains("returned error") {
-            Error::Refused(format!("{repo} isn't a public model on Hugging Face"))
+            Error::Refused(format!("Not found on Hugging Face: {repo}"))
         } else {
-            Error::Other(format!("Hugging Face didn't answer: {why}"))
+            Error::Other(format!("Hugging Face unreachable: {why}"))
         }
     })?;
     serde_json::from_str(&text)
@@ -221,7 +217,7 @@ pub fn begin(conn: &Connection, listed: &Listed, choice: &Choice) -> Result<Loca
         )
         .optional()?;
     if let Some(name) = here {
-        return Err(Error::Refused(format!("{name} is already here")));
+        return Err(Error::Refused(format!("Already downloaded: {name}")));
     }
     let files: Vec<Value> = choice
         .parts
@@ -295,9 +291,7 @@ pub fn download(model: &LocalModel, stop: &AtomicBool) -> Result<(), String> {
             fetch::sha256_file(&part).map_err(|e| format!("{name} wasn't read back: {e}"))?;
         if got != size || read != sha {
             let _ = std::fs::remove_file(&part);
-            return Err(format!(
-                "{name} didn't match its checksum, so it was deleted"
-            ));
+            return Err(format!("Checksum mismatch: {name}"));
         }
         std::fs::rename(&part, &path)
             .map_err(|e| format!("{name} wasn't moved into place: {e}"))?;

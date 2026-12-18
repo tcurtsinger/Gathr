@@ -157,12 +157,12 @@ async fn download(
 ) -> Answer {
     let repo = downloads::repo_name(&body.repo).map_err(|e| refused("Download failed", e, &t))?;
     if body.revision.len() != 40 || !body.revision.bytes().all(|b| b.is_ascii_hexdigit()) {
-        let why = "name the commit as the list gave it";
+        let why = "Revision must be a full commit hash";
         return Err(fail(StatusCode::BAD_REQUEST, "Download failed", why, &t.0));
     }
     let listed = listed(&s, &t, repo, Some(body.revision)).await?;
     let Some(choice) = listed.files.iter().find(|c| c.file == body.file).cloned() else {
-        let why = format!("{} has no model {}", listed.repo, body.file);
+        let why = format!("Not in {}: {}", listed.repo, body.file);
         return Err(fail(StatusCode::BAD_REQUEST, "Download failed", &why, &t.0));
     };
     let answer = db(&s, &t, "Download failed", move |c| {
@@ -195,10 +195,10 @@ async fn retry(
                 Ok(json!(models::get(c, &again)?))
             }
             Some(m) => Err(gathr::Error::Refused(format!(
-                "{} isn't a download to try again",
+                "Not a failed download: {}",
                 m.name
             ))),
-            None => Err(gathr::Error::Refused("there's no such model".into())),
+            None => Err(gathr::Error::Refused("No such model".into())),
         }
     })
     .await?;
