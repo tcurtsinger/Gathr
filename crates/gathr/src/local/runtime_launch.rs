@@ -201,6 +201,10 @@ pub fn launch(
         .ok_or_else(|| refused("Context is out of range"))?,
         None => automatic_context(
             bytes,
+            super::gguf::lazy_bytes(
+                model_files,
+                super::options::value(&extra_args, &["--lazy-mode", "-lzm"]).unwrap_or("auto"),
+            )?,
             metadata,
             profile_launch,
             &hardware,
@@ -247,6 +251,7 @@ pub fn launch(
 
 fn automatic_context(
     bytes: u64,
+    lazy_bytes: u64,
     metadata: &Value,
     profile: &Value,
     hardware: &Hardware,
@@ -333,7 +338,11 @@ fn automatic_context(
             .min(layers);
         memory.cpu_expert_layers = Some(cpu_layers as u32);
         memory.expert_cache_mib = Some(expert_cache / (1024 * 1024));
-        if available.saturating_sub(reserve) < cpu_weights.saturating_add(buffers) {
+        if available.saturating_sub(reserve)
+            < cpu_weights
+                .saturating_sub(lazy_bytes)
+                .saturating_add(buffers)
+        {
             return Err(refused(
                 "Insufficient RAM for automatic CPU expert placement within the reserve",
             ));
@@ -351,7 +360,7 @@ fn automatic_context(
         let cpu_weights = bytes.saturating_sub(gpu.saturating_sub(buffers));
         available
             .saturating_sub(reserve)
-            .saturating_sub(cpu_weights)
+            .saturating_sub(cpu_weights.saturating_sub(lazy_bytes))
             .saturating_sub(buffers)
     };
     let limit = field("context_length")?;
@@ -457,4 +466,99 @@ fn estimated_vram(
         .checked_add(bytes)?
         .checked_add(buffers)?;
     (required <= gpu_budget(hardware, devices, memory)).then_some(required)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "needs the explicitly selected Qwen4 split GGUF fixture; reads headers only"]
+    fn lazy_table_changes_ram_admission_without_changing_reserve_or_placement() {
+        let folder =
+            PathBuf::from(std::env::var_os("GATHR_TEST_LAZY_MODEL_FOLDER").expect("fixture"));
+        let mut files: Vec<_> = std::fs::read_dir(folder)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| {
+                p.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("Qwen4-35B-A3B-UD-Q4_K_XL-")
+            })
+            .collect();
+        files.sort();
+        let bytes = files.iter().map(|p| p.metadata().unwrap().len()).sum();
+        let metadata = super::super::gguf::metadata(&files[0]).unwrap();
+        let lazy = super::super::gguf::lazy_bytes(&files, "auto").unwrap();
+        assert_eq!(lazy, 11_520_258_048);
+        assert_eq!(super::super::gguf::lazy_bytes(&files, "off").unwrap(), 0);
+        let device = runtime_hardware::Device {
+            id: "CUDA0".into(),
+            name: "fixture".into(),
+            backend: "cuda".into(),
+            memory_total_bytes: Some(16 * 1024_u64.pow(3)),
+            memory_available_bytes: Some(14 * 1024_u64.pow(3)),
+            unified: false,
+        };
+        let mut hardware = Hardware {
+            os: "windows",
+            architecture: "x86_64",
+            cpu_threads: Some(32),
+            ram_total_bytes: Some(66_240_557_056),
+            ram_available_bytes: Some(24 * 1024_u64.pow(3)),
+            gpus: vec![device.clone()],
+            unified_memory: false,
+        };
+        let mut before = MemoryOptions {
+            cache_type_k: "q8_0".into(),
+            cache_type_v: "q8_0".into(),
+            gpu_reserve_mib: 2048,
+            ..Default::default()
+        };
+        let mut after = before.clone();
+        let profile = serde_json::json!({});
+        assert!(
+            automatic_context(
+                bytes,
+                0,
+                &metadata,
+                &profile,
+                &hardware,
+                std::slice::from_ref(&device),
+                &mut before
+            )
+            .is_err()
+        );
+        assert_eq!(
+            automatic_context(
+                bytes,
+                lazy,
+                &metadata,
+                &profile,
+                &hardware,
+                std::slice::from_ref(&device),
+                &mut after
+            )
+            .unwrap(),
+            65_536
+        );
+        assert!(before == after);
+        hardware.ram_available_bytes = Some(6 * 1024_u64.pow(3));
+        assert!(
+            automatic_context(
+                bytes,
+                lazy,
+                &metadata,
+                &profile,
+                &hardware,
+                &[device],
+                &mut after
+            )
+            .is_err()
+        );
+        println!(
+            "lazy_bytes={lazy}; 24GiB free: old refused, new accepted; 6GiB free still refused; placement unchanged"
+        );
+    }
 }
