@@ -1,0 +1,55 @@
+import { call } from '../call';
+
+/** The managed local model server, as `GET /api/local/runtime` and the live `local` event give it. */
+export interface LocalRuntime {
+  state: 'stopped' | 'loading' | 'ready' | 'generating' | 'sleeping' | 'failed';
+  /** Each reason local models are paused: `manual`, `battery` or `app:<exe>`; `stopped` after Stop now. */
+  paused: { reason: string; stopped: boolean }[];
+  /** The last launch's model, its file and context. */
+  model_id?: string;
+  model_path?: string;
+  context?: number;
+}
+
+/** This computer, as `GET /api/local/hardware` reads it; null where a reading failed. */
+export interface Hardware {
+  ram_total_bytes: number | null;
+  ram_available_bytes: number | null;
+  /** Each GPU found; `unified` when it shares the system's memory, which is then counted once, as memory. */
+  gpus: {
+    id: string;
+    name: string;
+    memory_total_bytes: number | null;
+    memory_available_bytes: number | null;
+    unified: boolean;
+  }[];
+}
+
+/** A model on this computer, as `GET /api/local/models` lists it. */
+export interface LocalModel {
+  id: string;
+  name: string;
+  source: 'hf' | 'file' | 'server';
+  files: { path: string; size: number; role: string }[];
+  bytes: number;
+  metadata: Record<string, unknown>;
+  state: 'downloading' | 'ready' | 'missing' | 'failed';
+  /** Gathr downloaded its files; else it was imported where it lies. */
+  owned: boolean;
+  /** Its quantization, from the file name: `Q4_K_M`, `UD-Q4_K_XL`. */
+  quant: string | null;
+}
+
+/** Settings > Local models' calls to the service: the model server, this computer and its models. */
+export const local = {
+  runtime: () => call<LocalRuntime>('Local models', 'GET', '/api/local/runtime'),
+  /** Frees the model's memory now; refused while an agent's turn uses it. */
+  unload: () => call<LocalRuntime>('Unload', 'POST', '/api/local/runtime/unload'),
+  hardware: () => call<Hardware>('Local models', 'GET', '/api/local/hardware'),
+  models: () =>
+    call<{ models: LocalModel[] }>('Local models', 'GET', '/api/local/models').then((m) => m.models),
+  /** Adds a .gguf file where it lies; a split model's other parts are found beside it. */
+  importModel: (path: string) => call<LocalModel>('Import', 'POST', '/api/local/models', { path }),
+  /** Gathr forgets the model; an imported model's files stay. Refused while an agent uses it. */
+  removeModel: (id: string) => call<{ removed: boolean }>('Remove', 'DELETE', `/api/local/models/${id}`),
+};
