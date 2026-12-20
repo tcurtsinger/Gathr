@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use crate::claude::frames::{Frame, TurnEnd, Usage};
 
 mod asked;
+mod errors;
 
 /// How the engine's thread opens once `initialize` has answered.
 #[derive(Debug, Clone, Default)]
@@ -574,7 +575,7 @@ fn failed(error: &Value) -> TurnEnd {
         ok: false,
         subtype: "failed".into(),
         reason: Some(error_kind(error)),
-        message: error["message"].as_str().map(String::from),
+        message: error["message"].as_str().map(errors::plain),
         ..TurnEnd::default()
     }
 }
