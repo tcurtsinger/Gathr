@@ -75,6 +75,54 @@ pub fn local(relay: &str, context: u32) -> Vec<String> {
     .collect()
 }
 
+/// A local model's Codex lists again a tool whose list changed, within the turn: so `find_tools`
+/// can list an added tool's actions to it as it finds them (0.179.0, a feature under development).
+/// Set in the account's own `config.toml`, not with `-c`: a Codex that no longer knows a feature
+/// refuses to start for `-c`, and only warns for the file (0.179.0, run).
+pub fn local_config(folder: &Path) -> std::io::Result<()> {
+    let file = folder.join("config.toml");
+    let had = match std::fs::read_to_string(&file) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        read => read?,
+    };
+    let text = with_list_changed(&had);
+    if text == had {
+        return Ok(());
+    }
+    std::fs::create_dir_all(folder)?;
+    std::fs::write(file, text)
+}
+
+/// The config with the feature on, the rest kept: a key the file sets already is left as it is.
+fn with_list_changed(had: &str) -> String {
+    let set = |key: &str| {
+        had.lines()
+            .any(|line| line.split('=').next().is_some_and(|k| k.trim() == key))
+    };
+    let mut lines: Vec<&str> = had.lines().collect();
+    if !set("mcp_tool_list_changed") {
+        // A table's header may have spaces inside its brackets and a comment after it.
+        let header = |line: &&str| {
+            let line = line.split('#').next().unwrap_or_default();
+            line.split_whitespace().collect::<String>() == "[features]"
+        };
+        match lines.iter().position(header) {
+            Some(at) => lines.insert(at + 1, "mcp_tool_list_changed = true"),
+            None => lines.extend(["", "[features]", "mcp_tool_list_changed = true"]),
+        }
+    }
+    // A key before any table is the file's own, as this one has to be.
+    if !set("suppress_unstable_features_warning") {
+        lines.insert(0, "suppress_unstable_features_warning = true");
+    }
+    let text = lines.join("\n") + "\n";
+    if had.lines().eq(text.lines()) {
+        had.to_string()
+    } else {
+        text
+    }
+}
+
 /// Gathr's tools may hold a call a while: `update_pr` waits for GitHub's new head.
 const TOOL_TIMEOUT_SEC: u32 = 3600;
 
@@ -248,6 +296,30 @@ pub fn usable(user_agent: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_local_config_gets_the_feature_and_keeps_the_rest() {
+        let empty = with_list_changed("");
+        assert_eq!(
+            empty,
+            "suppress_unstable_features_warning = true\n\n[features]\nmcp_tool_list_changed = true\n"
+        );
+        assert_eq!(with_list_changed(&empty), empty);
+        let had = "model = \"x\"\n\n[features]\nother = true\n\n[notice]\nhide = true\n";
+        assert_eq!(
+            with_list_changed(had),
+            "suppress_unstable_features_warning = true\nmodel = \"x\"\n\n[features]\n\
+             mcp_tool_list_changed = true\nother = true\n\n[notice]\nhide = true\n"
+        );
+        let commented = "[ features ] # local settings\nother = true\n";
+        assert_eq!(
+            with_list_changed(commented),
+            "suppress_unstable_features_warning = true\n[ features ] # local settings\n\
+             mcp_tool_list_changed = true\nother = true\n"
+        );
+        let off = "suppress_unstable_features_warning = false\n[features]\nmcp_tool_list_changed = false\n";
+        assert_eq!(with_list_changed(off), off);
+    }
 
     #[test]
     fn version_comes_from_the_user_agent_and_old_ones_are_refused() {
