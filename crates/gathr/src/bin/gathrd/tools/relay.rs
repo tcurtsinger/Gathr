@@ -195,8 +195,8 @@ impl ServerHandler for Relay {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
     }
 
-    /// To a local model's engine, only the actions it has found (`find_tools`), all on one page:
-    /// none, and the tool not even started, until it has.
+    /// To a local model's engine, only the actions it has found (`find_tools`), as they were then,
+    /// all on one page: none, and the tool not even started, until it has.
     async fn list_tools(
         &self,
         request: Option<PaginatedRequestParams>,
@@ -205,13 +205,8 @@ impl ServerHandler for Relay {
         let id = tool_id(&context);
         let apps_off = self.apps_off(id).await?;
         if let Some(found) = found_by(&context) {
-            found.listed(id, context.peer.clone());
-            let names = found.names(id);
-            if names.is_empty() {
-                return Ok(ListToolsResult::default());
-            }
-            let mut all = kept(&context, self.actions(id).await)?;
-            all.retain(|action| names.contains(&action.name.to_string()));
+            let mut all = found.listing(id, context.peer.clone());
+            all.retain(|action| !off(&action.name, &apps_off));
             return Ok(ListToolsResult::with_all_items(all));
         }
         let remote = self.remote(id).await?;

@@ -25,44 +25,100 @@ const MOST_BYTES: usize = 24_000;
 /// One action whose definition is larger than this is never listed.
 const MOST_ONE: usize = 8_000;
 
-/// What one local engine has listed of the added tools, and how to tell its Codex of a change.
+/// What one local engine has found of the added tools, and how to tell its Codex of a change.
 #[derive(Default)]
-pub struct Found {
-    /// By tool id, the actions listed, with their definitions.
-    loaded: Mutex<HashMap<String, Vec<Tool>>>,
+pub struct Found(Mutex<Inner>);
+
+#[derive(Default)]
+struct Inner {
+    /// By tool id, the actions found, with their definitions as found, and whether the engine has
+    /// listed them since.
+    loaded: HashMap<String, Vec<(Tool, bool)>>,
     /// By tool id, the engine's connection to it, as it last listed the tool.
-    peers: Mutex<HashMap<String, Peer<RoleServer>>>,
+    peers: HashMap<String, Peer<RoleServer>>,
+}
+
+/// What a search did with its hits.
+#[derive(Default)]
+struct Sorted<'a> {
+    added: Vec<&'a Hit>,
+    /// Found before, but not listed by the engine since: told again.
+    unlisted: Vec<&'a Hit>,
+    had: Vec<String>,
+    full: Vec<String>,
+    large: Vec<String>,
 }
 
 impl Found {
-    /// The tool's actions this engine has listed, by name; none yet when empty.
-    pub fn names(&self, id: &str) -> Vec<String> {
-        let loaded = self.loaded.lock().unwrap_or_else(|e| e.into_inner());
-        let actions = loaded.get(id).into_iter().flatten();
-        actions.map(|a| a.name.to_string()).collect()
+    fn inner(&self) -> std::sync::MutexGuard<'_, Inner> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Its Codex has listed the tool `id` on `peer`.
-    pub fn listed(&self, id: &str, peer: Peer<RoleServer>) {
-        let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
-        peers.insert(id.to_string(), peer);
+    /// The tool's actions this engine has found, by name.
+    pub fn names(&self, id: &str) -> Vec<String> {
+        let inner = self.inner();
+        let actions = inner.loaded.get(id).into_iter().flatten();
+        actions.map(|(a, _)| a.name.to_string()).collect()
+    }
+
+    /// Its Codex lists the tool `id` on `peer`: the definitions found, as they were budgeted.
+    pub fn listing(&self, id: &str, peer: Peer<RoleServer>) -> Vec<Tool> {
+        let mut inner = self.inner();
+        inner.peers.insert(id.to_string(), peer);
+        let actions = inner.loaded.get_mut(id).into_iter().flatten();
+        actions
+            .map(|(action, listed)| {
+                *listed = true;
+                action.clone()
+            })
+            .collect()
+    }
+
+    /// Adds the best hits within the limits, in one lock, so searches at once can't pass them.
+    fn add<'a>(&self, hits: &'a [Hit]) -> Sorted<'a> {
+        let mut inner = self.inner();
+        let mut bytes: usize = inner.loaded.values().flatten().map(|(a, _)| size(a)).sum();
+        let mut sorted = Sorted::default();
+        for hit in hits {
+            let name = format!("{} · {}", hit.tool, hit.action.name);
+            let actions = inner.loaded.get(&hit.id).into_iter().flatten();
+            match actions.into_iter().find(|(a, _)| a.name == hit.action.name) {
+                Some((_, true)) => sorted.had.push(name),
+                Some((_, false)) => sorted.unlisted.push(hit),
+                None if size(&hit.action) > MOST_ONE => sorted.large.push(name),
+                None if sorted.added.len() == PER_SEARCH
+                    || bytes + size(&hit.action) > MOST_BYTES =>
+                {
+                    sorted.full.push(name)
+                }
+                None => {
+                    bytes += size(&hit.action);
+                    let actions = inner.loaded.entry(hit.id.clone()).or_default();
+                    actions.push((hit.action.clone(), false));
+                    sorted.added.push(hit);
+                }
+            }
+        }
+        sorted
     }
 
     /// Tells the engine's Codex the tool's list changed: false when it isn't connected to it.
     async fn changed(&self, id: &str) -> bool {
-        let peer = {
-            let peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
-            peers.get(id).cloned()
-        };
+        let peer = self.inner().peers.get(id).cloned();
         match peer {
             Some(peer) => peer.notify_tool_list_changed().await.is_ok(),
             None => false,
         }
     }
+}
 
-    fn bytes(&self) -> usize {
-        let loaded = self.loaded.lock().unwrap_or_else(|e| e.into_inner());
-        loaded.values().flatten().map(size).sum()
+/// The first names, and how many more.
+fn few(mut names: Vec<String>) -> String {
+    let more = names.len().saturating_sub(PER_SEARCH);
+    names.truncate(PER_SEARCH);
+    match more {
+        0 => names.join(", "),
+        more => format!("{} and {more} more", names.join(", ")),
     }
 }
 
@@ -116,33 +172,15 @@ impl Tools {
             return Err("say what you need in a few words".into());
         }
         let (hits, starting) = self.search(&words).await?;
-        let mut added: Vec<&Hit> = Vec::new();
-        let (mut had, mut full, mut large) = (Vec::new(), Vec::new(), Vec::new());
-        let mut bytes = found.bytes();
-        for hit in &hits {
-            let name = format!("{} · {}", hit.tool, hit.action.name);
-            if found.names(&hit.id).contains(&hit.action.name.to_string()) {
-                had.push(name);
-            } else if size(&hit.action) > MOST_ONE {
-                large.push(name);
-            } else if added.len() == PER_SEARCH || bytes + size(&hit.action) > MOST_BYTES {
-                full.push(name);
-            } else {
-                bytes += size(&hit.action);
-                added.push(hit);
-            }
-        }
-        {
-            let mut loaded = found.loaded.lock().unwrap_or_else(|e| e.into_inner());
-            for hit in &added {
-                loaded
-                    .entry(hit.id.clone())
-                    .or_default()
-                    .push(hit.action.clone());
-            }
-        }
+        let Sorted {
+            added,
+            unlisted,
+            had,
+            full,
+            large,
+        } = found.add(&hits);
         let mut told: Vec<(&str, bool)> = Vec::new();
-        for hit in &added {
+        for hit in added.iter().chain(&unlisted) {
             if told.iter().all(|(id, _)| *id != hit.id) {
                 told.push((&hit.id, found.changed(&hit.id).await));
             }
@@ -154,9 +192,13 @@ impl Tools {
             format!("{} · {}: {first}", hit.tool, hit.action.name)
         };
         let mut lines = Vec::new();
-        let (ready, cut_off): (Vec<_>, Vec<_>) = added.iter().partition(|h| listed(&h.id));
+        // Codex lists a changed tool again only when it next reads its tools, after this answer
+        // (0.179.0, run: nothing in 3 s of waiting here, then listed 8 ms after the answer): so
+        // this can't wait to see it listed, and says when it will be.
+        let (ready, cut_off): (Vec<_>, Vec<_>) =
+            added.iter().chain(&unlisted).partition(|h| listed(&h.id));
         if !ready.is_empty() {
-            lines.push("Added to your tools for your next step:".to_string());
+            lines.push("Found, and your engine lists them from your next step:".to_string());
             lines.extend(ready.iter().map(line));
         }
         if !cut_off.is_empty() {
@@ -164,20 +206,10 @@ impl Tools {
             lines.extend(cut_off.iter().map(line));
         }
         if !had.is_empty() {
-            lines.push(format!("Already yours: {}", had.join(", ")));
+            lines.push(format!("Already yours: {}", few(had)));
         }
         if !full.is_empty() {
-            let more = full.len().saturating_sub(PER_SEARCH);
-            full.truncate(PER_SEARCH);
-            let more = if more > 0 {
-                format!(" and {more} more")
-            } else {
-                String::new()
-            };
-            lines.push(format!(
-                "Not added, past the limit: {}{more}",
-                full.join(", ")
-            ));
+            lines.push(format!("Not added, past the limit: {}", few(full)));
         }
         if !large.is_empty() {
             lines.push(format!("Too large to list: {}", large.join(", ")));
