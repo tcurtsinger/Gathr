@@ -60,6 +60,19 @@ fn disconnect(id: &str) {
     }
 }
 
+/// What a local model's engine calling an action it hasn't found is told.
+const NOT_FOUND_YET: &str = "Call find_tools for this tool first";
+
+/// A local model's engine's list of what it has found: none for any other engine.
+fn found_by(context: &RequestContext<RoleServer>) -> Option<Arc<crate::tools::find::Found>> {
+    let parts = context.extensions.get::<Parts>()?;
+    parts
+        .extensions
+        .get::<crate::tools::Caller>()?
+        .found
+        .clone()
+}
+
 /// The id of the tool the request's path names.
 fn tool_id(context: &RequestContext<RoleServer>) -> &str {
     let parts = context.extensions.get::<Parts>();
@@ -73,16 +86,13 @@ fn off(action: &str, apps_off: &[String]) -> bool {
 }
 
 #[derive(Clone)]
-pub struct Relay(Arc<State>);
+pub struct Relay(pub(super) Arc<State>);
 
 impl Relay {
-    /// The apps switched off in the tool the request's path names: read at each request, as is
-    /// whether the tool is enabled, so a switch counts at once.
-    async fn apps_off(
-        &self,
-        context: &RequestContext<RoleServer>,
-    ) -> Result<Vec<String>, ErrorData> {
-        let id = tool_id(context).to_string();
+    /// The apps switched off in the tool: read at each request, as is whether the tool is
+    /// enabled, so a switch counts at once.
+    async fn apps_off(&self, id: &str) -> Result<Vec<String>, ErrorData> {
+        let id = id.to_string();
         let read = self.0.writer.call(move |conn| {
             Ok::<_, gathr::Error>((
                 web_tools::get(conn, &id)?.enabled,
@@ -96,9 +106,9 @@ impl Relay {
         }
     }
 
-    /// The tool the request's path names, connected.
-    async fn remote(&self, context: &RequestContext<RoleServer>) -> Result<Arc<Remote>, ErrorData> {
-        let id = tool_id(context).to_string();
+    /// The tool, connected.
+    async fn remote(&self, id: &str) -> Result<Arc<Remote>, ErrorData> {
+        let id = id.to_string();
         let known = {
             let remotes = REMOTES.lock().unwrap_or_else(|e| e.into_inner());
             remotes.as_ref().and_then(|r| r.get(&id)).cloned()
@@ -162,18 +172,49 @@ fn kept<T>(
     done
 }
 
+impl Relay {
+    /// Every action the tool offers, apps switched off left out: `find_tools` searches them.
+    pub(super) async fn actions(&self, id: &str) -> Result<Vec<rmcp::model::Tool>, ErrorData> {
+        let apps_off = self.apps_off(id).await?;
+        let remote = self.remote(id).await?;
+        let (mut all, mut cursor) = (Vec::new(), None);
+        loop {
+            let request = cursor.map(|c| PaginatedRequestParams::default().with_cursor(Some(c)));
+            let page = web_tools::list_page(&remote, request).await?;
+            all.extend(page.tools.into_iter().filter(|a| !off(&a.name, &apps_off)));
+            match page.next_cursor {
+                Some(next) => cursor = Some(next),
+                None => return Ok(all),
+            }
+        }
+    }
+}
+
 impl ServerHandler for Relay {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
     }
 
+    /// To a local model's engine, only the actions it has found (`find_tools`), all on one page:
+    /// none, and the tool not even started, until it has.
     async fn list_tools(
         &self,
         request: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        let apps_off = self.apps_off(&context).await?;
-        let remote = self.remote(&context).await?;
+        let id = tool_id(&context);
+        let apps_off = self.apps_off(id).await?;
+        if let Some(found) = found_by(&context) {
+            found.listed(id, context.peer.clone());
+            let names = found.names(id);
+            if names.is_empty() {
+                return Ok(ListToolsResult::default());
+            }
+            let mut all = kept(&context, self.actions(id).await)?;
+            all.retain(|action| names.contains(&action.name.to_string()));
+            return Ok(ListToolsResult::with_all_items(all));
+        }
+        let remote = self.remote(id).await?;
         let mut page = kept(&context, web_tools::list_page(&remote, request).await)?;
         page.tools.retain(|action| !off(&action.name, &apps_off));
         Ok(page)
@@ -184,10 +225,16 @@ impl ServerHandler for Relay {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        if off(&request.name, &self.apps_off(&context).await?) {
+        let id = tool_id(&context);
+        if off(&request.name, &self.apps_off(id).await?) {
             return Err(ErrorData::invalid_request(APP_OFF, None));
         }
-        let remote = self.remote(&context).await?;
+        let unlisted =
+            |f: &crate::tools::find::Found| !f.names(id).contains(&request.name.to_string());
+        if found_by(&context).is_some_and(|f| unlisted(&f)) {
+            return Err(ErrorData::invalid_request(NOT_FOUND_YET, None));
+        }
+        let remote = self.remote(id).await?;
         let parts = context.extensions.get::<Parts>();
         let called = match tool_id(&context) {
             gathr::computer::ID => {
@@ -199,7 +246,7 @@ impl ServerHandler for Relay {
         let called = kept(&context, called);
         // A sign-in that ended during this connection is found by connecting again, to say so.
         match called {
-            Err(e) if e.message == web_tools::UNREACHABLE => match self.remote(&context).await {
+            Err(e) if e.message == web_tools::UNREACHABLE => match self.remote(id).await {
                 Err(again) if again.message == SIGN_IN_AGAIN => Err(again),
                 _ => Err(e),
             },

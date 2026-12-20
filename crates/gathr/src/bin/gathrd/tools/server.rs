@@ -10,7 +10,11 @@ use gathr::event::Event;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::tool::Extension;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{CallToolResult, ContentBlock, ServerCapabilities, ServerConfig};
+use rmcp::model::{
+    CallToolResult, ContentBlock, ListToolsResult, PaginatedRequestParams, ServerCapabilities,
+    ServerConfig,
+};
+use rmcp::service::{RequestContext, RoleServer};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use rmcp::{ErrorData, ServerHandler, schemars, tool, tool_handler, tool_router};
@@ -84,6 +88,7 @@ impl Tools {
             + Tools::wait_router()
             + Tools::ask_run_router()
             + Tools::browser_router()
+            + Tools::find_router()
     }
 }
 
@@ -164,6 +169,35 @@ impl Tools {
 impl ServerHandler for Tools {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+    }
+
+    /// Every tool, but `find_tools` only to a local model's engine: any other lists every added
+    /// tool already.
+    async fn list_tools(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
+        let parts = context.extensions.get::<Parts>();
+        let caller = parts.and_then(|p| p.extensions.get::<Caller>());
+        let mut tools = self.tool_router.list_all();
+        if caller.is_none_or(|c| c.found.is_none()) {
+            tools.retain(|t| t.name != "find_tools");
+            return Ok(ListToolsResult::with_all_items(tools));
+        }
+        // The model can't search for a tool it doesn't know is there: its names, as at this
+        // engine's start, which a change of the tools restarts.
+        let read = self.chats.writer.call(|c| gathr::web_tools::list(c)).await;
+        let names: Vec<String> = (read.and_then(Result::ok).unwrap_or_default().into_iter())
+            .filter(|t| t.enabled)
+            .map(|t| t.name)
+            .collect();
+        for tool in tools.iter_mut().filter(|t| t.name == "find_tools") {
+            let said = tool.description.as_deref().unwrap_or_default();
+            let said = format!("{said} The added tools: {}.", names.join(", "));
+            tool.description = Some(said.into());
+        }
+        Ok(ListToolsResult::with_all_items(tools))
     }
 }
 

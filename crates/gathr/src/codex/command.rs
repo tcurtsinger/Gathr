@@ -75,6 +75,22 @@ pub fn local(relay: &str, context: u32) -> Vec<String> {
     .collect()
 }
 
+/// A local model's Codex lists again a tool whose list changed, within the turn: so `find_tools`
+/// can list an added tool's actions to it as it finds them (0.179.0, a feature under development).
+/// Set in the account's own `config.toml`, not with `-c`: a Codex that no longer knows a feature
+/// refuses to start for `-c`, and only warns for the file (0.179.0, run).
+pub fn local_config(folder: &Path) -> std::io::Result<()> {
+    const CONFIG: &str = "# Gathr's, for a local model's engine.\n\
+                          suppress_unstable_features_warning = true\n\n\
+                          [features]\nmcp_tool_list_changed = true\n";
+    let file = folder.join("config.toml");
+    if std::fs::read_to_string(&file).is_ok_and(|had| had == CONFIG) {
+        return Ok(());
+    }
+    std::fs::create_dir_all(folder)?;
+    std::fs::write(file, CONFIG)
+}
+
 /// Gathr's tools may hold a call a while: `update_pr` waits for GitHub's new head.
 const TOOL_TIMEOUT_SEC: u32 = 3600;
 

@@ -10,6 +10,7 @@ mod add;
 mod board;
 pub mod briefing;
 mod browser;
+pub mod find;
 mod github;
 mod hook;
 mod note;
@@ -46,6 +47,8 @@ pub struct Caller {
     pub scratch: Option<PathBuf>,
     /// `cwd` is where Gathr put its work in the data folder before the agent folder (0034).
     pub from_before: bool,
+    /// A local model's engine: the added tools it has found, all it's listed of them.
+    pub found: Option<Arc<find::Found>>,
     turn: Arc<Mutex<Option<OnTurn>>>,
 }
 
@@ -89,12 +92,13 @@ impl Passes {
 }
 
 /// Where an engine works: the folder it runs in, where it writes without asking, its temporary
-/// files' folder.
+/// files' folder; and whether it runs a local model.
 pub struct Place {
     pub cwd: PathBuf,
     pub folders: Vec<PathBuf>,
     pub scratch: Option<PathBuf>,
     pub from_before: bool,
+    pub local: bool,
 }
 
 /// What one engine was given: its token and its briefing's file. Both end when it's dropped,
@@ -129,6 +133,7 @@ impl Pass {
             folders: place.folders,
             scratch: place.scratch,
             from_before: place.from_before,
+            found: place.local.then(Default::default),
             turn: turn.clone(),
         };
         let mut all = passes.0.lock().expect("never poisoned");
