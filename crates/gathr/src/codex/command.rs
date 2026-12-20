@@ -101,7 +101,12 @@ fn with_list_changed(had: &str) -> String {
     };
     let mut lines: Vec<&str> = had.lines().collect();
     if !set("mcp_tool_list_changed") {
-        match lines.iter().position(|line| line.trim() == "[features]") {
+        // A table's header may have spaces inside its brackets and a comment after it.
+        let header = |line: &&str| {
+            let line = line.split('#').next().unwrap_or_default();
+            line.split_whitespace().collect::<String>() == "[features]"
+        };
+        match lines.iter().position(header) {
             Some(at) => lines.insert(at + 1, "mcp_tool_list_changed = true"),
             None => lines.extend(["", "[features]", "mcp_tool_list_changed = true"]),
         }
@@ -305,6 +310,12 @@ mod tests {
             with_list_changed(had),
             "suppress_unstable_features_warning = true\nmodel = \"x\"\n\n[features]\n\
              mcp_tool_list_changed = true\nother = true\n\n[notice]\nhide = true\n"
+        );
+        let commented = "[ features ] # local settings\nother = true\n";
+        assert_eq!(
+            with_list_changed(commented),
+            "suppress_unstable_features_warning = true\n[ features ] # local settings\n\
+             mcp_tool_list_changed = true\nother = true\n"
         );
         let off = "suppress_unstable_features_warning = false\n[features]\nmcp_tool_list_changed = false\n";
         assert_eq!(with_list_changed(off), off);

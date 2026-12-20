@@ -135,8 +135,8 @@ pub struct FindTools {
 #[tool_router(router = find_router, vis = "pub(super)")]
 impl Tools {
     #[tool(
-        description = "Find actions of the person's added tools for what you need: the best matches become tools \
-                       you can call from your next step. Search again for something else."
+        description = "Find actions of the person's added tools for what you need. Use a match if it appears in \
+                       your next tool list. Search again for something else."
     )]
     async fn find_tools(
         &self,
@@ -198,7 +198,7 @@ impl Tools {
         let (ready, cut_off): (Vec<_>, Vec<_>) =
             added.iter().chain(&unlisted).partition(|h| listed(&h.id));
         if !ready.is_empty() {
-            lines.push("Found, and your engine lists them from your next step:".to_string());
+            lines.push("Found. Use a match if it appears in your next tool list:".to_string());
             lines.extend(ready.iter().map(line));
         }
         if !cut_off.is_empty() {
