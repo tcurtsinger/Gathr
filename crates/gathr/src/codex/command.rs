@@ -78,14 +78,15 @@ pub fn local(relay: &str, context: u32) -> Vec<String> {
 /// A local model's Codex lists again a tool whose list changed, within the turn: so `find_tools`
 /// can list an added tool's actions to it as it finds them (0.179.0, a feature under development).
 /// Set in the account's own `config.toml`, not with `-c`: a Codex that no longer knows a feature
-/// refuses to start for `-c`, and only warns for the file (0.179.0, run).
+/// refuses to start for `-c`, and only warns for the file (0.179.0, run). Its sub-agents and goals
+/// are off: about 2,800 tokens of tools at every request, for a model that answers one at a time.
 pub fn local_config(folder: &Path) -> std::io::Result<()> {
     let file = folder.join("config.toml");
     let had = match std::fs::read_to_string(&file) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         read => read?,
     };
-    let text = with_list_changed(&had);
+    let text = with_features(&had);
     if text == had {
         return Ok(());
     }
@@ -93,23 +94,31 @@ pub fn local_config(folder: &Path) -> std::io::Result<()> {
     std::fs::write(file, text)
 }
 
-/// The config with the feature on, the rest kept: a key the file sets already is left as it is.
-fn with_list_changed(had: &str) -> String {
+/// A local model's Codex's features, as `config.toml` lines.
+const FEATURES: [&str; 3] = [
+    "mcp_tool_list_changed = true",
+    "multi_agent = false",
+    "goals = false",
+];
+
+/// The config with [`FEATURES`], the rest kept: a key the file sets already is left as it is.
+fn with_features(had: &str) -> String {
     let set = |key: &str| {
         had.lines()
             .any(|line| line.split('=').next().is_some_and(|k| k.trim() == key))
     };
     let mut lines: Vec<&str> = had.lines().collect();
-    if !set("mcp_tool_list_changed") {
-        // A table's header may have spaces inside its brackets and a comment after it.
-        let header = |line: &&str| {
-            let line = line.split('#').next().unwrap_or_default();
-            line.split_whitespace().collect::<String>() == "[features]"
-        };
-        match lines.iter().position(header) {
-            Some(at) => lines.insert(at + 1, "mcp_tool_list_changed = true"),
-            None => lines.extend(["", "[features]", "mcp_tool_list_changed = true"]),
-        }
+    let key = |line: &str| line.split(' ').next().unwrap_or_default().to_string();
+    let missing: Vec<&str> = FEATURES.into_iter().filter(|f| !set(&key(f))).collect();
+    // A table's header may have spaces inside its brackets and a comment after it.
+    let header = |line: &&str| {
+        let line = line.split('#').next().unwrap_or_default();
+        line.split_whitespace().collect::<String>() == "[features]"
+    };
+    match lines.iter().position(header) {
+        Some(at) => drop(lines.splice(at + 1..at + 1, missing)),
+        None if missing.is_empty() => {}
+        None => lines.extend(["", "[features]"].into_iter().chain(missing)),
     }
     // A key before any table is the file's own, as this one has to be.
     if !set("suppress_unstable_features_warning") {
@@ -299,26 +308,28 @@ mod tests {
 
     #[test]
     fn a_local_config_gets_the_feature_and_keeps_the_rest() {
-        let empty = with_list_changed("");
+        let empty = with_features("");
         assert_eq!(
             empty,
-            "suppress_unstable_features_warning = true\n\n[features]\nmcp_tool_list_changed = true\n"
+            "suppress_unstable_features_warning = true\n\n[features]\nmcp_tool_list_changed = true\n\
+             multi_agent = false\ngoals = false\n"
         );
-        assert_eq!(with_list_changed(&empty), empty);
+        assert_eq!(with_features(&empty), empty);
         let had = "model = \"x\"\n\n[features]\nother = true\n\n[notice]\nhide = true\n";
         assert_eq!(
-            with_list_changed(had),
+            with_features(had),
             "suppress_unstable_features_warning = true\nmodel = \"x\"\n\n[features]\n\
-             mcp_tool_list_changed = true\nother = true\n\n[notice]\nhide = true\n"
+             mcp_tool_list_changed = true\nmulti_agent = false\ngoals = false\nother = true\n\n[notice]\nhide = true\n"
         );
         let commented = "[ features ] # local settings\nother = true\n";
         assert_eq!(
-            with_list_changed(commented),
+            with_features(commented),
             "suppress_unstable_features_warning = true\n[ features ] # local settings\n\
-             mcp_tool_list_changed = true\nother = true\n"
+             mcp_tool_list_changed = true\nmulti_agent = false\ngoals = false\nother = true\n"
         );
-        let off = "suppress_unstable_features_warning = false\n[features]\nmcp_tool_list_changed = false\n";
-        assert_eq!(with_list_changed(off), off);
+        let off = "suppress_unstable_features_warning = false\n[features]\nmcp_tool_list_changed = false\n\
+                   multi_agent = true\ngoals = true\n";
+        assert_eq!(with_features(off), off);
     }
 
     #[test]

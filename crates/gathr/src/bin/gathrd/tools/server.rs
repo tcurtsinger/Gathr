@@ -20,7 +20,7 @@ use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, Stream
 use rmcp::{ErrorData, ServerHandler, schemars, tool, tool_handler, tool_router};
 use rusqlite::{Connection, OptionalExtension};
 
-use super::Caller;
+use super::{Caller, find};
 use crate::api::State;
 use crate::chats::Chats;
 
@@ -54,7 +54,7 @@ pub struct Tools {
     pub(super) chats: Arc<Chats>,
     /// The service's: adding a tool goes the way the person's Add does.
     pub(super) state: Arc<State>,
-    tool_router: ToolRouter<Self>,
+    pub(super) tool_router: ToolRouter<Self>,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -171,8 +171,8 @@ impl ServerHandler for Tools {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
     }
 
-    /// Every tool, but `find_tools` only to a local model's engine: any other lists every added
-    /// tool already.
+    /// Every tool, but `find_tools` only to a local model's engine: any other lists every tool
+    /// already. A local one lists those it starts with and those it has found (`find`).
     async fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
@@ -181,22 +181,37 @@ impl ServerHandler for Tools {
         let parts = context.extensions.get::<Parts>();
         let caller = parts.and_then(|p| p.extensions.get::<Caller>());
         let mut tools = self.tool_router.list_all();
-        if caller.is_none_or(|c| c.found.is_none()) {
+        let Some(found) = caller.and_then(|c| c.found.clone()) else {
             tools.retain(|t| t.name != "find_tools");
             return Ok(ListToolsResult::with_all_items(tools));
+        };
+        // The model can't search for a tool it doesn't know is there: Gathr's by family, and the
+        // added ones' names as at this engine's start, which a change of the tools restarts.
+        let (start, own): (Vec<_>, Vec<_>) =
+            (tools.into_iter()).partition(|t| find::START.contains(&&*t.name));
+        let mut families: Vec<String> = Vec::new();
+        for family in own.iter().map(|t| find::family(&t.name)) {
+            let family = match family.ends_with('_') {
+                true => format!("{family}*"),
+                false => family.to_string(),
+            };
+            if !families.contains(&family) {
+                families.push(family);
+            }
         }
-        // The model can't search for a tool it doesn't know is there: its names, as at this
-        // engine's start, which a change of the tools restarts.
         let read = self.chats.writer.call(|c| gathr::web_tools::list(c)).await;
         let names: Vec<String> = (read.and_then(Result::ok).unwrap_or_default().into_iter())
             .filter(|t| t.enabled)
             .map(|t| t.name)
             .collect();
+        let mut tools = start;
         for tool in tools.iter_mut().filter(|t| t.name == "find_tools") {
             let said = tool.description.as_deref().unwrap_or_default();
-            let said = format!("{said} The added tools: {}.", names.join(", "));
+            let (own, added) = (families.join(", "), names.join(", "));
+            let said = format!("{said} Gathr's: {own}. The added tools: {added}.");
             tool.description = Some(said.into());
         }
+        tools.extend(found.listing(find::OWN, context.peer.clone()));
         Ok(ListToolsResult::with_all_items(tools))
     }
 }

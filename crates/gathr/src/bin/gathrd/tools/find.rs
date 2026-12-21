@@ -4,8 +4,10 @@
 //! when it next reads its tools, before its next request (`features.mcp_tool_list_changed`,
 //! 0.179.0). The action is then a real tool, asked about as any added tool is. Each change makes the
 //! model reread its prompt, which starts with the tools: so a few per search, and a cap on all.
+//! Gathr's own tools too, but those in [`START`], come to a local engine this way, a family at a
+//! time, outside that cap: they are about 10,400 tokens in all (35B's tokenizer, 2026-12-20).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -18,9 +20,34 @@ use rmcp::{ErrorData, schemars, tool, tool_router};
 
 use super::server::{Tools, caller_of};
 
-/// At most this many actions listed by one search.
+/// Gathr's own tools a local engine lists from its start: every turn in a room uses them.
+pub const START: [&str; 5] = [
+    "read_chat",
+    "react",
+    "set_board_line",
+    "ask_person",
+    "find_tools",
+];
+/// Gathr's own tools are kept in [`Found`] under this id: an added tool's is a ULID.
+pub const OWN: &str = "gathr";
+
+/// The tools found together with `name`: one of a family is soon followed by the rest, and each
+/// search makes the model reread its prompt.
+pub fn family(name: &str) -> &str {
+    match name {
+        "wait_done" => "wait",
+        "unschedule" => "schedule",
+        _ => ["browser_", "terminal_", "propose_"]
+            .into_iter()
+            .find(|f| name.starts_with(f))
+            .unwrap_or(name),
+    }
+}
+
+/// At most this many actions of added tools, or families of Gathr's, listed by one search.
 const PER_SEARCH: usize = 5;
-/// All the actions an engine has listed, as the JSON of their definitions: about 8,000 tokens.
+/// All the added tools' actions an engine has listed, as the JSON of their definitions: about
+/// 8,000 tokens.
 const MOST_BYTES: usize = 24_000;
 /// One action whose definition is larger than this is never listed.
 const MOST_ONE: usize = 8_000;
@@ -77,22 +104,30 @@ impl Found {
     /// Adds the best hits within the limits, in one lock, so searches at once can't pass them.
     fn add<'a>(&self, hits: &'a [Hit]) -> Sorted<'a> {
         let mut inner = self.inner();
-        let mut bytes: usize = inner.loaded.values().flatten().map(|(a, _)| size(a)).sum();
-        let mut sorted = Sorted::default();
+        let added = inner.loaded.iter().filter(|(id, _)| *id != OWN);
+        let mut bytes: usize = added.flat_map(|(_, a)| a).map(|(a, _)| size(a)).sum();
+        let (mut sorted, mut others, mut families) = (Sorted::default(), 0, HashSet::new());
         for hit in hits {
             let name = format!("{} · {}", hit.tool, hit.action.name);
             let actions = inner.loaded.get(&hit.id).into_iter().flatten();
+            let (own, family) = (hit.id == OWN, family(&hit.action.name));
             match actions.into_iter().find(|(a, _)| a.name == hit.action.name) {
                 Some((_, true)) => sorted.had.push(name),
                 Some((_, false)) => sorted.unlisted.push(hit),
-                None if size(&hit.action) > MOST_ONE => sorted.large.push(name),
-                None if sorted.added.len() == PER_SEARCH
-                    || bytes + size(&hit.action) > MOST_BYTES =>
+                None if own && !families.contains(family) && families.len() == PER_SEARCH => {
+                    sorted.full.push(name)
+                }
+                None if !own && size(&hit.action) > MOST_ONE => sorted.large.push(name),
+                None if !own
+                    && (others == PER_SEARCH || bytes + size(&hit.action) > MOST_BYTES) =>
                 {
                     sorted.full.push(name)
                 }
                 None => {
-                    bytes += size(&hit.action);
+                    match own {
+                        true => _ = families.insert(family),
+                        false => (bytes, others) = (bytes + size(&hit.action), others + 1),
+                    }
                     let actions = inner.loaded.entry(hit.id.clone()).or_default();
                     actions.push((hit.action.clone(), false));
                     sorted.added.push(hit);
@@ -135,8 +170,9 @@ pub struct FindTools {
 #[tool_router(router = find_router, vis = "pub(super)")]
 impl Tools {
     #[tool(
-        description = "Find actions of the person's added tools for what you need. Use a match if it appears in \
-                       your next tool list. Search again for something else."
+        description = "Find tools for what you need: Gathr's own, and the person's added tools. Your tool list \
+                       starts with only a few: look up here any tool your instructions name. Use a match if it \
+                       appears in your next tool list. Search again for something else."
     )]
     async fn find_tools(
         &self,
@@ -221,13 +257,13 @@ impl Tools {
             ));
         }
         if lines.is_empty() {
-            lines.push("No added tool matches.".into());
+            lines.push("No tool matches.".into());
         }
         Ok(lines.join("\n"))
     }
 
-    /// The enabled tools' actions that match any word, best first, and the tools that didn't
-    /// answer in time.
+    /// Gathr's own tools and the enabled tools' actions that match any word, best first, a family
+    /// of Gathr's whole, and the tools that didn't answer in time.
     async fn search(&self, words: &[String]) -> Result<(Vec<Hit>, Vec<String>), String> {
         let tools = self
             .chats
@@ -246,6 +282,33 @@ impl Tools {
             });
         }
         let (mut hits, mut starting) = (Vec::new(), Vec::new());
+        let score = |named: &str, action: &Tool| -> usize {
+            let said = action.description.as_deref().unwrap_or_default();
+            let text = format!("{} {said}", action.name).to_lowercase();
+            let one = |w: &String| {
+                2 * usize::from(named.contains(w.as_str())) + usize::from(text.contains(w.as_str()))
+            };
+            words.iter().map(one).sum()
+        };
+        let own = self.tool_router.list_all().into_iter();
+        let own: Vec<Tool> = own.filter(|t| !START.contains(&&*t.name)).collect();
+        let mut best: HashMap<String, usize> = HashMap::new();
+        for action in &own {
+            let at = best.entry(family(&action.name).to_string()).or_default();
+            *at = (*at).max(score("gathr", action));
+        }
+        for action in own {
+            let score = best[family(&action.name)];
+            if score > 0 {
+                let (id, tool) = (OWN.to_string(), "Gathr".to_string());
+                hits.push(Hit {
+                    id,
+                    tool,
+                    action,
+                    score,
+                });
+            }
+        }
         while let Some(done) = asked.join_next().await {
             let Ok((tool, actions)) = done else { continue };
             let Ok(actions) = actions else {
@@ -254,16 +317,7 @@ impl Tools {
             };
             let named = tool.name.to_lowercase();
             for action in actions {
-                let text = format!(
-                    "{} {}",
-                    action.name,
-                    action.description.as_deref().unwrap_or_default()
-                )
-                .to_lowercase();
-                let score = words
-                    .iter()
-                    .map(|w| 2 * usize::from(named.contains(w)) + usize::from(text.contains(w)))
-                    .sum();
+                let score = score(&named, &action);
                 if score > 0 {
                     let (id, tool) = (tool.id.clone(), tool.name.clone());
                     hits.push(Hit {
