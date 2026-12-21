@@ -313,6 +313,10 @@ minutes and what you will do then: Gathr runs the check every 2 minutes and give
 limit, or if the check cannot be run (end one with wait_done as soon as you have its result another way, or you stop \
 or replace what it waits for).";
 
+/// A local model's engine lists few of Gathr's tools from its start (`find`).
+pub const LOCAL: &str = "\nOnly react, set_board_line, ask_person, read_chat and find_tools are in your tool list \
+                         from the start: look up any other tool named here with find_tools when you need it.";
+
 pub fn text(facts: &Facts) -> String {
     let who = match &facts.name {
         Some(name) => format!("You are {name}, an agent"),

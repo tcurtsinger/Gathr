@@ -388,7 +388,10 @@ impl Task {
         };
         let made = facts.and_then(|facts| {
             let folder = self.chats.data.path().join("briefings");
-            let text = briefing::text(&facts);
+            let mut text = briefing::text(&facts);
+            if place.local {
+                text.push_str(briefing::LOCAL);
+            }
             let (agent, chat) = (assigned.agent.clone(), &assigned.chat);
             let caller = (agent, chat.as_str(), place);
             Pass::new(&self.chats.passes, folder, caller, &text).map_err(|e| e.to_string())
