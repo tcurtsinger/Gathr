@@ -170,8 +170,9 @@ pub struct FindTools {
 #[tool_router(router = find_router, vis = "pub(super)")]
 impl Tools {
     #[tool(
-        description = "Find tools for what you need: Gathr's own, and the person's added tools. Use a match if \
-                       it appears in your next tool list. Search again for something else."
+        description = "Find tools for what you need: Gathr's own, and the person's added tools. Your tool list \
+                       starts with only a few: look up here any tool your instructions name. Use a match if it \
+                       appears in your next tool list. Search again for something else."
     )]
     async fn find_tools(
         &self,
